@@ -1,0 +1,175 @@
+"""Training helpers for Stable-Baselines3."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any, Callable
+
+import gymnasium as gym
+import numpy as np
+from stable_baselines3 import PPO, SAC
+from stable_baselines3.common.callbacks import CheckpointCallback, EvalCallback
+from stable_baselines3.common.monitor import Monitor
+from stable_baselines3.common.vec_env import DummyVecEnv, SubprocVecEnv
+
+from sim.envs.env import FoosballEnv
+
+
+def make_foosball_fn(
+    *,
+    task: str = "B",
+    constraint: str = "none",
+    seed: int = 0,
+    rank: int = 0,
+    monitor_dir: str | None = None,
+    **env_kwargs: Any,
+) -> Callable[[], gym.Env]:
+    def _thunk() -> gym.Env:
+        env = FoosballEnv(task=task, constraint=constraint, **env_kwargs)
+        env.reset(seed=seed + rank)
+        if monitor_dir:
+            Path(monitor_dir).mkdir(parents=True, exist_ok=True)
+            env = Monitor(env, filename=str(Path(monitor_dir) / f"train_{rank}"))
+        return env
+
+    return _thunk
+
+
+def build_vec_env(
+    n_envs: int = 4,
+    *,
+    task: str = "B",
+    constraint: str = "none",
+    seed: int = 0,
+    use_subprocess: bool = False,
+    monitor_dir: str | None = None,
+    **env_kwargs: Any,
+) -> DummyVecEnv | SubprocVecEnv:
+    fns = [
+        make_foosball_fn(
+            task=task,
+            constraint=constraint,
+            seed=seed,
+            rank=i,
+            monitor_dir=monitor_dir,
+            **env_kwargs,
+        )
+        for i in range(n_envs)
+    ]
+    if use_subprocess and n_envs > 1:
+        return SubprocVecEnv(fns)
+    return DummyVecEnv(fns)
+
+
+def train_ppo(
+    config: dict[str, Any],
+    *,
+    output_dir: str | Path,
+) -> PPO:
+    output_dir = Path(output_dir)
+    output_dir.mkdir(parents=True, exist_ok=True)
+    log_dir = output_dir / "tb"
+    ckpt_dir = output_dir / "checkpoints"
+    ckpt_dir.mkdir(parents=True, exist_ok=True)
+
+    seed = int(config.get("seed", 0))
+    env = build_vec_env(
+        n_envs=int(config.get("n_envs", 4)),
+        task=config.get("task", "B"),
+        constraint=config.get("constraint", "none"),
+        seed=seed,
+        use_subprocess=bool(config.get("use_subprocess", False)),
+        monitor_dir=str(output_dir / "monitor"),
+        away_policy=config.get("away_policy", "scripted"),
+        domain_rand=bool(config.get("domain_rand", False)),
+    )
+    eval_env = build_vec_env(
+        n_envs=1,
+        task=config.get("task", "B"),
+        constraint=config.get("constraint", "none"),
+        seed=seed + 10_000,
+        away_policy=config.get("away_policy", "scripted"),
+    )
+
+    model = PPO(
+        "MlpPolicy",
+        env,
+        learning_rate=float(config.get("learning_rate", 3e-4)),
+        n_steps=int(config.get("n_steps", 1024)),
+        batch_size=int(config.get("batch_size", 256)),
+        n_epochs=int(config.get("n_epochs", 10)),
+        gamma=float(config.get("gamma", 0.99)),
+        gae_lambda=float(config.get("gae_lambda", 0.95)),
+        clip_range=float(config.get("clip_range", 0.2)),
+        ent_coef=float(config.get("ent_coef", 0.01)),
+        verbose=1,
+        seed=seed,
+        tensorboard_log=str(log_dir),
+        device=config.get("device", "auto"),
+    )
+
+    checkpoint_cb = CheckpointCallback(
+        save_freq=max(1, int(config.get("checkpoint_freq", 25_000)) // int(config.get("n_envs", 4))),
+        save_path=str(ckpt_dir),
+        name_prefix="ppo_foosball",
+    )
+    eval_cb = EvalCallback(
+        eval_env,
+        best_model_save_path=str(output_dir / "best"),
+        log_path=str(output_dir / "eval"),
+        eval_freq=max(1, int(config.get("eval_freq", 10_000)) // int(config.get("n_envs", 4))),
+        n_eval_episodes=int(config.get("n_eval_episodes", 5)),
+        deterministic=True,
+    )
+
+    model.learn(
+        total_timesteps=int(config.get("total_timesteps", 100_000)),
+        callback=[checkpoint_cb, eval_cb],
+        progress_bar=bool(config.get("progress_bar", False)),
+    )
+    final_path = output_dir / "ppo_foosball_final.zip"
+    model.save(str(final_path))
+    env.close()
+    eval_env.close()
+    return model
+
+
+def train_sac(config: dict[str, Any], *, output_dir: str | Path) -> SAC:
+    output_dir = Path(output_dir)
+    output_dir.mkdir(parents=True, exist_ok=True)
+    env = build_vec_env(
+        n_envs=1,
+        task=config.get("task", "B"),
+        constraint=config.get("constraint", "none"),
+        seed=int(config.get("seed", 0)),
+        away_policy=config.get("away_policy", "scripted"),
+    )
+    model = SAC(
+        "MlpPolicy",
+        env,
+        learning_rate=float(config.get("learning_rate", 3e-4)),
+        buffer_size=int(config.get("buffer_size", 100_000)),
+        batch_size=int(config.get("batch_size", 256)),
+        gamma=float(config.get("gamma", 0.99)),
+        tau=float(config.get("tau", 0.005)),
+        verbose=1,
+        seed=int(config.get("seed", 0)),
+        tensorboard_log=str(output_dir / "tb"),
+        device=config.get("device", "auto"),
+    )
+    model.learn(total_timesteps=int(config.get("total_timesteps", 100_000)))
+    model.save(str(output_dir / "sac_foosball_final.zip"))
+    env.close()
+    return model
+
+
+def load_ppo(path: str | Path) -> PPO:
+    return PPO.load(str(path))
+
+
+def sb3_policy_fn(model: PPO | SAC) -> Callable[[np.ndarray], np.ndarray]:
+    def _policy(obs: np.ndarray) -> np.ndarray:
+        action, _ = model.predict(obs, deterministic=True)
+        return np.asarray(action, dtype=np.float32)
+
+    return _policy

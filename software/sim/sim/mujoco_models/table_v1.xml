@@ -1,0 +1,215 @@
+<!-- Foosball-v1 full-size table.
+     Playing surface 1.20 m x 0.68 m (ITSF competition range).
+     Goal mouth 0.20 m wide, opening height 0.15 m.
+     Eight rods, four per side, lineup 3-2-5-3 from each goal:
+       gk (3), def (2), mid (5), fwd (3).
+     Home defends -x and scores at +x.
+     Each rod is a solid 16 mm bar, mass 2 kg. The bar does not collide:
+     it passes through the side walls at the bearings, and the figures take contact.
+     Ball diameter 36 mm, mass 25 g. -->
+<mujoco model="table_v1">
+  <compiler angle="radian" coordinate="local" inertiafromgeom="true"/>
+  <option timestep="0.002" gravity="0 0 -9.81" integrator="implicitfast" cone="elliptic"/>
+
+  <default>
+    <joint damping="0.05" armature="0.001" limited="true"/>
+    <geom friction="0.6 0.05 0.001" solref="0.01 1" solimp="0.9 0.95 0.001" condim="3"/>
+    <default class="wall">
+      <geom type="box" rgba="0.35 0.22 0.12 1" contype="1" conaffinity="1"/>
+    </default>
+    <default class="player">
+      <geom type="capsule" size="0.012" rgba="0.15 0.35 0.85 1" friction="0.9 0.1 0.01"
+            contype="1" conaffinity="1" density="800"/>
+    </default>
+    <default class="player_away">
+      <geom type="capsule" size="0.012" rgba="0.85 0.2 0.15 1" friction="0.9 0.1 0.01"
+            contype="1" conaffinity="1" density="800"/>
+    </default>
+    <default class="foot">
+      <geom type="box" size="0.014 0.010 0.005" rgba="0.15 0.35 0.85 1"
+            friction="0.9 0.1 0.01" contype="1" conaffinity="1" mass="0.008"/>
+    </default>
+    <default class="foot_away">
+      <geom type="box" size="0.014 0.010 0.005" rgba="0.85 0.2 0.15 1"
+            friction="0.9 0.1 0.01" contype="1" conaffinity="1" mass="0.008"/>
+    </default>
+    <default class="rod">
+      <!-- Solid 16 mm bar. Mass is set per geom. No contact, so bearings can pass through the walls. -->
+      <geom type="cylinder" size="0.008" rgba="0.75 0.75 0.78 1" contype="0" conaffinity="0" mass="2"/>
+    </default>
+  </default>
+
+  <asset>
+    <texture name="grid" type="2d" builtin="checker" rgb1="0.1 0.35 0.15" rgb2="0.12 0.4 0.18"
+             width="256" height="256"/>
+    <material name="field" texture="grid" texrepeat="8 5" reflectance="0.05"/>
+  </asset>
+
+  <worldbody>
+    <!-- Playing surface; top at z=0. Half-size 0.60 x 0.34 => 1.20 m x 0.68 m. -->
+    <geom name="floor" type="box" size="0.60 0.34 0.02" pos="0 0 -0.02"
+          material="field" friction="0.45 0.05 0.001"/>
+    <!-- Goal floors so the ball stays in the mouth after it crosses the line. -->
+    <geom name="goal_home_floor" type="box" size="0.05 0.10 0.01" pos="0.65 0 -0.01"
+          material="field" friction="0.45 0.05 0.001"/>
+    <geom name="goal_away_floor" type="box" size="0.05 0.10 0.01" pos="-0.65 0 -0.01"
+          material="field" friction="0.45 0.05 0.001"/>
+
+    <!-- Side walls. Inner face at y = +/-0.34, top at z = 0.16. -->
+    <geom name="wall_pos_y" class="wall" size="0.60 0.015 0.08" pos="0 0.355 0.08"/>
+    <geom name="wall_neg_y" class="wall" size="0.60 0.015 0.08" pos="0 -0.355 0.08"/>
+
+    <!-- End walls. Inner face at x = +/-0.60. Goal mouth y in [-0.10, 0.10], height 0.15 m. -->
+    <geom name="end_pos_x_left" class="wall" size="0.015 0.12 0.075" pos="0.615 0.22 0.075"/>
+    <geom name="end_pos_x_right" class="wall" size="0.015 0.12 0.075" pos="0.615 -0.22 0.075"/>
+    <geom name="end_pos_x_top" class="wall" size="0.015 0.34 0.015" pos="0.615 0 0.165"/>
+    <geom name="end_neg_x_left" class="wall" size="0.015 0.12 0.075" pos="-0.615 0.22 0.075"/>
+    <geom name="end_neg_x_right" class="wall" size="0.015 0.12 0.075" pos="-0.615 -0.22 0.075"/>
+    <geom name="end_neg_x_top" class="wall" size="0.015 0.34 0.015" pos="-0.615 0 0.165"/>
+
+    <geom name="goal_home_back" class="wall" size="0.01 0.10 0.075" pos="0.71 0 0.075" rgba="0.2 0.2 0.25 0.4"/>
+    <geom name="goal_away_back" class="wall" size="0.01 0.10 0.075" pos="-0.71 0 0.075" rgba="0.2 0.2 0.25 0.4"/>
+
+    <site name="goal_home" pos="0.66 0 0.075" size="0.03 0.10 0.075" type="box" rgba="0 1 0 0.2"/>
+    <site name="goal_away" pos="-0.66 0 0.075" size="0.03 0.10 0.075" type="box" rgba="1 0 0 0.2"/>
+
+    <!-- HOME (scores at +x). Rod x from the -x goal line: gk 0.10, def 0.21, mid 0.36, fwd 0.51 m. -->
+    <body name="home_gk_rod" pos="-0.50 0 0.060">
+      <joint name="home_gk_slide" type="slide" axis="0 1 0" range="-0.10 0.10" damping="1.2"/>
+      <joint name="home_gk_spin" type="hinge" axis="0 1 0" damping="0.04" limited="false"/>
+      <geom class="rod" fromto="0 -0.50 0 0 0.50 0"/>
+      <geom name="home_gk_p0" class="player" fromto="0 -0.125 0 0 -0.125 -0.045"/>
+      <geom name="home_gk_p1" class="player" fromto="0 0 0 0 0 -0.045"/>
+      <geom name="home_gk_p2" class="player" fromto="0 0.125 0 0 0.125 -0.045"/>
+      <geom name="home_gk_p0_foot" class="foot" pos="0.012 -0.125 -0.045"/>
+      <geom name="home_gk_p1_foot" class="foot" pos="0.012 0 -0.045"/>
+      <geom name="home_gk_p2_foot" class="foot" pos="0.012 0.125 -0.045"/>
+    </body>
+
+    <body name="home_def_rod" pos="-0.39 0 0.060">
+      <joint name="home_def_slide" type="slide" axis="0 1 0" range="-0.16 0.16" damping="1.2"/>
+      <joint name="home_def_spin" type="hinge" axis="0 1 0" damping="0.04" limited="false"/>
+      <geom class="rod" fromto="0 -0.50 0 0 0.50 0"/>
+      <geom name="home_def_p0" class="player" fromto="0 -0.13 0 0 -0.13 -0.045"/>
+      <geom name="home_def_p1" class="player" fromto="0 0.13 0 0 0.13 -0.045"/>
+      <geom name="home_def_p0_foot" class="foot" pos="0.012 -0.13 -0.045"/>
+      <geom name="home_def_p1_foot" class="foot" pos="0.012 0.13 -0.045"/>
+    </body>
+
+    <body name="home_mid_rod" pos="-0.24 0 0.060">
+      <joint name="home_mid_slide" type="slide" axis="0 1 0" range="-0.08 0.08" damping="1.2"/>
+      <joint name="home_mid_spin" type="hinge" axis="0 1 0" damping="0.04" limited="false"/>
+      <geom class="rod" fromto="0 -0.50 0 0 0.50 0"/>
+      <geom name="home_mid_p0" class="player" fromto="0 -0.20 0 0 -0.20 -0.045"/>
+      <geom name="home_mid_p1" class="player" fromto="0 -0.10 0 0 -0.10 -0.045"/>
+      <geom name="home_mid_p2" class="player" fromto="0 0 0 0 0 -0.045"/>
+      <geom name="home_mid_p3" class="player" fromto="0 0.10 0 0 0.10 -0.045"/>
+      <geom name="home_mid_p4" class="player" fromto="0 0.20 0 0 0.20 -0.045"/>
+      <geom name="home_mid_p0_foot" class="foot" pos="0.012 -0.20 -0.045"/>
+      <geom name="home_mid_p1_foot" class="foot" pos="0.012 -0.10 -0.045"/>
+      <geom name="home_mid_p2_foot" class="foot" pos="0.012 0 -0.045"/>
+      <geom name="home_mid_p3_foot" class="foot" pos="0.012 0.10 -0.045"/>
+      <geom name="home_mid_p4_foot" class="foot" pos="0.012 0.20 -0.045"/>
+    </body>
+
+    <body name="home_fwd_rod" pos="-0.09 0 0.060">
+      <joint name="home_fwd_slide" type="slide" axis="0 1 0" range="-0.12 0.12" damping="1.2"/>
+      <joint name="home_fwd_spin" type="hinge" axis="0 1 0" damping="0.04" limited="false"/>
+      <geom class="rod" fromto="0 -0.50 0 0 0.50 0"/>
+      <geom name="home_fwd_p0" class="player" fromto="0 -0.125 0 0 -0.125 -0.045"/>
+      <geom name="home_fwd_p1" class="player" fromto="0 0 0 0 0 -0.045"/>
+      <geom name="home_fwd_p2" class="player" fromto="0 0.125 0 0 0.125 -0.045"/>
+      <geom name="home_fwd_p0_foot" class="foot" pos="0.012 -0.125 -0.045"/>
+      <geom name="home_fwd_p1_foot" class="foot" pos="0.012 0 -0.045"/>
+      <geom name="home_fwd_p2_foot" class="foot" pos="0.012 0.125 -0.045"/>
+    </body>
+
+    <!-- AWAY (scores at -x). Mirrored lineup. -->
+    <body name="away_gk_rod" pos="0.50 0 0.060">
+      <joint name="away_gk_slide" type="slide" axis="0 1 0" range="-0.10 0.10" damping="1.2"/>
+      <joint name="away_gk_spin" type="hinge" axis="0 1 0" damping="0.04" limited="false"/>
+      <geom class="rod" fromto="0 -0.50 0 0 0.50 0"/>
+      <geom name="away_gk_p0" class="player_away" fromto="0 -0.125 0 0 -0.125 -0.045"/>
+      <geom name="away_gk_p1" class="player_away" fromto="0 0 0 0 0 -0.045"/>
+      <geom name="away_gk_p2" class="player_away" fromto="0 0.125 0 0 0.125 -0.045"/>
+      <geom name="away_gk_p0_foot" class="foot_away" pos="-0.012 -0.125 -0.045"/>
+      <geom name="away_gk_p1_foot" class="foot_away" pos="-0.012 0 -0.045"/>
+      <geom name="away_gk_p2_foot" class="foot_away" pos="-0.012 0.125 -0.045"/>
+    </body>
+
+    <body name="away_def_rod" pos="0.39 0 0.060">
+      <joint name="away_def_slide" type="slide" axis="0 1 0" range="-0.16 0.16" damping="1.2"/>
+      <joint name="away_def_spin" type="hinge" axis="0 1 0" damping="0.04" limited="false"/>
+      <geom class="rod" fromto="0 -0.50 0 0 0.50 0"/>
+      <geom name="away_def_p0" class="player_away" fromto="0 -0.13 0 0 -0.13 -0.045"/>
+      <geom name="away_def_p1" class="player_away" fromto="0 0.13 0 0 0.13 -0.045"/>
+      <geom name="away_def_p0_foot" class="foot_away" pos="-0.012 -0.13 -0.045"/>
+      <geom name="away_def_p1_foot" class="foot_away" pos="-0.012 0.13 -0.045"/>
+    </body>
+
+    <body name="away_mid_rod" pos="0.24 0 0.060">
+      <joint name="away_mid_slide" type="slide" axis="0 1 0" range="-0.08 0.08" damping="1.2"/>
+      <joint name="away_mid_spin" type="hinge" axis="0 1 0" damping="0.04" limited="false"/>
+      <geom class="rod" fromto="0 -0.50 0 0 0.50 0"/>
+      <geom name="away_mid_p0" class="player_away" fromto="0 -0.20 0 0 -0.20 -0.045"/>
+      <geom name="away_mid_p1" class="player_away" fromto="0 -0.10 0 0 -0.10 -0.045"/>
+      <geom name="away_mid_p2" class="player_away" fromto="0 0 0 0 0 -0.045"/>
+      <geom name="away_mid_p3" class="player_away" fromto="0 0.10 0 0 0.10 -0.045"/>
+      <geom name="away_mid_p4" class="player_away" fromto="0 0.20 0 0 0.20 -0.045"/>
+      <geom name="away_mid_p0_foot" class="foot_away" pos="-0.012 -0.20 -0.045"/>
+      <geom name="away_mid_p1_foot" class="foot_away" pos="-0.012 -0.10 -0.045"/>
+      <geom name="away_mid_p2_foot" class="foot_away" pos="-0.012 0 -0.045"/>
+      <geom name="away_mid_p3_foot" class="foot_away" pos="-0.012 0.10 -0.045"/>
+      <geom name="away_mid_p4_foot" class="foot_away" pos="-0.012 0.20 -0.045"/>
+    </body>
+
+    <body name="away_fwd_rod" pos="0.09 0 0.060">
+      <joint name="away_fwd_slide" type="slide" axis="0 1 0" range="-0.12 0.12" damping="1.2"/>
+      <joint name="away_fwd_spin" type="hinge" axis="0 1 0" damping="0.04" limited="false"/>
+      <geom class="rod" fromto="0 -0.50 0 0 0.50 0"/>
+      <geom name="away_fwd_p0" class="player_away" fromto="0 -0.125 0 0 -0.125 -0.045"/>
+      <geom name="away_fwd_p1" class="player_away" fromto="0 0 0 0 0 -0.045"/>
+      <geom name="away_fwd_p2" class="player_away" fromto="0 0.125 0 0 0.125 -0.045"/>
+      <geom name="away_fwd_p0_foot" class="foot_away" pos="-0.012 -0.125 -0.045"/>
+      <geom name="away_fwd_p1_foot" class="foot_away" pos="-0.012 0 -0.045"/>
+      <geom name="away_fwd_p2_foot" class="foot_away" pos="-0.012 0.125 -0.045"/>
+    </body>
+
+    <!-- Ball: 36 mm diameter, 25 g. -->
+    <body name="ball" pos="0 0 0.018">
+      <freejoint name="ball_free"/>
+      <geom name="ball_geom" type="sphere" size="0.018" mass="0.025" rgba="1 1 1 1"
+            friction="0.5 0.05 0.001" solref="0.008 1" condim="6"/>
+      <site name="ball_site" pos="0 0 0" size="0.005" rgba="1 0 1 0.5"/>
+    </body>
+  </worldbody>
+
+  <actuator>
+    <velocity name="home_gk_slide_act" joint="home_gk_slide" kv="40" ctrlrange="-0.8 0.8" forcerange="-80 80"/>
+    <velocity name="home_gk_spin_act" joint="home_gk_spin" kv="1.5" ctrlrange="-25 25" forcerange="-6 6"/>
+    <velocity name="home_def_slide_act" joint="home_def_slide" kv="40" ctrlrange="-0.8 0.8" forcerange="-80 80"/>
+    <velocity name="home_def_spin_act" joint="home_def_spin" kv="1.5" ctrlrange="-25 25" forcerange="-6 6"/>
+    <velocity name="home_mid_slide_act" joint="home_mid_slide" kv="40" ctrlrange="-0.8 0.8" forcerange="-80 80"/>
+    <velocity name="home_mid_spin_act" joint="home_mid_spin" kv="1.5" ctrlrange="-25 25" forcerange="-6 6"/>
+    <velocity name="home_fwd_slide_act" joint="home_fwd_slide" kv="40" ctrlrange="-0.8 0.8" forcerange="-80 80"/>
+    <velocity name="home_fwd_spin_act" joint="home_fwd_spin" kv="1.5" ctrlrange="-25 25" forcerange="-6 6"/>
+    <velocity name="away_gk_slide_act" joint="away_gk_slide" kv="40" ctrlrange="-0.8 0.8" forcerange="-80 80"/>
+    <velocity name="away_gk_spin_act" joint="away_gk_spin" kv="1.5" ctrlrange="-25 25" forcerange="-6 6"/>
+    <velocity name="away_def_slide_act" joint="away_def_slide" kv="40" ctrlrange="-0.8 0.8" forcerange="-80 80"/>
+    <velocity name="away_def_spin_act" joint="away_def_spin" kv="1.5" ctrlrange="-25 25" forcerange="-6 6"/>
+    <velocity name="away_mid_slide_act" joint="away_mid_slide" kv="40" ctrlrange="-0.8 0.8" forcerange="-80 80"/>
+    <velocity name="away_mid_spin_act" joint="away_mid_spin" kv="1.5" ctrlrange="-25 25" forcerange="-6 6"/>
+    <velocity name="away_fwd_slide_act" joint="away_fwd_slide" kv="40" ctrlrange="-0.8 0.8" forcerange="-80 80"/>
+    <velocity name="away_fwd_spin_act" joint="away_fwd_spin" kv="1.5" ctrlrange="-25 25" forcerange="-6 6"/>
+  </actuator>
+
+  <sensor>
+    <framepos name="ball_pos" objtype="site" objname="ball_site"/>
+    <framelinvel name="ball_linvel" objtype="site" objname="ball_site"/>
+  </sensor>
+
+  <keyframe>
+    <!-- 8 rods x (slide, spin), then ball xyz + quaternion. -->
+    <key name="kickoff" qpos="0 0  0 0  0 0  0 0  0 0  0 0  0 0  0 0  0 0 0.018 1 0 0 0"/>
+  </keyframe>
+</mujoco>

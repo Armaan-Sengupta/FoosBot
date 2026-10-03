@@ -1,0 +1,12 @@
+seed: 1
+task: B
+constraint: no_direct
+away_policy: scripted
+domain_rand: false
+n_envs: 2
+total_timesteps: 50000
+learning_rate: 0.0003
+n_steps: 512
+batch_size: 128
+algo: ppo
+device: auto
