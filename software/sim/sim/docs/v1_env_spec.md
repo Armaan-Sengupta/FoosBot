@@ -7,8 +7,8 @@
 ## Game Slice
 
 - **Field:** Full-size playing surface, 1.20 m × 0.68 m. Goal mouth 0.20 m wide.
-- **Rods:** 8 total (4 per team), lineup 1–2–5–4 from each goal. From the home goal (−x) to the away goal (+x): home goalkeeper, home defense, away forward, home midfield, away midfield, home forward, away defense, away goalkeeper.
-  - Home (controlled): goalkeeper (1), defense (2), midfield (5), forward (4).
+- **Rods:** 8 total (4 per team), lineup 1–2–5–3 from each goal. From the home goal (−x) to the away goal (+x): home goalkeeper, home defense, away forward, home midfield, away midfield, home forward, away defense, away goalkeeper.
+  - Home (controlled): goalkeeper (1), defense (2), midfield (5), forward (3).
   - Away (scripted/optional): the same lineup, mirrored.
 - **Rod mass:** solid 16 mm bar, 2 kg each.
 - **Ball:** 36 mm sphere, 25 g, with contact friction.
@@ -17,8 +17,8 @@
 
 | Parameter | Value | Notes |
 |-----------|-------|-------|
-| Physics timestep (`dt`) | 0.002 s | MuJoCo `option/timestep` |
-| Frame skip | 5 | Control at 100 Hz |
+| Physics timestep (`dt`) | 0.0005 s | MuJoCo `option/timestep` |
+| Frame skip | 20 | Control at 100 Hz |
 | Max episode steps | 1000 | ~10 s of control time |
 | Gravity | −9.81 m/s² | World −Z |
 
