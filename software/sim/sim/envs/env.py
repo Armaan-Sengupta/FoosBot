@@ -30,7 +30,7 @@ AWAY_ACTUATOR_IDX = list(range(ACTION_DIM, 2 * ACTION_DIM))
 
 def _player_geoms(team: str) -> dict[str, str]:
     """Map figure and foot geom names to the rod that carries them."""
-    counts = {"gk": 3, "def": 2, "mid": 5, "fwd": 3}
+    counts = {"gk": 1, "def": 2, "mid": 5, "fwd": 4}
     geoms: dict[str, str] = {}
     for rod, n in counts.items():
         for i in range(n):

@@ -1,8 +1,10 @@
 <!-- Foosball-v1 full-size table.
      Playing surface 1.20 m x 0.68 m (ITSF competition range).
      Goal mouth 0.20 m wide, opening height 0.15 m.
-     Eight rods, four per side, lineup 3-2-5-3 from each goal:
-       gk (3), def (2), mid (5), fwd (3).
+     Eight rods, four per side, lineup 1-2-5-4 from each goal:
+       gk (1), def (2), mid (5), fwd (4).
+     Order from the home goal (-x) to the away goal (+x):
+       home gk, home def, away fwd, home mid, away mid, home fwd, away def, away gk.
      Home defends -x and scores at +x.
      Each rod is a solid 16 mm bar, mass 2 kg. The bar does not collide:
      it passes through the side walls at the bearings, and the figures take contact.
@@ -10,6 +12,9 @@
 <mujoco model="table_v1">
   <compiler angle="radian" coordinate="local" inertiafromgeom="true"/>
   <option timestep="0.002" gravity="0 0 -9.81" integrator="implicitfast" cone="elliptic"/>
+  <visual>
+    <headlight ambient="0.5 0.5 0.5" diffuse="0.5 0.5 0.5" specular="0.5 0.5 0.5" active="1"/>
+  </visual>
 
   <default>
     <joint damping="0.05" armature="0.001" limited="true"/>
@@ -73,20 +78,16 @@
     <site name="goal_home" pos="0.66 0 0.075" size="0.03 0.10 0.075" type="box" rgba="0 1 0 0.2"/>
     <site name="goal_away" pos="-0.66 0 0.075" size="0.03 0.10 0.075" type="box" rgba="1 0 0 0.2"/>
 
-    <!-- HOME (scores at +x). Rod x from the -x goal line: gk 0.10, def 0.21, mid 0.36, fwd 0.51 m. -->
-    <body name="home_gk_rod" pos="-0.50 0 0.060">
-      <joint name="home_gk_slide" type="slide" axis="0 1 0" range="-0.10 0.10" damping="1.2"/>
+    <!-- From home goal (-x) to away goal (+x). Home (blue) kicks +x; away (red) kicks -x. -->
+    <body name="home_gk_rod" pos="-0.52 0 0.060">
+      <joint name="home_gk_slide" type="slide" axis="0 1 0" range="-0.22 0.22" damping="1.2"/>
       <joint name="home_gk_spin" type="hinge" axis="0 1 0" damping="0.04" limited="false"/>
       <geom class="rod" fromto="0 -0.50 0 0 0.50 0"/>
-      <geom name="home_gk_p0" class="player" fromto="0 -0.125 0 0 -0.125 -0.045"/>
-      <geom name="home_gk_p1" class="player" fromto="0 0 0 0 0 -0.045"/>
-      <geom name="home_gk_p2" class="player" fromto="0 0.125 0 0 0.125 -0.045"/>
-      <geom name="home_gk_p0_foot" class="foot" pos="0.012 -0.125 -0.045"/>
-      <geom name="home_gk_p1_foot" class="foot" pos="0.012 0 -0.045"/>
-      <geom name="home_gk_p2_foot" class="foot" pos="0.012 0.125 -0.045"/>
+      <geom name="home_gk_p0" class="player" fromto="0 0 0 0 0 -0.045"/>
+      <geom name="home_gk_p0_foot" class="foot" pos="0.012 0 -0.045"/>
     </body>
 
-    <body name="home_def_rod" pos="-0.39 0 0.060">
+    <body name="home_def_rod" pos="-0.37 0 0.060">
       <joint name="home_def_slide" type="slide" axis="0 1 0" range="-0.16 0.16" damping="1.2"/>
       <joint name="home_def_spin" type="hinge" axis="0 1 0" damping="0.04" limited="false"/>
       <geom class="rod" fromto="0 -0.50 0 0 0.50 0"/>
@@ -96,7 +97,21 @@
       <geom name="home_def_p1_foot" class="foot" pos="0.012 0.13 -0.045"/>
     </body>
 
-    <body name="home_mid_rod" pos="-0.24 0 0.060">
+    <body name="away_fwd_rod" pos="-0.22 0 0.060">
+      <joint name="away_fwd_slide" type="slide" axis="0 1 0" range="-0.10 0.10" damping="1.2"/>
+      <joint name="away_fwd_spin" type="hinge" axis="0 1 0" damping="0.04" limited="false"/>
+      <geom class="rod" fromto="0 -0.50 0 0 0.50 0"/>
+      <geom name="away_fwd_p0" class="player_away" fromto="0 -0.18 0 0 -0.18 -0.045"/>
+      <geom name="away_fwd_p1" class="player_away" fromto="0 -0.06 0 0 -0.06 -0.045"/>
+      <geom name="away_fwd_p2" class="player_away" fromto="0 0.06 0 0 0.06 -0.045"/>
+      <geom name="away_fwd_p3" class="player_away" fromto="0 0.18 0 0 0.18 -0.045"/>
+      <geom name="away_fwd_p0_foot" class="foot_away" pos="-0.012 -0.18 -0.045"/>
+      <geom name="away_fwd_p1_foot" class="foot_away" pos="-0.012 -0.06 -0.045"/>
+      <geom name="away_fwd_p2_foot" class="foot_away" pos="-0.012 0.06 -0.045"/>
+      <geom name="away_fwd_p3_foot" class="foot_away" pos="-0.012 0.18 -0.045"/>
+    </body>
+
+    <body name="home_mid_rod" pos="-0.07 0 0.060">
       <joint name="home_mid_slide" type="slide" axis="0 1 0" range="-0.08 0.08" damping="1.2"/>
       <joint name="home_mid_spin" type="hinge" axis="0 1 0" damping="0.04" limited="false"/>
       <geom class="rod" fromto="0 -0.50 0 0 0.50 0"/>
@@ -112,42 +127,7 @@
       <geom name="home_mid_p4_foot" class="foot" pos="0.012 0.20 -0.045"/>
     </body>
 
-    <body name="home_fwd_rod" pos="-0.09 0 0.060">
-      <joint name="home_fwd_slide" type="slide" axis="0 1 0" range="-0.12 0.12" damping="1.2"/>
-      <joint name="home_fwd_spin" type="hinge" axis="0 1 0" damping="0.04" limited="false"/>
-      <geom class="rod" fromto="0 -0.50 0 0 0.50 0"/>
-      <geom name="home_fwd_p0" class="player" fromto="0 -0.125 0 0 -0.125 -0.045"/>
-      <geom name="home_fwd_p1" class="player" fromto="0 0 0 0 0 -0.045"/>
-      <geom name="home_fwd_p2" class="player" fromto="0 0.125 0 0 0.125 -0.045"/>
-      <geom name="home_fwd_p0_foot" class="foot" pos="0.012 -0.125 -0.045"/>
-      <geom name="home_fwd_p1_foot" class="foot" pos="0.012 0 -0.045"/>
-      <geom name="home_fwd_p2_foot" class="foot" pos="0.012 0.125 -0.045"/>
-    </body>
-
-    <!-- AWAY (scores at -x). Mirrored lineup. -->
-    <body name="away_gk_rod" pos="0.50 0 0.060">
-      <joint name="away_gk_slide" type="slide" axis="0 1 0" range="-0.10 0.10" damping="1.2"/>
-      <joint name="away_gk_spin" type="hinge" axis="0 1 0" damping="0.04" limited="false"/>
-      <geom class="rod" fromto="0 -0.50 0 0 0.50 0"/>
-      <geom name="away_gk_p0" class="player_away" fromto="0 -0.125 0 0 -0.125 -0.045"/>
-      <geom name="away_gk_p1" class="player_away" fromto="0 0 0 0 0 -0.045"/>
-      <geom name="away_gk_p2" class="player_away" fromto="0 0.125 0 0 0.125 -0.045"/>
-      <geom name="away_gk_p0_foot" class="foot_away" pos="-0.012 -0.125 -0.045"/>
-      <geom name="away_gk_p1_foot" class="foot_away" pos="-0.012 0 -0.045"/>
-      <geom name="away_gk_p2_foot" class="foot_away" pos="-0.012 0.125 -0.045"/>
-    </body>
-
-    <body name="away_def_rod" pos="0.39 0 0.060">
-      <joint name="away_def_slide" type="slide" axis="0 1 0" range="-0.16 0.16" damping="1.2"/>
-      <joint name="away_def_spin" type="hinge" axis="0 1 0" damping="0.04" limited="false"/>
-      <geom class="rod" fromto="0 -0.50 0 0 0.50 0"/>
-      <geom name="away_def_p0" class="player_away" fromto="0 -0.13 0 0 -0.13 -0.045"/>
-      <geom name="away_def_p1" class="player_away" fromto="0 0.13 0 0 0.13 -0.045"/>
-      <geom name="away_def_p0_foot" class="foot_away" pos="-0.012 -0.13 -0.045"/>
-      <geom name="away_def_p1_foot" class="foot_away" pos="-0.012 0.13 -0.045"/>
-    </body>
-
-    <body name="away_mid_rod" pos="0.24 0 0.060">
+    <body name="away_mid_rod" pos="0.07 0 0.060">
       <joint name="away_mid_slide" type="slide" axis="0 1 0" range="-0.08 0.08" damping="1.2"/>
       <joint name="away_mid_spin" type="hinge" axis="0 1 0" damping="0.04" limited="false"/>
       <geom class="rod" fromto="0 -0.50 0 0 0.50 0"/>
@@ -163,16 +143,36 @@
       <geom name="away_mid_p4_foot" class="foot_away" pos="-0.012 0.20 -0.045"/>
     </body>
 
-    <body name="away_fwd_rod" pos="0.09 0 0.060">
-      <joint name="away_fwd_slide" type="slide" axis="0 1 0" range="-0.12 0.12" damping="1.2"/>
-      <joint name="away_fwd_spin" type="hinge" axis="0 1 0" damping="0.04" limited="false"/>
+    <body name="home_fwd_rod" pos="0.22 0 0.060">
+      <joint name="home_fwd_slide" type="slide" axis="0 1 0" range="-0.10 0.10" damping="1.2"/>
+      <joint name="home_fwd_spin" type="hinge" axis="0 1 0" damping="0.04" limited="false"/>
       <geom class="rod" fromto="0 -0.50 0 0 0.50 0"/>
-      <geom name="away_fwd_p0" class="player_away" fromto="0 -0.125 0 0 -0.125 -0.045"/>
-      <geom name="away_fwd_p1" class="player_away" fromto="0 0 0 0 0 -0.045"/>
-      <geom name="away_fwd_p2" class="player_away" fromto="0 0.125 0 0 0.125 -0.045"/>
-      <geom name="away_fwd_p0_foot" class="foot_away" pos="-0.012 -0.125 -0.045"/>
-      <geom name="away_fwd_p1_foot" class="foot_away" pos="-0.012 0 -0.045"/>
-      <geom name="away_fwd_p2_foot" class="foot_away" pos="-0.012 0.125 -0.045"/>
+      <geom name="home_fwd_p0" class="player" fromto="0 -0.18 0 0 -0.18 -0.045"/>
+      <geom name="home_fwd_p1" class="player" fromto="0 -0.06 0 0 -0.06 -0.045"/>
+      <geom name="home_fwd_p2" class="player" fromto="0 0.06 0 0 0.06 -0.045"/>
+      <geom name="home_fwd_p3" class="player" fromto="0 0.18 0 0 0.18 -0.045"/>
+      <geom name="home_fwd_p0_foot" class="foot" pos="0.012 -0.18 -0.045"/>
+      <geom name="home_fwd_p1_foot" class="foot" pos="0.012 -0.06 -0.045"/>
+      <geom name="home_fwd_p2_foot" class="foot" pos="0.012 0.06 -0.045"/>
+      <geom name="home_fwd_p3_foot" class="foot" pos="0.012 0.18 -0.045"/>
+    </body>
+
+    <body name="away_def_rod" pos="0.37 0 0.060">
+      <joint name="away_def_slide" type="slide" axis="0 1 0" range="-0.16 0.16" damping="1.2"/>
+      <joint name="away_def_spin" type="hinge" axis="0 1 0" damping="0.04" limited="false"/>
+      <geom class="rod" fromto="0 -0.50 0 0 0.50 0"/>
+      <geom name="away_def_p0" class="player_away" fromto="0 -0.13 0 0 -0.13 -0.045"/>
+      <geom name="away_def_p1" class="player_away" fromto="0 0.13 0 0 0.13 -0.045"/>
+      <geom name="away_def_p0_foot" class="foot_away" pos="-0.012 -0.13 -0.045"/>
+      <geom name="away_def_p1_foot" class="foot_away" pos="-0.012 0.13 -0.045"/>
+    </body>
+
+    <body name="away_gk_rod" pos="0.52 0 0.060">
+      <joint name="away_gk_slide" type="slide" axis="0 1 0" range="-0.22 0.22" damping="1.2"/>
+      <joint name="away_gk_spin" type="hinge" axis="0 1 0" damping="0.04" limited="false"/>
+      <geom class="rod" fromto="0 -0.50 0 0 0.50 0"/>
+      <geom name="away_gk_p0" class="player_away" fromto="0 0 0 0 0 -0.045"/>
+      <geom name="away_gk_p0_foot" class="foot_away" pos="-0.012 0 -0.045"/>
     </body>
 
     <!-- Ball: 36 mm diameter, 25 g. -->

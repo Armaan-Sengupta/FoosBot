@@ -7,8 +7,8 @@
 ## Game Slice
 
 - **Field:** Full-size playing surface, 1.20 m × 0.68 m. Goal mouth 0.20 m wide.
-- **Rods:** 8 total (4 per team), lineup 3–2–5–3 from each goal:
-  - Home (controlled): goalkeeper (3), defense (2), midfield (5), forward (3).
+- **Rods:** 8 total (4 per team), lineup 1–2–5–4 from each goal. From the home goal (−x) to the away goal (+x): home goalkeeper, home defense, away forward, home midfield, away midfield, home forward, away defense, away goalkeeper.
+  - Home (controlled): goalkeeper (1), defense (2), midfield (5), forward (4).
   - Away (scripted/optional): the same lineup, mirrored.
 - **Rod mass:** solid 16 mm bar, 2 kg each.
 - **Ball:** 36 mm sphere, 25 g, with contact friction.
