@@ -92,8 +92,12 @@ Constraint satisfaction/violations are logged in `info` and do **not** alter phy
 
 ## Reset Modes
 
-- **Deterministic:** Fixed ball at center `(0, 0, ball_r)`, rods at mid-travel, zero velocities. Seed only affects RNG consumers outside physics init.
-- **Random:** Ball xy sampled in central box; small velocity; rod slides jittered within joint limits.
+Set on the env (`reset_mode` or `spawn=BallSpawnConfig(...)`) or per call via `reset(options={"reset_mode": ...})`. `options["target_rod"]` selects the rod for the targeted modes (`home_forward`, `home_fwd`, `away_mid`, or home index `0..3`).
+
+- **standard / deterministic:** Fixed ball at center `(0, 0, ball_r)`, rods at mid-travel, zero velocities. Seed only affects RNG consumers outside physics init.
+- **random:** Ball xy sampled in the central box; small velocity; rod slides jittered within joint limits. This remains the constructor default.
+- **rod_targeted:** Ball starts just in front of `target_rod`, with y near one of that rod's figures, and velocity aimed at the figure.
+- **curriculum_interception:** Ball is already moving across `target_rod`'s x-line. Speed and the angle off a straight crossing are sampled.
 
 ## Seeding and Evaluation Protocol
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, SupportsFloat
 
@@ -11,6 +12,7 @@ import numpy as np
 from gymnasium import spaces
 
 from sim.envs.scripted import ScriptedAwayPolicy
+from sim.envs.spawn import BallSpawnConfig, resolve_spawn_call, resolve_target_rod
 from sim.rewards import RewardComputer, RewardConfig
 from sim.rewards.constraints import ConstraintConfig, ConstraintId, ConstraintTracker
 
@@ -74,6 +76,7 @@ class FoosballEnv(gym.Env):
         task: str = "B",
         constraint: str = "none",
         reset_mode: str = "random",
+        spawn: BallSpawnConfig | None = None,
         v_slide_max: float = 0.8,
         w_spin_max: float = 25.0,
         away_policy: str = "scripted",  # scripted | zero | none
@@ -86,7 +89,14 @@ class FoosballEnv(gym.Env):
         self.frame_skip = frame_skip
         self.max_episode_steps = max_episode_steps
         self.task = task
-        self.reset_mode = reset_mode
+        # An explicit spawn config supplies the default mode, unless reset_mode
+        # was set to something other than the historical default.
+        if spawn is None:
+            spawn = BallSpawnConfig(mode=reset_mode)
+        elif reset_mode != "random":
+            spawn = replace(spawn, mode=reset_mode)
+        self.spawn = spawn
+        self.reset_mode = spawn.mode
         self.v_slide_max = v_slide_max
         self.w_spin_max = w_spin_max
         self.away_policy_name = away_policy
@@ -134,6 +144,21 @@ class FoosballEnv(gym.Env):
         self._goal_home_size = self.model.site_size[self._goal_home_id].copy()
         self._goal_away_pos = self.model.site_pos[self._goal_away_id].copy()
         self._goal_away_size = self.model.site_size[self._goal_away_id].copy()
+
+        floor_id = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_GEOM, "floor")
+        ball_r = float(self.model.geom_size[self._ball_geom_id][0])
+        half = self.model.geom_size[floor_id]
+        margin = ball_r + 0.02
+        self._play_x = float(half[0] - margin)
+        self._play_y = float(half[1] - margin)
+        self._rod_body_ids = {
+            (team, rod): mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_BODY, f"{team}_{rod}_rod")
+            for team in ("home", "away")
+            for rod in ROD_NAMES
+        }
+        ball_jnt = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_JOINT, "ball_free")
+        self._ball_qadr = int(self.model.jnt_qposadr[ball_jnt])
+        self._ball_vadr = int(self.model.jnt_dofadr[ball_jnt])
 
     def _qpos_adr(self, joint_name: str) -> int:
         jid = self._joint_ids[joint_name]
@@ -222,46 +247,137 @@ class FoosballEnv(gym.Env):
         # Field ends at x=+/-0.60; goals extend to about +/-0.72.
         return bool(abs(pos[0]) > 0.90 or abs(pos[1]) > 0.50 or pos[2] < -0.05 or pos[2] > 0.35)
 
+    def _uniform(self, low: float, high: float) -> float:
+        assert self.np_random is not None
+        return float(self.np_random.uniform(low, high))
+
+    def _y_limit(self, requested: float) -> float:
+        return float(min(abs(requested), self._play_y))
+
+    def _figure_ys(self, team: str, rod: str) -> np.ndarray:
+        prefix = f"{team}_{rod}_p"
+        ys: list[float] = []
+        for gid in self._geom_id_to_meta:
+            name = mujoco.mj_id2name(self.model, mujoco.mjtObj.mjOBJ_GEOM, gid) or ""
+            if name.startswith(prefix) and not name.endswith("_foot"):
+                ys.append(float(self.model.geom_pos[gid][1]))
+        if not ys:
+            return np.zeros(1)
+        return np.unique(np.round(ys, 5))
+
+    def _rod_x(self, team: str, rod: str) -> float:
+        return float(self.model.body_pos[self._rod_body_ids[(team, rod)]][0])
+
+    def _lane_room(self, rod_x: float, travel_sign: float, clearance: float) -> float:
+        """Open distance on the side the ball travels from, short of the next rod."""
+        xs = sorted(float(self.model.body_pos[bid][0]) for bid in self._rod_body_ids.values())
+        if travel_sign > 0:
+            bounds = [x for x in xs if x < rod_x - 1e-4]
+            bound = bounds[-1] if bounds else -self._play_x
+            gap = rod_x - bound
+        else:
+            bounds = [x for x in xs if x > rod_x + 1e-4]
+            bound = bounds[0] if bounds else self._play_x
+            gap = bound - rod_x
+        return gap - clearance
+
+    def _sample_ball(self, cfg: BallSpawnConfig) -> tuple[np.ndarray, np.ndarray, str | None]:
+        """Return ball xy, free-joint velocity (6,), and canonical rod name if any."""
+        if cfg.mode in ("standard", "deterministic"):
+            return np.zeros(2), np.zeros(6), None
+        if cfg.mode == "random":
+            ball_xy, ball_v = self._sample_random_center()
+            return ball_xy, ball_v, None
+        if cfg.mode == "rod_targeted":
+            return self._sample_rod_targeted(cfg)
+        if cfg.mode == "curriculum_interception":
+            return self._sample_curriculum(cfg)
+        raise ValueError(f"Unknown spawn mode {cfg.mode!r}.")
+
+    def _sample_random_center(self) -> tuple[np.ndarray, np.ndarray]:
+        assert self.np_random is not None
+        # Stay between the two 3-rod lines (x = +/-0.09) so the ball does not spawn inside a figure.
+        ball_xy = self.np_random.uniform(low=[-0.04, -0.10], high=[0.04, 0.10])
+        ball_v = np.zeros(6)
+        ball_v[:2] = self.np_random.uniform(-0.3, 0.3, size=2)
+        for name in ALL_JOINTS:
+            if not name.endswith("_slide"):
+                continue
+            jid = self._joint_ids[name]
+            lo, hi = self.model.jnt_range[jid]
+            span = 0.3 * (hi - lo)
+            self.data.qpos[self._qpos_adr(name)] = float(self.np_random.uniform(-span, span))
+        return ball_xy, ball_v
+
+    def _sample_rod_targeted(self, cfg: BallSpawnConfig) -> tuple[np.ndarray, np.ndarray, str]:
+        team, rod = resolve_target_rod(cfg.target_rod)
+        rod_x = self._rod_x(team, rod)
+        front = 1.0 if team == "home" else -1.0
+        y_lim = self._y_limit(cfg.y_limit)
+        figure_y = float(self.np_random.choice(self._figure_ys(team, rod)))
+        ball_y = float(np.clip(figure_y + self._uniform(-cfg.aim_y_jitter, cfg.aim_y_jitter), -y_lim, y_lim))
+        room = self._lane_room(rod_x, travel_sign=-front, clearance=0.06)
+        lo, hi = cfg.x_offset_range
+        hi = min(hi, max(room, 0.05))
+        lo = min(lo, hi)
+        offset = self._uniform(lo, hi) if hi > lo else hi
+        ball_x = rod_x + front * offset
+        aim = np.array([rod_x - ball_x, figure_y - ball_y], dtype=np.float64)
+        norm = float(np.linalg.norm(aim))
+        direction = aim / max(norm, 1e-8)
+        speed = self._uniform(*cfg.speed_range)
+        ball_v = np.zeros(6)
+        ball_v[0] = direction[0] * speed
+        ball_v[1] = direction[1] * speed
+        return np.array([ball_x, ball_y]), ball_v, f"{team}_{rod}"
+
+    def _sample_curriculum(self, cfg: BallSpawnConfig) -> tuple[np.ndarray, np.ndarray, str]:
+        team, rod = resolve_target_rod(cfg.target_rod)
+        rod_x = self._rod_x(team, rod)
+        y_lim = self._y_limit(cfg.y_limit)
+        min_clear = 0.05
+        sides = [sign for sign in (1.0, -1.0) if self._lane_room(rod_x, sign, clearance=0.06) >= min_clear]
+        if not sides:
+            sides = [1.0]
+        direction = float(self.np_random.choice(np.asarray(sides, dtype=np.float64)))
+        room = max(self._lane_room(rod_x, direction, clearance=0.06), min_clear)
+        lo, hi = cfg.cross_offset_range
+        hi = min(hi, room)
+        lo = min(max(lo, min_clear), hi)
+        offset = self._uniform(lo, hi) if hi > lo else hi
+        theta = self._uniform(*cfg.angle_range)
+        speed = self._uniform(*cfg.intercept_speed_range)
+        vx = direction * speed * float(np.cos(theta))
+        vy = speed * float(np.sin(theta))
+        figure_y = float(self.np_random.choice(self._figure_ys(team, rod)))
+        y_cross = float(np.clip(figure_y + self._uniform(-cfg.cross_y_jitter, cfg.cross_y_jitter), -y_lim, y_lim))
+        ball_x = rod_x - direction * offset
+        ball_y = float(np.clip(y_cross - vy * (offset / max(abs(vx), 1e-6)), -y_lim, y_lim))
+        ball_v = np.zeros(6)
+        ball_v[0] = vx
+        ball_v[1] = vy
+        return np.array([ball_x, ball_y]), ball_v, f"{team}_{rod}"
+
     def reset(
         self, *, seed: int | None = None, options: dict[str, Any] | None = None
     ) -> tuple[np.ndarray, dict[str, Any]]:
         super().reset(seed=seed)
-        options = options or {}
-        reset_mode = options.get("reset_mode", self.reset_mode)
+        cfg = resolve_spawn_call(options, self.spawn)
 
         mujoco.mj_resetData(self.model, self.data)
         self.model.body_mass[:] = self._default_body_mass
         self.model.geom_friction[:] = self._default_geom_friction
         self._apply_domain_rand()
 
-        # Zero rod joints
+        # Zero rod joints. Random mode jitters slides while sampling the ball.
         for name in self._joint_ids:
             self.data.qpos[self._qpos_adr(name)] = 0.0
             self.data.qvel[self._qvel_adr(name)] = 0.0
 
-        # Ball freejoint: find qpos address
-        ball_jnt = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_JOINT, "ball_free")
-        adr = int(self.model.jnt_qposadr[ball_jnt])
-        dadr = int(self.model.jnt_dofadr[ball_jnt])
-
-        if reset_mode == "deterministic":
-            ball_xy = np.array([0.0, 0.0])
-            ball_v = np.zeros(6)
-        else:
-            assert self.np_random is not None
-            # Stay between the two 3-rod lines (x = +/-0.09) so the ball does not spawn inside a figure.
-            ball_xy = self.np_random.uniform(low=[-0.04, -0.10], high=[0.04, 0.10])
-            ball_v = np.zeros(6)
-            ball_v[:2] = self.np_random.uniform(-0.3, 0.3, size=2)
-            for name in ALL_JOINTS:
-                if not name.endswith("_slide"):
-                    continue
-                jid = self._joint_ids[name]
-                lo, hi = self.model.jnt_range[jid]
-                span = 0.3 * (hi - lo)
-                self.data.qpos[self._qpos_adr(name)] = float(self.np_random.uniform(-span, span))
+        ball_xy, ball_v, target_rod = self._sample_ball(cfg)
 
         ball_r = float(self.model.geom_size[self._ball_geom_id][0])
+        adr, dadr = self._ball_qadr, self._ball_vadr
         self.data.qpos[adr : adr + 3] = [ball_xy[0], ball_xy[1], ball_r]
         self.data.qpos[adr + 3 : adr + 7] = [1.0, 0.0, 0.0, 0.0]
         self.data.qvel[dadr : dadr + 6] = ball_v
@@ -277,6 +393,8 @@ class FoosballEnv(gym.Env):
         info = {
             "env_version": self.env_version,
             "task": self.task,
+            "spawn_mode": cfg.mode,
+            "target_rod": target_rod,
             **self.constraint_tracker.info_snapshot(),
         }
         return obs, info
