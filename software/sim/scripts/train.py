@@ -16,12 +16,15 @@ def main() -> None:
     parser.add_argument("--config", type=str, default="configs/ppo_baseline.yaml")
     parser.add_argument("--output", type=str, default="runs/ppo_baseline")
     parser.add_argument("--timesteps", type=int, default=None)
+    parser.add_argument("--seed", type=int, default=None)
     args = parser.parse_args()
 
     with open(args.config) as f:
         config = yaml.safe_load(f)
     if args.timesteps is not None:
         config["total_timesteps"] = args.timesteps
+    if args.seed is not None:
+        config["seed"] = args.seed
 
     algo = config.get("algo", "ppo").lower()
     out = Path(args.output)
