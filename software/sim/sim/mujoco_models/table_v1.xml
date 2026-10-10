@@ -9,7 +9,9 @@
      Home defends -x and scores at +x.
      Each rod is a solid 16 mm bar, mass 2 kg. The bar does not collide:
      it passes through the side walls at the bearings, and the figures take contact.
-     Ball diameter 36 mm, mass 25 g. -->
+     Ball diameter 36 mm, mass 25 g.
+     Each corner is a 7 degree wedge (legs 0.15 m) so a ball there rolls
+     back onto the flat field. -->
 <mujoco model="table_v1">
   <compiler angle="radian" coordinate="local" inertiafromgeom="true"/>
   <option timestep="0.0005" gravity="0 0 -9.81" integrator="implicitfast" cone="elliptic"
@@ -61,6 +63,11 @@
     <texture name="grid" type="2d" builtin="checker" rgb1="0.1 0.35 0.15" rgb2="0.12 0.4 0.18"
              width="256" height="256"/>
     <material name="field" texture="grid" texrepeat="8 5" reflectance="0.05"/>
+    <!-- Same wedge, mirrored so local +x/+y can point into each corner. -->
+    <mesh name="ramp_nn" file="corner_ramp.obj"/>
+    <mesh name="ramp_np" file="corner_ramp.obj" scale="1 -1 1"/>
+    <mesh name="ramp_pn" file="corner_ramp.obj" scale="-1 1 1"/>
+    <mesh name="ramp_pp" file="corner_ramp.obj" scale="-1 -1 1"/>
   </asset>
 
   <worldbody>
@@ -84,6 +91,17 @@
     <geom name="end_neg_x_left" class="wall" size="0.015 0.12 0.075" pos="-0.615 0.22 0.075"/>
     <geom name="end_neg_x_right" class="wall" size="0.015 0.12 0.075" pos="-0.615 -0.22 0.075"/>
     <geom name="end_neg_x_top" class="wall" size="0.015 0.34 0.015" pos="-0.615 0 0.165"/>
+
+    <!-- 7° corner wedges. Origin is the inner wall corner; the slope meets the
+         field at z=0 along the hypotenuse, 0.15 m down each wall. -->
+    <geom name="ramp_nn" type="mesh" mesh="ramp_nn" pos="-0.60 -0.34 0"
+          rgba="0.14 0.42 0.20 1" friction="0.10 0.001 0.0001" solref="0.004 0.28"/>
+    <geom name="ramp_np" type="mesh" mesh="ramp_np" pos="-0.60 0.34 0"
+          rgba="0.14 0.42 0.20 1" friction="0.10 0.001 0.0001" solref="0.004 0.28"/>
+    <geom name="ramp_pn" type="mesh" mesh="ramp_pn" pos="0.60 -0.34 0"
+          rgba="0.14 0.42 0.20 1" friction="0.10 0.001 0.0001" solref="0.004 0.28"/>
+    <geom name="ramp_pp" type="mesh" mesh="ramp_pp" pos="0.60 0.34 0"
+          rgba="0.14 0.42 0.20 1" friction="0.10 0.001 0.0001" solref="0.004 0.28"/>
 
     <geom name="goal_home_back" class="wall" size="0.01 0.10 0.075" pos="0.71 0 0.075" rgba="0.2 0.2 0.25 0.4"/>
     <geom name="goal_away_back" class="wall" size="0.01 0.10 0.075" pos="-0.71 0 0.075" rgba="0.2 0.2 0.25 0.4"/>

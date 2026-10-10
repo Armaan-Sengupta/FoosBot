@@ -101,7 +101,7 @@ def train_ppo(
         gamma=float(config.get("gamma", 0.99)),
         gae_lambda=float(config.get("gae_lambda", 0.95)),
         clip_range=float(config.get("clip_range", 0.2)),
-        ent_coef=float(config.get("ent_coef", 0.01)),
+        entropy=float(config.get("entropy", 0.01)),
         verbose=1,
         seed=seed,
         tensorboard_log=str(log_dir),
