@@ -1,5 +1,10 @@
 import AppKit
 import AVFoundation
+import CoreMedia
+import CoreVideo
+import os
+
+private let fpsLog = Logger(subsystem: "local.foosball.azure-kinect-viewer", category: "fps")
 
 final class PreviewView: NSView {
     override func makeBackingLayer() -> CALayer { AVCaptureVideoPreviewLayer() }
@@ -15,12 +20,37 @@ final class PreviewView: NSView {
     required init?(coder: NSCoder) { nil }
 }
 
+final class FrameCounter: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
+    var onSample: ((Double, Int, Int) -> Void)?
+    private var windowStart = CACurrentMediaTime()
+    private var frames = 0
+
+    func captureOutput(
+        _ output: AVCaptureOutput,
+        didOutput sampleBuffer: CMSampleBuffer,
+        from connection: AVCaptureConnection
+    ) {
+        frames += 1
+        let now = CACurrentMediaTime()
+        let elapsed = now - windowStart
+        guard elapsed >= 1.0, let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
+        let fps = Double(frames) / elapsed
+        let width = CVPixelBufferGetWidth(pixelBuffer)
+        let height = CVPixelBufferGetHeight(pixelBuffer)
+        frames = 0
+        windowStart = now
+        DispatchQueue.main.async { self.onSample?(fps, width, height) }
+    }
+}
+
 final class Viewer: NSObject, NSApplicationDelegate {
     let window: NSWindow
     let preview = PreviewView(frame: .zero)
     let popup = NSPopUpButton()
     let status = NSTextField(labelWithString: "Requesting camera access…")
+    let frameCounter = FrameCounter()
     var session: AVCaptureSession?
+    var modeLabel = ""
 
     override init() {
         window = NSWindow(
@@ -117,17 +147,32 @@ final class Viewer: NSObject, NSApplicationDelegate {
         start(device)
     }
 
+    /// Highest advertised rate, then the largest frame at that rate.
+    func fastestFormat(_ device: AVCaptureDevice) -> (format: AVCaptureDevice.Format, range: AVFrameRateRange)? {
+        var best: (format: AVCaptureDevice.Format, range: AVFrameRateRange)?
+        for format in device.formats {
+            for range in format.videoSupportedFrameRateRanges {
+                guard let current = best else {
+                    best = (format, range)
+                    continue
+                }
+                let dims = CMVideoFormatDescriptionGetDimensions(format.formatDescription)
+                let currentDims = CMVideoFormatDescriptionGetDimensions(current.format.formatDescription)
+                let pixels = Int(dims.width) * Int(dims.height)
+                let currentPixels = Int(currentDims.width) * Int(currentDims.height)
+                if range.maxFrameRate > current.range.maxFrameRate
+                    || (range.maxFrameRate == current.range.maxFrameRate && pixels > currentPixels) {
+                    best = (format, range)
+                }
+            }
+        }
+        return best
+    }
+
     func start(_ device: AVCaptureDevice) {
         session?.stopRunning()
         let session = AVCaptureSession()
         session.beginConfiguration()
-        if session.canSetSessionPreset(.hd1920x1080) {
-            session.sessionPreset = .hd1920x1080
-        } else if session.canSetSessionPreset(.hd1280x720) {
-            session.sessionPreset = .hd1280x720
-        } else {
-            session.sessionPreset = .high
-        }
         do {
             let input = try AVCaptureDeviceInput(device: device)
             guard session.canAddInput(input) else {
@@ -135,23 +180,56 @@ final class Viewer: NSObject, NSApplicationDelegate {
                 return
             }
             session.addInput(input)
+            if let choice = fastestFormat(device) {
+                try applyMaxRate(device, choice: choice)
+                let dims = CMVideoFormatDescriptionGetDimensions(choice.format.formatDescription)
+                modeLabel = "\(dims.width)x\(dims.height) @ \(Int(choice.range.maxFrameRate.rounded())) fps"
+            }
         } catch {
             status.stringValue = error.localizedDescription
             return
         }
+        let videoOutput = AVCaptureVideoDataOutput()
+        videoOutput.alwaysDiscardsLateVideoFrames = false
+        videoOutput.setSampleBufferDelegate(frameCounter, queue: DispatchQueue(label: "kinect.frames"))
+        if session.canAddOutput(videoOutput) { session.addOutput(videoOutput) }
         session.commitConfiguration()
+        // Committing the session can drop the device back to 15 fps. Pin the rate again.
+        if let choice = fastestFormat(device) {
+            try? applyMaxRate(device, choice: choice)
+        }
+        frameCounter.onSample = { [weak self] fps, width, height in
+            guard let self else { return }
+            let line = String(format: "Live: %@  %dx%d  measured %.1f fps", device.localizedName, width, height, fps)
+            self.status.stringValue = line
+            fpsLog.info("\(line, privacy: .public)")
+        }
         preview.previewLayer.session = session
         self.session = session
-        status.stringValue = "Starting \(device.localizedName)…"
+        status.stringValue = "Starting \(device.localizedName) \(modeLabel)…"
         DispatchQueue.global(qos: .userInitiated).async {
             session.startRunning()
-            let preset = session.sessionPreset.rawValue
+            if let choice = self.fastestFormat(device) {
+                try? self.applyMaxRate(device, choice: choice)
+            }
+            let dur = device.activeVideoMinFrameDuration.seconds
+            let locked = dur > 0 ? 1.0 / dur : 0
+            fpsLog.info("locked \(self.modeLabel, privacy: .public) duration \(dur, privacy: .public) implied \(locked, privacy: .public)")
             DispatchQueue.main.async {
-                self.status.stringValue = session.isRunning
-                    ? "Live: \(device.localizedName)  (\(preset))"
-                    : "Failed to start \(device.localizedName)"
+                if !session.isRunning {
+                    self.status.stringValue = "Failed to start \(device.localizedName)"
+                }
             }
         }
+    }
+
+    func applyMaxRate(_ device: AVCaptureDevice, choice: (format: AVCaptureDevice.Format, range: AVFrameRateRange)) throws {
+        try device.lockForConfiguration()
+        device.activeFormat = choice.format
+        let frameDuration = choice.range.minFrameDuration
+        device.activeVideoMinFrameDuration = frameDuration
+        device.activeVideoMaxFrameDuration = frameDuration
+        device.unlockForConfiguration()
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }

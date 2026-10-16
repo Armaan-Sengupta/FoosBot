@@ -4,7 +4,7 @@ Hardware checks that sit outside the simulator.
 
 ## Kinect color feed (macOS)
 
-The Azure Kinect SDK does not run on macOS. `kinect/` opens the color sensor as a USB camera. Depth is not available. macOS exposes the color stream up to 1920×1080.
+The Azure Kinect SDK does not run on macOS. `kinect/` opens the color sensor as a USB camera. Depth is not available. The viewer locks the fastest mode macOS exposes: 1920×1080 at 30 fps. The sensor has no faster color mode.
 
 ```bash
 software/testing/kinect/build.sh
