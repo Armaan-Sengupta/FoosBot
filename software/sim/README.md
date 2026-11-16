@@ -15,6 +15,10 @@ python scripts/train.py --config configs/ppo_config.yaml --output runs/ppo --tim
 python scripts/train.py --config configs/ppo_one_rod.yaml --output runs/one_rod --timesteps 100000
 python scripts/evaluate.py --mode baseline --output runs/baseline_report.json
 python scripts/evaluate.py --mode constraints --output runs/constraint_report.json
+
+# Training curves (from tee'd log + evaluations.npz) and policy diagnose plots:
+python scripts/plot_training.py --run runs/one_rod
+python scripts/diagnose_policy.py --model runs/one_rod/model.zip --config configs/ppo_one_rod.yaml
 ```
 
 ## Package layout

@@ -68,7 +68,7 @@ class _SaveModelCallback(BaseCallback):
         return True
 
 
-def _env_kwargs_from_config(config: dict[str, Any]) -> dict[str, Any]:
+def env_kwargs_from_config(config: dict[str, Any]) -> dict[str, Any]:
     """Map YAML training fields onto FoosballEnv constructor kwargs."""
     keys = (
         "away_policy",
@@ -87,6 +87,10 @@ def _env_kwargs_from_config(config: dict[str, Any]) -> dict[str, Any]:
     return kwargs
 
 
+# Backwards-compatible alias.
+_env_kwargs_from_config = env_kwargs_from_config
+
+
 def train_ppo(
     config: dict[str, Any],
     *,
@@ -102,7 +106,7 @@ def train_ppo(
     model_path = output_dir / "model.zip"
 
     seed = int(config.get("seed", 0))
-    env_kwargs = _env_kwargs_from_config(config)
+    env_kwargs = env_kwargs_from_config(config)
     env = build_vec_env(
         n_envs=int(config.get("n_envs", 4)),
         task=config.get("task", "B"),
