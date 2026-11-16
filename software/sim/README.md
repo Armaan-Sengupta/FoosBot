@@ -10,7 +10,9 @@ python3 -m venv .venv
 source .venv/bin/activate
 pip install -e .
 python scripts/smoke_test.py
-python scripts/train.py --config configs/ppo_baseline.yaml --output runs/ppo_baseline --timesteps 20000
+python scripts/train.py --config configs/ppo_config.yaml --output runs/ppo --timesteps 20000
+# One-rod curriculum (forward only + track/touch shaping):
+python scripts/train.py --config configs/ppo_one_rod.yaml --output runs/one_rod --timesteps 100000
 python scripts/evaluate.py --mode baseline --output runs/baseline_report.json
 python scripts/evaluate.py --mode constraints --output runs/constraint_report.json
 ```

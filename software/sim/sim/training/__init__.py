@@ -8,7 +8,7 @@ from typing import Any, Callable
 import gymnasium as gym
 import numpy as np
 from stable_baselines3 import PPO, SAC
-from stable_baselines3.common.callbacks import CheckpointCallback, EvalCallback
+from stable_baselines3.common.callbacks import BaseCallback, EvalCallback
 from stable_baselines3.common.monitor import Monitor
 from stable_baselines3.common.vec_env import DummyVecEnv, SubprocVecEnv
 
@@ -21,16 +21,13 @@ def make_foosball_fn(
     constraint: str = "none",
     seed: int = 0,
     rank: int = 0,
-    monitor_dir: str | None = None,
     **env_kwargs: Any,
 ) -> Callable[[], gym.Env]:
     def _thunk() -> gym.Env:
         env = FoosballEnv(task=task, constraint=constraint, **env_kwargs)
         env.reset(seed=seed + rank)
-        if monitor_dir:
-            Path(monitor_dir).mkdir(parents=True, exist_ok=True)
-            env = Monitor(env, filename=str(Path(monitor_dir) / f"train_{rank}"))
-        return env
+        # Monitor tracks episode reward for the training log. No file is written.
+        return Monitor(env)
 
     return _thunk
 
@@ -42,7 +39,6 @@ def build_vec_env(
     constraint: str = "none",
     seed: int = 0,
     use_subprocess: bool = False,
-    monitor_dir: str | None = None,
     **env_kwargs: Any,
 ) -> DummyVecEnv | SubprocVecEnv:
     fns = [
@@ -51,7 +47,6 @@ def build_vec_env(
             constraint=constraint,
             seed=seed,
             rank=i,
-            monitor_dir=monitor_dir,
             **env_kwargs,
         )
         for i in range(n_envs)
@@ -61,34 +56,67 @@ def build_vec_env(
     return DummyVecEnv(fns)
 
 
+class _SaveModelCallback(BaseCallback):
+    """Overwrite one zip when the eval score improves."""
+
+    def __init__(self, path: Path) -> None:
+        super().__init__(verbose=0)
+        self.path = str(path)
+
+    def _on_step(self) -> bool:
+        self.model.save(self.path)
+        return True
+
+
+def _env_kwargs_from_config(config: dict[str, Any]) -> dict[str, Any]:
+    """Map YAML training fields onto FoosballEnv constructor kwargs."""
+    keys = (
+        "away_policy",
+        "domain_rand",
+        "control_rod",
+        "obs_mode",
+        "reset_mode",
+        "ball_track",
+        "touch",
+        "ball_progress",
+    )
+    kwargs: dict[str, Any] = {}
+    for key in keys:
+        if key in config and config[key] is not None:
+            kwargs[key] = config[key]
+    return kwargs
+
+
 def train_ppo(
     config: dict[str, Any],
     *,
     output_dir: str | Path,
 ) -> PPO:
+    """Train PPO and write two files into output_dir.
+
+    model.zip is the policy with the best eval score so far, replaced in place.
+    evaluations.npz is the test score at each eval. Nothing else is written.
+    """
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
-    log_dir = output_dir / "tb"
-    ckpt_dir = output_dir / "checkpoints"
-    ckpt_dir.mkdir(parents=True, exist_ok=True)
+    model_path = output_dir / "model.zip"
 
     seed = int(config.get("seed", 0))
+    env_kwargs = _env_kwargs_from_config(config)
     env = build_vec_env(
         n_envs=int(config.get("n_envs", 4)),
         task=config.get("task", "B"),
         constraint=config.get("constraint", "none"),
         seed=seed,
         use_subprocess=bool(config.get("use_subprocess", False)),
-        monitor_dir=str(output_dir / "monitor"),
-        away_policy=config.get("away_policy", "scripted"),
-        domain_rand=bool(config.get("domain_rand", False)),
+        **env_kwargs,
     )
     eval_env = build_vec_env(
         n_envs=1,
         task=config.get("task", "B"),
         constraint=config.get("constraint", "none"),
         seed=seed + 10_000,
-        away_policy=config.get("away_policy", "scripted"),
+        **env_kwargs,
     )
 
     model = PPO(
@@ -101,22 +129,17 @@ def train_ppo(
         gamma=float(config.get("gamma", 0.99)),
         gae_lambda=float(config.get("gae_lambda", 0.95)),
         clip_range=float(config.get("clip_range", 0.2)),
-        entropy=float(config.get("entropy", 0.01)),
+        target_kl=None if config.get("target_kl") is None else float(config["target_kl"]),
+        ent_coef=float(config.get("entropy", 0.01)),
         verbose=1,
         seed=seed,
-        tensorboard_log=str(log_dir),
         device=config.get("device", "auto"),
     )
 
-    checkpoint_cb = CheckpointCallback(
-        save_freq=max(1, int(config.get("checkpoint_freq", 25_000)) // int(config.get("n_envs", 4))),
-        save_path=str(ckpt_dir),
-        name_prefix="ppo_foosball",
-    )
     eval_cb = EvalCallback(
         eval_env,
-        best_model_save_path=str(output_dir / "best"),
-        log_path=str(output_dir / "eval"),
+        callback_on_new_best=_SaveModelCallback(model_path),
+        log_path=str(output_dir),
         eval_freq=max(1, int(config.get("eval_freq", 10_000)) // int(config.get("n_envs", 4))),
         n_eval_episodes=int(config.get("n_eval_episodes", 5)),
         deterministic=True,
@@ -124,11 +147,12 @@ def train_ppo(
 
     model.learn(
         total_timesteps=int(config.get("total_timesteps", 100_000)),
-        callback=[checkpoint_cb, eval_cb],
+        callback=eval_cb,
         progress_bar=bool(config.get("progress_bar", False)),
     )
-    final_path = output_dir / "ppo_foosball_final.zip"
-    model.save(str(final_path))
+    # A run shorter than the first eval never triggers the callback.
+    if not model_path.exists():
+        model.save(str(model_path))
     env.close()
     eval_env.close()
     return model
@@ -154,11 +178,10 @@ def train_sac(config: dict[str, Any], *, output_dir: str | Path) -> SAC:
         tau=float(config.get("tau", 0.005)),
         verbose=1,
         seed=int(config.get("seed", 0)),
-        tensorboard_log=str(output_dir / "tb"),
         device=config.get("device", "auto"),
     )
     model.learn(total_timesteps=int(config.get("total_timesteps", 100_000)))
-    model.save(str(output_dir / "sac_foosball_final.zip"))
+    model.save(str(output_dir / "model.zip"))
     env.close()
     return model
 

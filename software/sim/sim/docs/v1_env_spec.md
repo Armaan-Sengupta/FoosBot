@@ -1,7 +1,7 @@
 # Foosball Sim v1 Environment Spec
 
 **Environment ID:** `Foosball-v1`  
-**Version:** `1.1.0`  
+**Version:** `1.2.0`  
 **Stack:** MuJoCo + Gymnasium + Stable-Baselines3 (PPO)
 
 ## Game Slice
@@ -24,6 +24,8 @@
 
 ## Action Space
 
+### Full team (default)
+
 `Box(low=-1, high=1, shape=(8,), dtype=float32)`
 
 For home rods `[gk, def, mid, fwd]`, interleaved as slide then spin:
@@ -37,7 +39,13 @@ Defaults: `v_slide_max = 0.8`, `ω_spin_max = 25.0`. Actions are clipped to `[-1
 
 Away rods are either held fixed or driven by a scripted policy (not in the agent action vector for v1).
 
+### One-rod curriculum (`control_rod=gk|def|mid|fwd`)
+
+`Box(low=-1, high=1, shape=(2,), dtype=float32)` — `[slide, spin]` for that rod only. Other home rods are held at zero command. Default spawn becomes `rod_targeted` for `home_<control_rod>` when `reset_mode` is left at `random`.
+
 ## Observation Space
+
+### Full (default, `obs_mode=full`)
 
 `Box(low=-inf, high=inf, shape=(42,), dtype=float32)`
 
@@ -51,6 +59,10 @@ Away rods are either held fixed or driven by a scripted policy (not in the agent
 | 40–41 | Ball → away goal vector (xy) | m |
 
 Spin angles are wrapped to `[−π, π]` in observations.
+
+### Reduced (`obs_mode=reduced`, requires `control_rod`)
+
+`Box(..., shape=(14,), dtype=float32)` — ball pos/vel (6) + controlled rod slide/spin/vels (4) + goal xy vectors (4).
 
 ## Goals and Termination
 
@@ -66,10 +78,12 @@ Spin angles are wrapped to `[−π, π]` in observations.
 | `goal_home` | +1.0 | Sparse reward for valid home goal |
 | `goal_away` | −1.0 | Penalty if away scores |
 | `ball_progress` | 0.01 | Dense: Δ(ball.x) toward +x goal (Task A/B) |
+| `ball_track` | 0.0 (off) | Dense: reward for reducing lateral gap between a figure on the controlled rod and the ball |
+| `touch` | 0.0 (off) | Bonus when the controlled (or any home) rod newly contacts the ball |
 | `alive` | −0.0001 | Small time penalty |
 | `constraint_violation` | 0.0 (info only) | Tracked separately; see constraints |
 
-Primary success signal remains sparse goal reward. Dense terms are optional via task config.
+Primary success signal remains sparse goal reward. Dense terms are optional via env/config (`ball_track`, `touch`, `ball_progress`). One-rod curriculum enables track + touch by default in `configs/ppo_one_rod.yaml`.
 
 ## Tasks
 

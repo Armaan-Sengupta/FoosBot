@@ -64,6 +64,32 @@ def main() -> int:
     print("calibration items", len(DEFAULT_CALIBRATION_CHECKLIST))
     env.close()
     env2.close()
+
+    # One-rod curriculum: 2-D action, reduced obs, track/touch shaping.
+    env3 = FoosballEnv(
+        task="B",
+        control_rod="fwd",
+        away_policy="zero",
+        ball_track=0.08,
+        touch=0.15,
+    )
+    assert env3.action_space.shape == (2,), env3.action_space.shape
+    assert env3.observation_space.shape == (14,), env3.observation_space.shape
+    obs, info = env3.reset(seed=7)
+    assert obs.shape == (14,), obs.shape
+    assert info.get("control_rod") == "fwd"
+    saw_touch = False
+    for i in range(80):
+        # Bias slide toward the ball so track shaping and contacts are exercised.
+        slide = float(np.clip((obs[1] - obs[6]) * 4.0, -1.0, 1.0))
+        action = np.array([slide, 0.6], dtype=np.float32)
+        obs, reward, term, trunc, info = env3.step(action)
+        saw_touch = saw_touch or bool(info.get("touched"))
+        if term or trunc:
+            obs, info = env3.reset(seed=8 + i)
+    print("one-rod smoke ok", "touched" if saw_touch else "no_touch_this_seed", info.get("track_error"))
+    env3.close()
+
     print("SMOKE_OK")
     return 0
 

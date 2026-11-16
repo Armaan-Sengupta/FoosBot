@@ -1,0 +1,45 @@
+# One-rod curriculum: home forward only, dense track + touch rewards.
+#   python scripts/train.py --config configs/ppo_one_rod.yaml --output runs/one_rod --timesteps 100000
+
+seed: 0
+
+# Score goals, but with dense shaping so the policy is not waiting on sparse goals alone.
+task: B
+constraint: none
+
+# Hold the opponent still so early learning is about contacting and directing the ball.
+away_policy: zero
+
+domain_rand: false
+
+# Only the forward rod (slide + spin). Observation shrinks to ball + that rod + goals.
+control_rod: fwd
+obs_mode: reduced
+
+# Ball starts on a crossing path toward the forward rod (harder than parked in front).
+reset_mode: curriculum_interception
+
+# Dense rewards (in addition to goal +/-1 and small ball_progress / alive).
+# ball_track: reward for closing the lateral gap between a forward figure and the ball.
+# touch: bonus each time the forward rod newly contacts the ball.
+ball_track: 0.1
+touch: 0.25
+ball_progress: 0.02
+
+n_envs: 4
+total_timesteps: 200000
+n_steps: 512
+batch_size: 256
+algo: ppo
+learning_rate: 0.0003
+n_epochs: 8
+clip_range: 0.2
+target_kl: 0.02
+gamma: 0.99
+gae_lambda: 0.95
+entropy: 0.01
+eval_freq: 20000
+n_eval_episodes: 10
+device: auto
+progress_bar: false
+use_subprocess: false
