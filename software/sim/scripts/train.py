@@ -13,8 +13,8 @@ from sim.training import train_ppo, train_sac
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Train foosball RL policy")
-    parser.add_argument("--config", type=str, default="configs/ppo_baseline.yaml")
-    parser.add_argument("--output", type=str, default="runs/ppo_baseline")
+    parser.add_argument("--config", type=str, default="configs/ppo_config.yaml")
+    parser.add_argument("--output", type=str, default="runs/ppo")
     parser.add_argument("--timesteps", type=int, default=None)
     parser.add_argument("--seed", type=int, default=None)
     args = parser.parse_args()

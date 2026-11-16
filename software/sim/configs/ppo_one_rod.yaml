@@ -2,7 +2,7 @@
 #   python scripts/train.py --config configs/ppo_one_rod.yaml --output runs/one_rod --timesteps 100000
 
 seed: 0
-
+device: cpu
 # Score goals, but with dense shaping so the policy is not waiting on sparse goals alone.
 task: B
 constraint: none
@@ -26,10 +26,10 @@ ball_track: 0.1
 touch: 0.25
 ball_progress: 0.02
 
-n_envs: 4
-total_timesteps: 200000
-n_steps: 512
-batch_size: 256
+n_envs: 12
+total_timesteps: 3000000
+n_steps: 1024
+batch_size: 512
 algo: ppo
 learning_rate: 0.0003
 n_epochs: 8
@@ -38,8 +38,8 @@ target_kl: 0.02
 gamma: 0.99
 gae_lambda: 0.95
 entropy: 0.01
-eval_freq: 20000
+eval_freq: 50000
 n_eval_episodes: 10
-device: auto
+device: cpu
 progress_bar: false
-use_subprocess: false
+use_subprocess: true
