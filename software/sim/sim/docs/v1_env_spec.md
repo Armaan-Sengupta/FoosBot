@@ -1,7 +1,7 @@
 # Foosball Sim v1 Environment Spec
 
 **Environment ID:** `Foosball-v1`  
-**Version:** `1.2.0`  
+**Version:** `1.3.0`  
 **Stack:** MuJoCo + Gymnasium + Stable-Baselines3 (PPO)
 
 ## Game Slice
@@ -79,7 +79,9 @@ Spin angles are wrapped to `[−π, π]` in observations.
 | `goal_away` | −1.0 | Penalty if away scores |
 | `ball_progress` | 0.01 | Dense: Δ(ball.x) toward +x goal (Task A/B) |
 | `ball_track` | 0.0 (off) | Dense: reward for reducing lateral gap between a figure on the controlled rod and the ball |
-| `touch` | 0.0 (off) | Bonus when the controlled (or any home) rod newly contacts the ball |
+| `touch` | 0.0 (off) | Small bonus when the controlled (or any home) rod newly contacts the ball |
+| `touch_forward` | 0.0 (off) | On touch: `touch_forward * max(0, ball_vx)` — pays for crisp forward shots |
+| `oob_penalty` | 0.0 (off) | Subtracted when the ball goes out of bounds |
 | `alive` | −0.0001 | Small time penalty |
 | `constraint_violation` | 0.0 (info only) | Tracked separately; see constraints |
 

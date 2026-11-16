@@ -171,7 +171,7 @@ def plot_training_run(
     output.parent.mkdir(parents=True, exist_ok=True)
 
     ts = np.asarray(series.timesteps, dtype=np.float64)
-    fig, axes = plt.subplots(3, 2, figsize=(12, 10), constrained_layout=True)
+    fig, axes = plt.subplots(3, 3, figsize=(14, 10), constrained_layout=True)
     fig.suptitle(f"PPO training — {series.name}", fontsize=13)
 
     # 1. Episode return
@@ -214,6 +214,7 @@ def plot_training_run(
 
     # 2. Episode length
     ax = axes[0, 1]
+
     ep_len = series.as_array("ep_len_mean")
     if ep_len.size:
         ax.plot(ts[: ep_len.size], ep_len, color="C1", alpha=0.3)
@@ -244,7 +245,30 @@ def plot_training_run(
     ax.legend(fontsize=8)
     ax.grid(True, alpha=0.3)
 
-    # 3. Value / critic health
+    # 3. Task outcomes from Monitor info_keywords
+    ax = axes[0, 2]
+    outcome_specs = (
+        ("home_goal", "C2", "home_goal"),
+        ("oob", "C3", "oob"),
+        ("touched", "C0", "touched"),
+        ("touch_count", "C1", "touch_count"),
+    )
+    plotted_outcome = False
+    for key, color, label in outcome_specs:
+        vals = series.as_array(key)
+        if vals.size == 0:
+            continue
+        plotted_outcome = True
+        ax.plot(ts[: vals.size], moving_average(vals, smooth), color=color, lw=2, label=label)
+    if not plotted_outcome:
+        ax.text(0.5, 0.5, "no Monitor outcome keys in log", ha="center", va="center", transform=ax.transAxes)
+    ax.set_title("Task outcomes (episode means)")
+    ax.set_xlabel("timesteps")
+    ax.set_ylabel("rate / count")
+    ax.legend(fontsize=8)
+    ax.grid(True, alpha=0.3)
+
+    # 4. Value / critic health
     ax = axes[1, 0]
     vloss = series.as_array("value_loss")
     ev = series.as_array("explained_variance")
@@ -263,7 +287,7 @@ def plot_training_run(
         lines2, labels2 = ax2.get_legend_handles_labels()
         ax.legend(lines + lines2, labels + labels2, fontsize=8)
 
-    # 4. Policy update size (KL) + clip fraction
+    # 5. Policy update size (KL) + clip fraction
     ax = axes[1, 1]
     kl = series.as_array("approx_kl")
     clip = series.as_array("clip_fraction")
@@ -283,8 +307,8 @@ def plot_training_run(
         lines2, labels2 = ax2.get_legend_handles_labels()
         ax.legend(lines + lines2, labels + labels2, fontsize=8)
 
-    # 5. Exploration: entropy + action std
-    ax = axes[2, 0]
+    # 6. Exploration: entropy + action std
+    ax = axes[1, 2]
     ent = series.as_array("entropy_loss")
     std = series.as_array("std")
     # SB3 logs entropy_loss as negative entropy for maximization; plot -entropy_loss as entropy.
@@ -302,8 +326,8 @@ def plot_training_run(
         lines2, labels2 = ax2.get_legend_handles_labels()
         ax.legend(lines + lines2, labels + labels2, fontsize=8)
 
-    # 6. Throughput / LR
-    ax = axes[2, 1]
+    # 7. Throughput / LR
+    ax = axes[2, 0]
     fps = series.as_array("fps")
     lr = series.as_array("learning_rate")
     if fps.size:
@@ -319,6 +343,21 @@ def plot_training_run(
         lines, labels = ax.get_legend_handles_labels()
         lines2, labels2 = ax2.get_legend_handles_labels()
         ax.legend(lines + lines2, labels + labels2, fontsize=8)
+
+    # 8–9 unused placeholders with guidance
+    axes[2, 1].axis("off")
+    axes[2, 2].axis("off")
+    axes[2, 1].text(
+        0.0,
+        0.6,
+        "Sanity targets after ~500k steps:\n"
+        "• action std falling (≈0.37 → 0.15–0.25)\n"
+        "• explained_variance > 0.3\n"
+        "• oob down, home_goal rising",
+        fontsize=10,
+        family="monospace",
+        transform=axes[2, 1].transAxes,
+    )
 
     fig.savefig(output, dpi=150)
     plt.close(fig)

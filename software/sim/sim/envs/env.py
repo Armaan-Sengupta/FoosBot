@@ -16,7 +16,7 @@ from sim.envs.spawn import BallSpawnConfig, resolve_spawn_call, resolve_target_r
 from sim.rewards import RewardComputer, RewardConfig
 from sim.rewards.constraints import ConstraintConfig, ConstraintId, ConstraintTracker
 
-ENV_VERSION = "1.2.0"
+ENV_VERSION = "1.3.0"
 MODEL_PATH = Path(__file__).resolve().parent.parent / "mujoco_models" / "table_v1.xml"
 
 # Four rods per team: goalkeeper, defense, midfield, forward. Each contributes slide then spin.
@@ -91,6 +91,8 @@ class FoosballEnv(gym.Env):
         obs_mode: str | None = None,  # full | reduced | None=auto
         ball_track: float = 0.0,
         touch: float = 0.0,
+        touch_forward: float = 0.0,
+        oob_penalty: float = 0.0,
         ball_progress: float | None = None,
         render_mode: str | None = None,
         model_path: str | Path | None = None,
@@ -167,6 +169,8 @@ class FoosballEnv(gym.Env):
             task=task,
             ball_track=float(ball_track),
             touch=float(touch),
+            touch_forward=float(touch_forward),
+            oob_penalty=float(oob_penalty),
         )
         if ball_progress is not None:
             reward_cfg.ball_progress = float(ball_progress)
@@ -176,6 +180,7 @@ class FoosballEnv(gym.Env):
         )
         self._away_policy = ScriptedAwayPolicy() if away_policy == "scripted" else None
         self._step_count = 0
+        self._ep_touch_count = 0
         self._viewer = None
         self._renderer: mujoco.Renderer | None = None
 
@@ -467,6 +472,7 @@ class FoosballEnv(gym.Env):
 
         mujoco.mj_forward(self.model, self.data)
         self._step_count = 0
+        self._ep_touch_count = 0
         self.constraint_tracker.reset()
         track_rod = self.control_rod or "fwd"
         self.reward_computer.reset(
@@ -533,18 +539,26 @@ class FoosballEnv(gym.Env):
         else:
             touched = any(t.team == "home" for t in new_touches)
             track_rod = "fwd"
+        if touched:
+            self._ep_touch_count += 1
         track_error = self._track_error("home", track_rod)
+        ball_vx = float(self._ball_vel()[0])
 
         info: dict[str, Any] = {
             "env_version": self.env_version,
             "step": self._step_count,
-            "home_goal": home_goal,
-            "away_goal": away_goal,
-            "oob": oob,
+            # Episode-end values for SB3 Monitor info_keywords (final step wins).
+            "home_goal": float(home_goal),
+            "away_goal": float(away_goal),
+            "oob": float(oob),
+            # Per-step contact flag for shaping / diagnose; cumulative for Monitor.
+            "touched": float(self._ep_touch_count > 0),
+            "touch_count": float(self._ep_touch_count),
             "control_rod": self.control_rod,
             "obs_mode": self.obs_mode,
-            "touched": touched,
             "track_error": track_error,
+            "ball_vx": ball_vx,
+            "step_touched": touched,
             **constraint_eval,
             **self.constraint_tracker.info_snapshot(),
         }
@@ -556,6 +570,8 @@ class FoosballEnv(gym.Env):
             info=info,
             track_error=track_error,
             touched=touched,
+            ball_vx=ball_vx,
+            oob=oob,
         )
 
         terminated = bool(home_goal or away_goal)

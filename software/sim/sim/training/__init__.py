@@ -10,9 +10,12 @@ import numpy as np
 from stable_baselines3 import PPO, SAC
 from stable_baselines3.common.callbacks import BaseCallback, EvalCallback
 from stable_baselines3.common.monitor import Monitor
-from stable_baselines3.common.vec_env import DummyVecEnv, SubprocVecEnv
+from stable_baselines3.common.vec_env import DummyVecEnv, SubprocVecEnv, VecNormalize
 
 from sim.envs.env import FoosballEnv
+
+# Episode-end keys recorded by Monitor into SB3 rollout logs (e.g. rollout/home_goal_mean).
+MONITOR_INFO_KEYWORDS = ("home_goal", "away_goal", "oob", "touched", "touch_count")
 
 
 def make_foosball_fn(
@@ -26,8 +29,7 @@ def make_foosball_fn(
     def _thunk() -> gym.Env:
         env = FoosballEnv(task=task, constraint=constraint, **env_kwargs)
         env.reset(seed=seed + rank)
-        # Monitor tracks episode reward for the training log. No file is written.
-        return Monitor(env)
+        return Monitor(env, info_keywords=MONITOR_INFO_KEYWORDS)
 
     return _thunk
 
@@ -56,15 +58,34 @@ def build_vec_env(
     return DummyVecEnv(fns)
 
 
-class _SaveModelCallback(BaseCallback):
-    """Overwrite one zip when the eval score improves."""
+def wrap_normalize(
+    venv: DummyVecEnv | SubprocVecEnv,
+    *,
+    training: bool = True,
+) -> VecNormalize:
+    """Normalize observations; leave rewards in raw units for readable plots."""
+    return VecNormalize(
+        venv,
+        training=training,
+        norm_obs=True,
+        norm_reward=False,
+        clip_obs=10.0,
+    )
 
-    def __init__(self, path: Path) -> None:
+
+class _SaveModelCallback(BaseCallback):
+    """Overwrite model.zip (and vecnormalize stats) when eval improves."""
+
+    def __init__(self, path: Path, vec_normalize: VecNormalize | None = None) -> None:
         super().__init__(verbose=0)
         self.path = str(path)
+        self.vec_normalize = vec_normalize
+        self.vec_path = str(path.with_name("vecnormalize.pkl")) if path else None
 
     def _on_step(self) -> bool:
         self.model.save(self.path)
+        if self.vec_normalize is not None and self.vec_path is not None:
+            self.vec_normalize.save(self.vec_path)
         return True
 
 
@@ -78,6 +99,8 @@ def env_kwargs_from_config(config: dict[str, Any]) -> dict[str, Any]:
         "reset_mode",
         "ball_track",
         "touch",
+        "touch_forward",
+        "oob_penalty",
         "ball_progress",
     )
     kwargs: dict[str, Any] = {}
@@ -96,10 +119,10 @@ def train_ppo(
     *,
     output_dir: str | Path,
 ) -> PPO:
-    """Train PPO and write two files into output_dir.
+    """Train PPO and write artifacts into output_dir.
 
-    model.zip is the policy with the best eval score so far, replaced in place.
-    evaluations.npz is the test score at each eval. Nothing else is written.
+    model.zip / vecnormalize.pkl are replaced when eval improves.
+    evaluations.npz is the test score at each eval.
     """
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -107,22 +130,33 @@ def train_ppo(
 
     seed = int(config.get("seed", 0))
     env_kwargs = env_kwargs_from_config(config)
-    env = build_vec_env(
-        n_envs=int(config.get("n_envs", 4)),
-        task=config.get("task", "B"),
-        constraint=config.get("constraint", "none"),
-        seed=seed,
-        use_subprocess=bool(config.get("use_subprocess", False)),
-        **env_kwargs,
+    env = wrap_normalize(
+        build_vec_env(
+            n_envs=int(config.get("n_envs", 4)),
+            task=config.get("task", "B"),
+            constraint=config.get("constraint", "none"),
+            seed=seed,
+            use_subprocess=bool(config.get("use_subprocess", False)),
+            **env_kwargs,
+        ),
+        training=True,
     )
-    eval_env = build_vec_env(
-        n_envs=1,
-        task=config.get("task", "B"),
-        constraint=config.get("constraint", "none"),
-        seed=seed + 10_000,
-        **env_kwargs,
+    eval_env = wrap_normalize(
+        build_vec_env(
+            n_envs=1,
+            task=config.get("task", "B"),
+            constraint=config.get("constraint", "none"),
+            seed=seed + 10_000,
+            **env_kwargs,
+        ),
+        training=False,
     )
+    # Keep eval observations on the live training normalization stats.
+    eval_env.obs_rms = env.obs_rms
+    eval_env.training = False
+    eval_env.norm_reward = False
 
+    log_std_init = float(config.get("log_std_init", -1.0))
     model = PPO(
         "MlpPolicy",
         env,
@@ -135,6 +169,7 @@ def train_ppo(
         clip_range=float(config.get("clip_range", 0.2)),
         target_kl=None if config.get("target_kl") is None else float(config["target_kl"]),
         ent_coef=float(config.get("entropy", 0.01)),
+        policy_kwargs={"log_std_init": log_std_init},
         verbose=1,
         seed=seed,
         device=config.get("device", "auto"),
@@ -142,7 +177,7 @@ def train_ppo(
 
     eval_cb = EvalCallback(
         eval_env,
-        callback_on_new_best=_SaveModelCallback(model_path),
+        callback_on_new_best=_SaveModelCallback(model_path, vec_normalize=env),
         log_path=str(output_dir),
         eval_freq=max(1, int(config.get("eval_freq", 10_000)) // int(config.get("n_envs", 4))),
         n_eval_episodes=int(config.get("n_eval_episodes", 5)),
@@ -157,6 +192,7 @@ def train_ppo(
     # A run shorter than the first eval never triggers the callback.
     if not model_path.exists():
         model.save(str(model_path))
+        env.save(str(output_dir / "vecnormalize.pkl"))
     env.close()
     eval_env.close()
     return model
@@ -165,12 +201,15 @@ def train_ppo(
 def train_sac(config: dict[str, Any], *, output_dir: str | Path) -> SAC:
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
-    env = build_vec_env(
-        n_envs=1,
-        task=config.get("task", "B"),
-        constraint=config.get("constraint", "none"),
-        seed=int(config.get("seed", 0)),
-        away_policy=config.get("away_policy", "scripted"),
+    env = wrap_normalize(
+        build_vec_env(
+            n_envs=1,
+            task=config.get("task", "B"),
+            constraint=config.get("constraint", "none"),
+            seed=int(config.get("seed", 0)),
+            away_policy=config.get("away_policy", "scripted"),
+        ),
+        training=True,
     )
     model = SAC(
         "MlpPolicy",
@@ -186,6 +225,7 @@ def train_sac(config: dict[str, Any], *, output_dir: str | Path) -> SAC:
     )
     model.learn(total_timesteps=int(config.get("total_timesteps", 100_000)))
     model.save(str(output_dir / "model.zip"))
+    env.save(str(output_dir / "vecnormalize.pkl"))
     env.close()
     return model
 

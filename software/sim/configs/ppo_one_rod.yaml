@@ -1,9 +1,11 @@
-# One-rod curriculum: home forward only, dense track + touch rewards.
-#   python scripts/train.py --config configs/ppo_one_rod.yaml --output runs/one_rod --timesteps 100000
+# One-rod curriculum: home forward only, dense track + directed-hit shaping.
+# Sanity check before long runs:
+#   python scripts/train.py --config configs/ppo_one_rod.yaml --output runs/one_rod_sanity --timesteps 500000
 
 seed: 0
 device: cpu
-# Score goals, but with dense shaping so the policy is not waiting on sparse goals alone.
+
+# Score goals, with dense shaping that prefers forward hits over random taps.
 task: B
 constraint: none
 
@@ -16,18 +18,21 @@ domain_rand: false
 control_rod: fwd
 obs_mode: reduced
 
-# Ball starts on a crossing path toward the forward rod (harder than parked in front).
+# Ball starts on a crossing path toward the forward rod.
 reset_mode: curriculum_interception
 
-# Dense rewards (in addition to goal +/-1 and small ball_progress / alive).
-# ball_track: reward for closing the lateral gap between a forward figure and the ball.
-# touch: bonus each time the forward rod newly contacts the ball.
+# Dense rewards (goal remains +1 / away -1).
+# touch: small contact bonus (goal ~30x a tap).
+# touch_forward: bonus on contact * max(0, ball_vx) — rewards crisp forward shots.
+# oob_penalty: cost for knocking the ball off the table.
 ball_track: 0.1
-touch: 0.25
+touch: 0.03
+touch_forward: 0.15
+oob_penalty: 0.5
 ball_progress: 0.02
 
 n_envs: 12
-total_timesteps: 3000000
+total_timesteps: 500000
 n_steps: 1024
 batch_size: 512
 algo: ppo
@@ -35,11 +40,14 @@ learning_rate: 0.0003
 n_epochs: 8
 clip_range: 0.2
 target_kl: 0.02
-gamma: 0.99
+# Longer credit assignment so a strike can connect to a later goal.
+gamma: 0.995
 gae_lambda: 0.95
-entropy: 0.01
+# No entropy bonus — was driving action std up and causing OOB flailing.
+entropy: 0.0
+# Initial log std ≈ -1 → action std ≈ 0.37 instead of 1.0.
+log_std_init: -1.0
 eval_freq: 50000
 n_eval_episodes: 10
-device: cpu
 progress_bar: false
 use_subprocess: true

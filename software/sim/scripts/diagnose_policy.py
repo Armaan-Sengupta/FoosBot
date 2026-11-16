@@ -48,7 +48,8 @@ def _rollout(
         track_r += float(comps.get("ball_track", 0.0))
         touch_r += float(comps.get("touch", 0.0))
         progress_r += float(comps.get("ball_progress", 0.0))
-        if info.get("touched"):
+        # Prefer per-step flag; "touched" may be sticky for Monitor episode logging.
+        if info.get("step_touched", info.get("touched")):
             touches += 1
         if info.get("home_goal"):
             goals += 1
