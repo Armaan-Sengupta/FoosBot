@@ -248,10 +248,15 @@ def plot_training_run(
     # 3. Task outcomes from Monitor info_keywords
     ax = axes[0, 2]
     outcome_specs = (
-        ("home_goal", "C2", "home_goal"),
-        ("oob", "C3", "oob"),
-        ("touched", "C0", "touched"),
-        ("touch_count", "C1", "touch_count"),
+        ("home_goal_mean", "C2", "home_goal"),
+        ("away_goal_mean", "C5", "away_goal"),
+        ("oob_mean", "C3", "oob"),
+        ("touched_mean", "C0", "touched"),
+        ("touch_count_mean", "C1", "touch_count"),
+        ("track_err_mean", "C4", "track_err"),
+        ("track_err0_mean", "C6", "track_err0"),
+        ("track_err_touch_mean", "C8", "track_err@touch"),
+        ("t_touch_mean", "C9", "t_touch"),
     )
     plotted_outcome = False
     for key, color, label in outcome_specs:
@@ -350,10 +355,11 @@ def plot_training_run(
     axes[2, 1].text(
         0.0,
         0.6,
-        "Sanity targets after ~500k steps:\n"
-        "• action std falling (≈0.37 → 0.15–0.25)\n"
-        "• explained_variance > 0.3\n"
-        "• oob down, home_goal rising",
+        "Track/touch stage targets:\n"
+        "• track_err falling vs track_err0\n"
+        "• track_err@touch << track_err0\n"
+        "• touched rising; t_touch falling\n"
+        "• action std settling (≈0.15–0.30)",
         fontsize=10,
         family="monospace",
         transform=axes[2, 1].transAxes,

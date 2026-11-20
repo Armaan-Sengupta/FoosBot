@@ -27,8 +27,7 @@ run_one() {
     --config "$config" \
     --output "$out" \
     --seed "$seed" \
-    --timesteps "$steps" \
-    2>&1 | tee "$out/train.log"
+    --timesteps "$steps"
   echo "[$(date)] DONE $name" | tee -a "$LOG_DIR/schedule.log"
 
   python scripts/evaluate.py --mode policy \

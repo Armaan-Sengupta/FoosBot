@@ -16,7 +16,7 @@ from sim.envs.spawn import BallSpawnConfig, resolve_spawn_call, resolve_target_r
 from sim.rewards import RewardComputer, RewardConfig
 from sim.rewards.constraints import ConstraintConfig, ConstraintId, ConstraintTracker
 
-ENV_VERSION = "1.3.0"
+ENV_VERSION = "1.4.0"
 MODEL_PATH = Path(__file__).resolve().parent.parent / "mujoco_models" / "table_v1.xml"
 
 # Four rods per team: goalkeeper, defense, midfield, forward. Each contributes slide then spin.
@@ -86,9 +86,12 @@ class FoosballEnv(gym.Env):
         v_slide_max: float = 0.8,
         w_spin_max: float = 25.0,
         away_policy: str = "scripted",  # scripted | zero | none
+        away_park: str = "none",  # none | open_goal — static offset when away is held still
         domain_rand: bool = False,
         control_rod: str | None = None,
         obs_mode: str | None = None,  # full | reduced | None=auto
+        require_slide: bool | None = None,
+        slide_offset_range: tuple[float, float] | list[float] | None = None,
         ball_track: float = 0.0,
         touch: float = 0.0,
         touch_forward: float = 0.0,
@@ -128,11 +131,20 @@ class FoosballEnv(gym.Env):
                     spawn = replace(spawn, target_rod=f"home_{self.control_rod}")
         elif reset_mode != "random":
             spawn = replace(spawn, mode=reset_mode)
+        if require_slide is not None:
+            spawn = replace(spawn, require_slide=bool(require_slide))
+        if slide_offset_range is not None:
+            lo, hi = float(slide_offset_range[0]), float(slide_offset_range[1])
+            spawn = replace(spawn, slide_offset_range=(lo, hi))
         self.spawn = spawn
         self.reset_mode = spawn.mode
         self.v_slide_max = v_slide_max
         self.w_spin_max = w_spin_max
         self.away_policy_name = away_policy
+        park = str(away_park).strip().lower()
+        if park not in ("none", "open_goal"):
+            raise ValueError(f"away_park must be 'none' or 'open_goal', got {away_park!r}")
+        self.away_park = park
         self.domain_rand = domain_rand
         self.render_mode = render_mode
 
@@ -181,6 +193,13 @@ class FoosballEnv(gym.Env):
         self._away_policy = ScriptedAwayPolicy() if away_policy == "scripted" else None
         self._step_count = 0
         self._ep_touch_count = 0
+        self._ep_track_sum = 0.0
+        self._ep_track_n = 0
+        self._ep_initial_track_error = 0.0
+        self._ep_track_error_at_touch = float("nan")
+        self._ep_time_to_touch = float("nan")
+        self._spawn_cross_y = 0.0
+        self._spawn_cross_gap = 0.0
         self._viewer = None
         self._renderer: mujoco.Renderer | None = None
 
@@ -284,10 +303,15 @@ class FoosballEnv(gym.Env):
 
     def _track_error(self, team: str, rod: str) -> float:
         """Lateral distance from ball to the nearest figure on ``rod``."""
+        return float(abs(self._signed_track_error(team, rod)))
+
+    def _signed_track_error(self, team: str, rod: str) -> float:
+        """Signed lateral gap ball_y − nearest_figure_y (positive ⇒ need +slide)."""
         ball_y = float(self._ball_pos()[1])
         slide = float(self.data.qpos[self._qpos_adr(f"{team}_{rod}_slide")])
         figure_ys = self._figure_ys(team, rod)
-        return float(np.min(np.abs(ball_y - (figure_ys + slide))))
+        deltas = ball_y - (figure_ys + slide)
+        return float(deltas[int(np.argmin(np.abs(deltas)))])
 
     def _apply_domain_rand(self) -> None:
         if not self.domain_rand:
@@ -371,6 +395,8 @@ class FoosballEnv(gym.Env):
 
     def _sample_ball(self, cfg: BallSpawnConfig) -> tuple[np.ndarray, np.ndarray, str | None]:
         """Return ball xy, free-joint velocity (6,), and canonical rod name if any."""
+        self._spawn_cross_y = 0.0
+        self._spawn_cross_gap = 0.0
         if cfg.mode in ("standard", "deterministic"):
             return np.zeros(2), np.zeros(6), None
         if cfg.mode == "random":
@@ -419,6 +445,54 @@ class FoosballEnv(gym.Env):
         ball_v[1] = direction[1] * speed
         return np.array([ball_x, ball_y]), ball_v, f"{team}_{rod}"
 
+    def _slide_range(self, team: str, rod: str) -> tuple[float, float]:
+        jid = self._joint_ids[f"{team}_{rod}_slide"]
+        lo, hi = self.model.jnt_range[jid]
+        return float(lo), float(hi)
+
+    def _sample_cross_y(self, cfg: BallSpawnConfig, team: str, rod: str, y_lim: float) -> float:
+        """Choose the y where the ball should cross the rod line.
+
+        Default: near a randomly chosen figure (small jitter) — a frozen rod can
+        often touch. With ``require_slide``, offset that figure by a sampled slide
+        so contact needs a linear rod move; which figure is chosen is still random.
+        """
+        figure_ys = self._figure_ys(team, rod)
+        figure_y = float(self.np_random.choice(figure_ys))
+        if not cfg.require_slide:
+            return float(np.clip(figure_y + self._uniform(-cfg.cross_y_jitter, cfg.cross_y_jitter), -y_lim, y_lim))
+
+        slide_lo, slide_hi = self._slide_range(team, rod)
+        off_lo, off_hi = cfg.slide_offset_range
+        # Reachable offsets for this figure that stay on the table.
+        candidates: list[float] = []
+        for sign in (-1.0, 1.0):
+            lo = max(off_lo, 0.0)
+            hi = off_hi
+            # Clip to joint range for this sign.
+            if sign < 0:
+                hi = min(hi, abs(min(slide_lo, 0.0)))
+            else:
+                hi = min(hi, max(slide_hi, 0.0))
+            if hi < lo:
+                continue
+            for _ in range(8):
+                mag = self._uniform(lo, hi) if hi > lo else hi
+                y_cross = figure_y + sign * mag
+                if abs(y_cross) > y_lim:
+                    continue
+                # Stationary rod (slide=0) should miss: stay clear of every figure.
+                if min(abs(y_cross - fy) for fy in figure_ys) < off_lo * 0.8:
+                    continue
+                candidates.append(float(y_cross))
+                break
+        if candidates:
+            return float(self.np_random.choice(np.asarray(candidates, dtype=np.float64)))
+        # Fallback: push as far as the joint allows off a random figure.
+        sign = 1.0 if slide_hi >= abs(slide_lo) else -1.0
+        mag = min(max(off_lo, 0.05), abs(slide_hi if sign > 0 else slide_lo))
+        return float(np.clip(figure_y + sign * mag, -y_lim, y_lim))
+
     def _sample_curriculum(self, cfg: BallSpawnConfig) -> tuple[np.ndarray, np.ndarray, str]:
         team, rod = resolve_target_rod(cfg.target_rod)
         rod_x = self._rod_x(team, rod)
@@ -437,14 +511,27 @@ class FoosballEnv(gym.Env):
         speed = self._uniform(*cfg.intercept_speed_range)
         vx = direction * speed * float(np.cos(theta))
         vy = speed * float(np.sin(theta))
-        figure_y = float(self.np_random.choice(self._figure_ys(team, rod)))
-        y_cross = float(np.clip(figure_y + self._uniform(-cfg.cross_y_jitter, cfg.cross_y_jitter), -y_lim, y_lim))
+        y_cross = self._sample_cross_y(cfg, team, rod, y_lim)
+        figure_ys = self._figure_ys(team, rod)
+        # Gap a frozen rod (slide=0) would have when the ball reaches the rod line.
+        self._spawn_cross_y = float(y_cross)
+        self._spawn_cross_gap = float(np.min(np.abs(y_cross - figure_ys)))
         ball_x = rod_x - direction * offset
         ball_y = float(np.clip(y_cross - vy * (offset / max(abs(vx), 1e-6)), -y_lim, y_lim))
         ball_v = np.zeros(6)
         ball_v[0] = vx
         ball_v[1] = vy
         return np.array([ball_x, ball_y]), ball_v, f"{team}_{rod}"
+
+    def _park_away_rods(self) -> None:
+        """Shift static away rods so they are not blocking the +x goal mouth."""
+        if self.away_park != "open_goal":
+            return
+        for rod in ROD_NAMES:
+            name = f"away_{rod}_slide"
+            _lo, hi = self._slide_range("away", rod)
+            self.data.qpos[self._qpos_adr(name)] = hi
+            self.data.qvel[self._qvel_adr(name)] = 0.0
 
     def reset(
         self, *, seed: int | None = None, options: dict[str, Any] | None = None
@@ -463,6 +550,9 @@ class FoosballEnv(gym.Env):
             self.data.qvel[self._qvel_adr(name)] = 0.0
 
         ball_xy, ball_v, target_rod = self._sample_ball(cfg)
+        # After ball sampling (which may jitter home slides in random mode), park
+        # static away rods clear of the goal when requested.
+        self._park_away_rods()
 
         ball_r = float(self.model.geom_size[self._ball_geom_id][0])
         adr, dadr = self._ball_qadr, self._ball_vadr
@@ -473,11 +563,17 @@ class FoosballEnv(gym.Env):
         mujoco.mj_forward(self.model, self.data)
         self._step_count = 0
         self._ep_touch_count = 0
+        self._ep_track_sum = 0.0
+        self._ep_track_n = 0
+        self._ep_track_error_at_touch = float("nan")
+        self._ep_time_to_touch = float("nan")
         self.constraint_tracker.reset()
         track_rod = self.control_rod or "fwd"
+        initial_track = self._track_error("home", track_rod)
+        self._ep_initial_track_error = float(initial_track)
         self.reward_computer.reset(
             float(self._ball_pos()[0]),
-            track_error=self._track_error("home", track_rod),
+            track_error=initial_track,
         )
         if self._away_policy is not None:
             self._away_policy.reset(seed)
@@ -490,6 +586,15 @@ class FoosballEnv(gym.Env):
             "target_rod": target_rod,
             "control_rod": self.control_rod,
             "obs_mode": self.obs_mode,
+            "away_park": self.away_park,
+            "require_slide": bool(cfg.require_slide),
+            "spawn_cross_y": float(self._spawn_cross_y),
+            "spawn_cross_gap": float(self._spawn_cross_gap),
+            "track_error": float(initial_track),
+            "track_err": float(initial_track),
+            "track_err0": float(initial_track),
+            "track_err_touch": float("nan"),
+            "t_touch": float("nan"),
             **self.constraint_tracker.info_snapshot(),
         }
         return obs, info
@@ -541,8 +646,14 @@ class FoosballEnv(gym.Env):
             track_rod = "fwd"
         if touched:
             self._ep_touch_count += 1
+            if not np.isfinite(self._ep_time_to_touch):
+                self._ep_time_to_touch = float(self._step_count)
+                self._ep_track_error_at_touch = float(self._track_error("home", track_rod))
         track_error = self._track_error("home", track_rod)
+        self._ep_track_sum += float(track_error)
+        self._ep_track_n += 1
         ball_vx = float(self._ball_vel()[0])
+        ball_vy = float(self._ball_vel()[1])
 
         info: dict[str, Any] = {
             "env_version": self.env_version,
@@ -557,7 +668,15 @@ class FoosballEnv(gym.Env):
             "control_rod": self.control_rod,
             "obs_mode": self.obs_mode,
             "track_error": track_error,
+            # Sticky episode aggregates for Monitor (final step wins).
+            "track_err": float(self._ep_track_sum / max(self._ep_track_n, 1)),
+            "track_err0": float(self._ep_initial_track_error),
+            "track_err_touch": float(self._ep_track_error_at_touch),
+            "t_touch": float(self._ep_time_to_touch),
+            "ball_x": float(ball[0]),
+            "ball_y": float(ball[1]),
             "ball_vx": ball_vx,
+            "ball_vy": ball_vy,
             "step_touched": touched,
             **constraint_eval,
             **self.constraint_tracker.info_snapshot(),

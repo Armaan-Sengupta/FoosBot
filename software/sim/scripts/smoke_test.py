@@ -70,6 +70,10 @@ def main() -> int:
         task="B",
         control_rod="fwd",
         away_policy="zero",
+        away_park="open_goal",
+        reset_mode="curriculum_interception",
+        require_slide=True,
+        slide_offset_range=(0.05, 0.11),
         ball_track=0.08,
         touch=0.03,
         touch_forward=0.15,
@@ -80,10 +84,18 @@ def main() -> int:
     obs, info = env3.reset(seed=7)
     assert obs.shape == (14,), obs.shape
     assert info.get("control_rod") == "fwd"
+    assert info.get("away_park") == "open_goal"
+    assert info.get("require_slide") is True
+    # Planned rod-line crossing should be off every figure at slide=0.
+    assert float(info["spawn_cross_gap"]) >= 0.04, info["spawn_cross_gap"]
+    # Away GK parked off centerline.
+    away_gk = float(env3.data.qpos[env3._qpos_adr("away_gk_slide")])
+    assert away_gk > 0.05, away_gk
     saw_touch = False
     for i in range(80):
-        # Bias slide toward the ball so track shaping and contacts are exercised.
-        slide = float(np.clip((obs[1] - obs[6]) * 4.0, -1.0, 1.0))
+        # Bias slide toward closing signed track error.
+        err = float(env3._signed_track_error("home", "fwd"))
+        slide = float(np.clip(err * 8.0, -1.0, 1.0))
         action = np.array([slide, 0.6], dtype=np.float32)
         obs, reward, term, trunc, info = env3.step(action)
         saw_touch = saw_touch or bool(info.get("step_touched", info.get("touched")))
