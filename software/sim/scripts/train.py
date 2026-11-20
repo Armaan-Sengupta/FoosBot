@@ -196,6 +196,7 @@ def main() -> None:
         action="store_true",
         help="Do not tee stdout/stderr into <output>/train.log",
     )
+    parser.add_argument("--from-contact", help="Start finishing from a saved 5 cm contact stage")
     args = parser.parse_args()
 
     if args.resume_stage_1b and args.stage not in (None, "1b"):
@@ -205,6 +206,10 @@ def main() -> None:
     config_path = resolve_config(config_arg)
     with open(config_path) as f:
         config = yaml.safe_load(f)
+    if args.from_contact:
+        if not config.get("contact_curriculum"):
+            parser.error("--from-contact requires a contact curriculum config")
+        config["from_contact"] = str(Path(args.from_contact).resolve())
     if args.timesteps is not None:
         config["total_timesteps"] = args.timesteps
     if args.seed is not None:

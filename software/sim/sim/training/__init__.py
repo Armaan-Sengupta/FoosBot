@@ -152,6 +152,7 @@ def env_kwargs_from_config(config: dict[str, Any]) -> dict[str, Any]:
         "control_rods",
         "drill",
         "feed_offset",
+        "finish_breadcrumbs",
         "max_episode_steps",
         "reset_mode",
         "require_slide",
@@ -442,6 +443,12 @@ def train_contact_curriculum(config, output_dir):
     remaining = int(config["total_timesteps"])
     rollout = int(config["n_envs"]) * int(config["n_steps"])
     stages = [("contact", offset) for offset in (0.0, 0.03, 0.05)] + [("finish", 0.05)]
+    if config.get("from_contact"):
+        previous = Path(config["from_contact"])
+        source = yaml.safe_load((previous / "config.yaml").read_text())
+        if source.get("drill") != "contact" or source.get("feed_offset") != 0.05:
+            raise ValueError("--from-contact requires a 5 cm contact stage directory")
+        stages = [("finish", 0.05)]
     for index, (drill, offset) in enumerate(stages):
         stage_config = dict(config, drill=drill, feed_offset=offset)
         while remaining > 0:
@@ -463,6 +470,7 @@ def train_contact_curriculum(config, output_dir):
             remaining -= ((budget + rollout - 1) // rollout) * rollout
             env, policy = load_run(stage)
             wins = [0, 0]
+            touches = [0, 0]
             counts = [0, 0]
             seed = 30000
             while min(counts) < 25:
@@ -476,9 +484,11 @@ def train_contact_curriculum(config, output_dir):
                     obs, _, done, truncated, info = env.step(policy(obs))
                     if done or truncated:
                         break
+                touches[side] += int(info["touched"])
                 wins[side] += int(info["touched"] if drill == "contact" else info["gate_shot"])
             env.close()
             print(f"{drill} offset={offset}m: negative {wins[0]}/25, positive {wins[1]}/25", flush=True)
+            print(f"Touches: negative {touches[0]}/25, positive {touches[1]}/25", flush=True)
             shutil.copy2(stage / "config.yaml", output_dir / "config.yaml")
             shutil.copy2(weights, output_dir / weights.name)
             shutil.copy2(stats, output_dir / stats.name)

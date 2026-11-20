@@ -91,6 +91,7 @@ class FoosballEnv(gym.Env):
         control_rod: str | None = None,
         control_rods: list[str] | None = None,
         drill: str | None = None,
+        finish_breadcrumbs: bool = False,
         feed_offset: float = 0.05,
         obs_mode: str | None = None,  # full | reduced | None=auto
         require_slide: bool | None = None,
@@ -126,6 +127,7 @@ class FoosballEnv(gym.Env):
         if drill not in (None, "contact", "finish", "pass_finish"):
             raise ValueError("Unknown drill")
         self.drill = drill
+        self.finish_breadcrumbs = finish_breadcrumbs
         self.feed_offset = float(feed_offset)
         if not 0 <= self.feed_offset <= 0.1:
             raise ValueError("feed_offset must be between 0 and 0.1 metres")
@@ -595,6 +597,8 @@ class FoosballEnv(gym.Env):
         self.constraint_tracker.reset()
         track_rod = self.control_rod or "fwd"
         initial_track = self._track_error("home", track_rod)
+        self.best_feed_error = float(initial_track)
+        self.forward_contact = False
         self._ep_initial_track_error = float(initial_track)
         self.reward_computer.reset(
             float(self._ball_pos()[0]),
@@ -740,6 +744,18 @@ class FoosballEnv(gym.Env):
                         received=self.received, gate_shot=shot)
             reward = float(shot) + 0.2 * (self.received and not was_received)
             info["reward_components"] = {"total": reward, "gate": float(shot)}
+        if self.drill == "finish" and self.finish_breadcrumbs:
+            approach = first_touch = 0.0
+            if not self.forward_contact:
+                gain = max(0.0, self.best_feed_error - track_error)
+                approach = 2.0 * gain
+                self.best_feed_error = min(self.best_feed_error, track_error)
+                if any(event.team == "home" and event.rod == "fwd" for event in new_touches):
+                    self.forward_contact = True
+                    first_touch = 0.2
+            reward = approach + first_touch + float(shot)
+            info["reward_components"] = {"ball_track": approach, "touch": first_touch,
+                                         "gate": float(shot), "total": reward}
         contact_success = self.drill == "contact" and touched
         if self.drill == "contact":
             # Reward closing the lateral gap before the first forward touch.
