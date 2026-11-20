@@ -151,6 +151,7 @@ def env_kwargs_from_config(config: dict[str, Any]) -> dict[str, Any]:
         "obs_mode",
         "control_rods",
         "drill",
+        "feed_offset",
         "max_episode_steps",
         "reset_mode",
         "require_slide",
@@ -435,6 +436,59 @@ def train_ppo_micro_curriculum(
     return model
 
 
+def train_contact_curriculum(config, output_dir):
+    """Carry PPO and observation statistics forward after bilateral mastery."""
+    previous = None
+    remaining = int(config["total_timesteps"])
+    rollout = int(config["n_envs"]) * int(config["n_steps"])
+    stages = [("contact", offset) for offset in (0.0, 0.03, 0.05)] + [("finish", 0.05)]
+    for index, (drill, offset) in enumerate(stages):
+        stage_config = dict(config, drill=drill, feed_offset=offset)
+        while remaining > 0:
+            budget = min(remaining, int(config["stage_check_steps"]))
+            stage_name = f"{index}_{drill}_{remaining}"
+            stage = output_dir / stage_name
+            stage.mkdir()
+            weights = stage / "model.zip"
+            stats = stage / "vecnormalize.pkl"
+            (stage / "config.yaml").write_text(yaml.safe_dump(stage_config))
+            model, _, _ = _run_ppo_stage(
+                stage_config, output_dir=output_dir, stage_name=stage_name,
+                model_path=weights, vec_path=stats, timesteps=budget, require_slide=False,
+                resume_model=previous / "model.zip" if previous else None,
+                resume_vecnorm=previous / "vecnormalize.pkl" if previous else None,
+                seed_offset=int(config["total_timesteps"]) - remaining,
+            )
+            previous = stage
+            remaining -= ((budget + rollout - 1) // rollout) * rollout
+            env, policy = load_run(stage)
+            wins = [0, 0]
+            counts = [0, 0]
+            seed = 30000
+            while min(counts) < 25:
+                obs, _ = env.reset(seed=seed)
+                seed += 1
+                side = int(obs[1] >= 0)
+                if counts[side] == 25:
+                    continue
+                counts[side] += 1
+                while True:
+                    obs, _, done, truncated, info = env.step(policy(obs))
+                    if done or truncated:
+                        break
+                wins[side] += int(info["touched"] if drill == "contact" else info["gate_shot"])
+            env.close()
+            print(f"{drill} offset={offset}m: negative {wins[0]}/25, positive {wins[1]}/25", flush=True)
+            shutil.copy2(stage / "config.yaml", output_dir / "config.yaml")
+            shutil.copy2(weights, output_dir / weights.name)
+            shutil.copy2(stats, output_dir / stats.name)
+            if min(wins) >= 20:
+                break
+        if remaining <= 0:
+            break
+    return model
+
+
 def train_ppo(
     config: dict[str, Any],
     *,
@@ -453,6 +507,9 @@ def train_ppo(
     """
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
+
+    if config.get("contact_curriculum"):
+        return train_contact_curriculum(config, output_dir)
 
     use_curriculum = bool(config.get("micro_curriculum", False)) or stages is not None
     if use_curriculum:

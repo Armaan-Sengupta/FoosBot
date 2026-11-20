@@ -27,13 +27,16 @@ def _ensure_mjpython() -> None:
     """MuJoCo ``launch_passive`` requires mjpython on macOS."""
     if sys.platform != "darwin":
         return
-    if Path(sys.executable).name == "mjpython":
+    from mujoco import viewer
+
+    # mjpython uses the venv Python executable and installs a UI dispatcher.
+    if viewer._MJPYTHON is not None:
         return
     mjpython = shutil.which("mjpython")
     if mjpython is None:
         raise SystemExit(
             "On macOS, run this with mjpython (comes with the mujoco pip package):\n"
-            "  mjpython scripts/watch.py --model ... --realtime"
+            "  mjpython scripts/replay_actions.py --model ... --realtime"
         )
     os.execv(mjpython, [mjpython, *sys.argv])
 

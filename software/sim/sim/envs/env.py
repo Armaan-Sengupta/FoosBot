@@ -91,6 +91,7 @@ class FoosballEnv(gym.Env):
         control_rod: str | None = None,
         control_rods: list[str] | None = None,
         drill: str | None = None,
+        feed_offset: float = 0.05,
         obs_mode: str | None = None,  # full | reduced | None=auto
         require_slide: bool | None = None,
         slide_offset_range: tuple[float, float] | list[float] | None = None,
@@ -122,9 +123,12 @@ class FoosballEnv(gym.Env):
             or any(r not in ROD_NAMES for r in control_rods) or task == "C"
         ):
             raise ValueError("Supply distinct home control_rods for task A or B")
-        if drill not in (None, "finish", "pass_finish"):
+        if drill not in (None, "contact", "finish", "pass_finish"):
             raise ValueError("Unknown drill")
         self.drill = drill
+        self.feed_offset = float(feed_offset)
+        if not 0 <= self.feed_offset <= 0.1:
+            raise ValueError("feed_offset must be between 0 and 0.1 metres")
         if obs_mode is None:
             obs_mode = "reduced" if self.control_rod is not None else "full"
         if obs_mode not in ("full", "reduced"):
@@ -566,7 +570,7 @@ class FoosballEnv(gym.Env):
             target_rod = f"home_{rod}"
             if rod == "mid":
                 self.data.qpos[self._qpos_adr("away_mid_slide")] = 0.06
-            lane = 0.12 if rod == "mid" else self.np_random.choice([-0.05, 0.05])
+            lane = 0.12 if rod == "mid" else self.np_random.choice([-self.feed_offset, self.feed_offset])
             ball_xy = [self._rod_x("home", rod) + self._uniform(0.064, 0.080),
                        lane + self._uniform(-0.008, 0.008)]
             ball_v = np.zeros(6)
@@ -715,6 +719,7 @@ class FoosballEnv(gym.Env):
             oob=oob,
         )
 
+        contact_alignment = info["reward_components"].get("ball_track", 0.0)
         shot = False
         if self.drill:
             was_received = self.received
@@ -735,7 +740,14 @@ class FoosballEnv(gym.Env):
                         received=self.received, gate_shot=shot)
             reward = float(shot) + 0.2 * (self.received and not was_received)
             info["reward_components"] = {"total": reward, "gate": float(shot)}
-        terminated = bool(home_goal or away_goal or shot)
+        contact_success = self.drill == "contact" and touched
+        if self.drill == "contact":
+            # Reward closing the lateral gap before the first forward touch.
+            alignment = contact_alignment
+            reward = float(contact_success) + alignment
+            info["reward_components"] = {"total": reward, "touch": float(contact_success),
+                                         "ball_track": alignment}
+        terminated = bool(home_goal or away_goal or shot or contact_success)
         truncated = bool(self._step_count >= self.max_episode_steps or oob)
         obs = self._get_obs()
 
