@@ -1,0 +1,13 @@
+task: B
+drill: finish
+control_rod: fwd
+away_policy: zero
+max_episode_steps: 100
+device: cpu
+n_envs: 8
+use_subprocess: true
+n_steps: 256
+batch_size: 256
+total_timesteps: 100000
+eval_freq: 10000
+n_eval_episodes: 50

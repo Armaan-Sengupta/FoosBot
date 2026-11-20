@@ -8,6 +8,8 @@ On macOS, MuJoCo's interactive viewer must run under ``mjpython`` (not
 from __future__ import annotations
 
 import argparse
+import json
+import mujoco
 import os
 import shutil
 import sys
@@ -18,7 +20,7 @@ import numpy as np
 
 from sim.envs.env import FoosballEnv
 from sim.envs.scripted import RandomPolicy, ScriptedAttackerPolicy
-from sim.training import load_ppo, sb3_policy_fn
+from sim.training import load_run
 
 
 def _ensure_mjpython() -> None:
@@ -39,6 +41,8 @@ def _ensure_mjpython() -> None:
 def main() -> None:
     _ensure_mjpython()
     parser = argparse.ArgumentParser(description="Visualize a foosball policy")
+    parser.add_argument("--trace", type=Path, help="Play recorded StateLogger frames")
+    parser.add_argument("--config", help="Original environment config for legacy runs")
     parser.add_argument("--model", type=str, default=None, help="Path to SB3 .zip (omit for scripted)")
     parser.add_argument("--policy", choices=["model", "scripted", "random"], default="model")
     parser.add_argument("--task", type=str, default="B")
@@ -53,10 +57,22 @@ def main() -> None:
     parser.add_argument("--delay", type=float, default=0.0, help="Extra seconds to sleep each step")
     args = parser.parse_args()
 
+    if args.trace:
+        env = FoosballEnv(render_mode="human")
+        try:
+            for frame in json.loads(args.trace.read_text()):
+                env.data.qpos[:] = frame["qpos"]
+                env.data.qvel[:] = frame["qvel"]
+                mujoco.mj_forward(env.model, env.data)
+                env.render()
+                time.sleep(args.delay + (env.frame_skip * env.model.opt.timestep if args.realtime else 0))
+        finally:
+            env.close()
+        return
     if args.policy == "model" or (args.model and args.policy == "model"):
         if not args.model:
             raise SystemExit("--model is required when --policy model")
-        policy = sb3_policy_fn(load_ppo(args.model))
+        env, policy = load_run(args.model, args.config, render_mode="human")
         label = args.model
     elif args.policy == "random":
         policy = RandomPolicy(seed=args.seed)
@@ -65,13 +81,14 @@ def main() -> None:
         policy = ScriptedAttackerPolicy(seed=args.seed)
         label = "scripted"
 
-    env = FoosballEnv(
-        task=args.task,
-        constraint=args.constraint,
-        render_mode="human",
-        away_policy="scripted",
-    )
-    dt = 1.0 / env.metadata["render_fps"] if args.realtime else 0.0
+    if args.policy != "model":
+        env = FoosballEnv(
+            task=args.task,
+            constraint=args.constraint,
+            render_mode="human",
+            away_policy="scripted",
+        )
+    dt = env.frame_skip * env.model.opt.timestep if args.realtime else 0.0
     print(f"Watching {label}  (close the MuJoCo window or Ctrl+C to stop)")
 
     try:

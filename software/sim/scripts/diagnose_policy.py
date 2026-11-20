@@ -24,7 +24,11 @@ from stable_baselines3.common.vec_env import DummyVecEnv, VecNormalize
 
 from sim.envs.env import FoosballEnv
 from sim.envs.scripted import RandomPolicy
+<<<<<<< Updated upstream
 from sim.training import env_kwargs_from_config, load_ppo
+=======
+from sim.training import env_kwargs_from_config, load_run
+>>>>>>> Stashed changes
 
 
 def _rollout(
@@ -115,6 +119,7 @@ def _rollout(
         "touched": float(touches > 0),
         "home_goals": goals,
         "away_goals": away_goals,
+        **{k: info[k] for k in ("gate_shot", "received", "pass_attempted") if k in info},
         "track_reward": track_r,
         "touch_reward": touch_r,
         "progress_reward": progress_r,
@@ -320,6 +325,7 @@ def main() -> None:
     if not args.model and not args.random:
         raise SystemExit("Provide --model path or --random")
 
+<<<<<<< Updated upstream
     with open(args.config) as f:
         config = yaml.safe_load(f)
     env_kwargs = env_kwargs_from_config(config)
@@ -343,6 +349,25 @@ def main() -> None:
         for i in range(args.episodes)
     ]
     summaries["frozen_slide"] = _summarize(frozen_rows, "frozen_slide", args.episodes)
+=======
+    if args.random:
+        with open(args.config) as f:
+            config = yaml.safe_load(f)
+        env_kwargs = env_kwargs_from_config(config)
+        env = FoosballEnv(
+            task=config.get("task", "B"),
+            constraint=config.get("constraint", "none"),
+            **env_kwargs,
+        )
+
+        policy: Callable[[np.ndarray], np.ndarray] = RandomPolicy(
+            action_dim=int(np.prod(env.action_space.shape)), seed=args.seed
+        )
+        label = "random"
+    else:
+        env, policy = load_run(args.model, args.config)
+        label = Path(args.model).parent.name
+>>>>>>> Stashed changes
 
     env.close()
 
@@ -356,10 +381,30 @@ def main() -> None:
         rows, out_dir / f"diagnose_{label}.png", title=f"Track/touch diagnose — {label}"
     )
 
+<<<<<<< Updated upstream
     payload: dict[str, Any] = {"summary": summaries, "episodes": rows}
     if not args.dump_traj:
         for ep in payload["episodes"]:
             ep.pop("trajectory", None)
+=======
+    summary = {
+        "label": label,
+        "episodes": args.episodes,
+        "reward_mean": float(np.mean([r["reward"] for r in rows])),
+        "reward_std": float(np.std([r["reward"] for r in rows])),
+        "length_mean": float(np.mean([r["steps"] for r in rows])),
+        "touches_per_ep": float(np.mean([r["touches"] for r in rows])),
+        "goals_per_ep": float(np.mean([r["home_goals"] for r in rows])),
+        "timeout_rate": float(np.mean([r["timed_out"] for r in rows])),
+        "touch_reward_mean": float(np.mean([r["touch_reward"] for r in rows])),
+        "track_reward_mean": float(np.mean([r["track_reward"] for r in rows])),
+        "progress_reward_mean": float(np.mean([r["progress_reward"] for r in rows])),
+        "mean_track_error": float(np.nanmean([r["mean_track_error"] for r in rows])),
+    }
+    for key in ("gate_shot", "received", "pass_attempted"):
+        if key in rows[0]:
+            summary[key + "_rate"] = float(np.mean([row[key] for row in rows]))
+>>>>>>> Stashed changes
     json_path = out_dir / f"diagnose_{label}.json"
     json_path.write_text(json.dumps(payload, indent=2))
     print(json.dumps(summaries, indent=2))

@@ -6,6 +6,8 @@ import shutil
 from pathlib import Path
 from typing import Any, Callable
 
+import yaml
+import warnings
 import gymnasium as gym
 import numpy as np
 from stable_baselines3 import PPO, SAC
@@ -147,6 +149,9 @@ def env_kwargs_from_config(config: dict[str, Any]) -> dict[str, Any]:
         "domain_rand",
         "control_rod",
         "obs_mode",
+        "control_rods",
+        "drill",
+        "max_episode_steps",
         "reset_mode",
         "require_slide",
         "slide_offset_range",
@@ -171,8 +176,27 @@ def _make_train_eval_envs(
     config: dict[str, Any],
     env_kwargs: dict[str, Any],
     *,
+<<<<<<< Updated upstream
     seed: int,
 ) -> tuple[VecNormalize, VecNormalize]:
+=======
+    output_dir: str | Path,
+) -> PPO:
+    """Train PPO and write artifacts into output_dir.
+
+    model.zip / vecnormalize.pkl are replaced when eval improves.
+    evaluations.npz is the test score at each eval.
+    """
+    output_dir = Path(output_dir)
+    output_dir.mkdir(parents=True, exist_ok=True)
+    model_path = output_dir / "model.zip"
+    if model_path.exists():
+        raise FileExistsError(f"Choose a fresh output directory: {output_dir}")
+    (output_dir / "config.yaml").write_text(yaml.safe_dump(config))
+
+    seed = int(config.get("seed", 0))
+    env_kwargs = env_kwargs_from_config(config)
+>>>>>>> Stashed changes
     env = wrap_normalize(
         build_vec_env(
             n_envs=int(config.get("n_envs", 4)),
@@ -528,3 +552,25 @@ def sb3_policy_fn(model: PPO | SAC) -> Callable[[np.ndarray], np.ndarray]:
         return np.asarray(action, dtype=np.float32)
 
     return _policy
+
+def load_run(path, config_path=None, render_mode=None):
+    """Restore the PPO policy and frozen preprocessing used during training."""
+    path = Path(path)
+    if path.is_dir():
+        path = path / "model.zip"
+    saved = path.parent / "config.yaml"
+    cfg = yaml.safe_load((saved if saved.exists() else Path(config_path or "configs/ppo_config.yaml")).read_text())
+    env = FoosballEnv(task=cfg.get("task", "B"), constraint=cfg.get("constraint", "none"),
+                      render_mode=render_mode, **env_kwargs_from_config(cfg))
+    model = load_ppo(path)
+    if env.observation_space != model.observation_space or env.action_space != model.action_space:
+        raise ValueError("Checkpoint spaces differ from config. Supply its original --config")
+    stats = path.parent / "vecnormalize.pkl"
+    norm = None
+    if stats.exists():
+        norm = VecNormalize.load(stats, DummyVecEnv([lambda: env]))
+        norm.training = norm.norm_reward = False
+    else:
+        warnings.warn("Missing normalization statistics: legacy raw-input playback is uncertain")
+    predict = sb3_policy_fn(model)
+    return env, lambda obs: predict(norm.normalize_obs(obs) if norm else obs)

@@ -89,6 +89,8 @@ class FoosballEnv(gym.Env):
         away_park: str = "none",  # none | open_goal — static offset when away is held still
         domain_rand: bool = False,
         control_rod: str | None = None,
+        control_rods: list[str] | None = None,
+        drill: str | None = None,
         obs_mode: str | None = None,  # full | reduced | None=auto
         require_slide: bool | None = None,
         slide_offset_range: tuple[float, float] | list[float] | None = None,
@@ -112,6 +114,17 @@ class FoosballEnv(gym.Env):
             self.control_rod: str | None = rod
         else:
             self.control_rod = None
+        self.active_rods = tuple(control_rods) if control_rods is not None else (
+            (self.control_rod,) if self.control_rod else ROD_NAMES
+        )
+        if control_rods is not None and (
+            control_rod or not control_rods or len(set(control_rods)) != len(control_rods)
+            or any(r not in ROD_NAMES for r in control_rods) or task == "C"
+        ):
+            raise ValueError("Supply distinct home control_rods for task A or B")
+        if drill not in (None, "finish", "pass_finish"):
+            raise ValueError("Unknown drill")
+        self.drill = drill
         if obs_mode is None:
             obs_mode = "reduced" if self.control_rod is not None else "full"
         if obs_mode not in ("full", "reduced"):
@@ -170,7 +183,7 @@ class FoosballEnv(gym.Env):
             gid = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_GEOM, gname)
             self._geom_id_to_meta[gid] = ("away", rod)
 
-        action_dim = 2 if self.control_rod is not None else ACTION_DIM
+        action_dim = 2 * len(self.active_rods)
         obs_dim = OBS_DIM_REDUCED if self.obs_mode == "reduced" else OBS_DIM
         self.action_space = spaces.Box(low=-1.0, high=1.0, shape=(action_dim,), dtype=np.float32)
         self.observation_space = spaces.Box(
@@ -290,15 +303,12 @@ class FoosballEnv(gym.Env):
 
     def _expand_home_action(self, action: np.ndarray) -> np.ndarray:
         action = np.asarray(action, dtype=np.float32).reshape(-1)
-        if self.control_rod is None:
-            if action.shape[0] != ACTION_DIM:
-                raise ValueError(f"Expected action dim {ACTION_DIM}, got {action.shape[0]}")
-            return action
-        if action.shape[0] != 2:
-            raise ValueError(f"Expected one-rod action dim 2, got {action.shape[0]}")
+        if action.size != 2 * len(self.active_rods):
+            raise ValueError(f"Expected two commands per rod in {self.active_rods}")
         full = np.zeros(ACTION_DIM, dtype=np.float32)
-        idx = ROD_NAMES.index(self.control_rod) * 2
-        full[idx : idx + 2] = action
+        for i, rod in enumerate(self.active_rods):
+            idx = 2 * ROD_NAMES.index(rod)
+            full[idx:idx + 2] = action[2*i:2*i + 2]
         return full
 
     def _track_error(self, team: str, rod: str) -> float:
@@ -549,10 +559,27 @@ class FoosballEnv(gym.Env):
             self.data.qpos[self._qpos_adr(name)] = 0.0
             self.data.qvel[self._qvel_adr(name)] = 0.0
 
+<<<<<<< Updated upstream
         ball_xy, ball_v, target_rod = self._sample_ball(cfg)
         # After ball sampling (which may jitter home slides in random mode), park
         # static away rods clear of the goal when requested.
         self._park_away_rods()
+=======
+        self.ever_attempted = False
+        self.pass_attempted = self.received = self.shot_ready = False
+        if self.drill:
+            rod = "mid" if self.drill == "pass_finish" else "fwd"
+            target_rod = f"home_{rod}"
+            if rod == "mid":
+                self.data.qpos[self._qpos_adr("away_mid_slide")] = 0.06
+            lane = 0.12 if rod == "mid" else self.np_random.choice([-0.05, 0.05])
+            ball_xy = [self._rod_x("home", rod) + self._uniform(0.064, 0.080),
+                       lane + self._uniform(-0.008, 0.008)]
+            ball_v = np.zeros(6)
+            ball_v[0] = -self._uniform(0.28, 0.38)
+        else:
+            ball_xy, ball_v, target_rod = self._sample_ball(cfg)
+>>>>>>> Stashed changes
 
         ball_r = float(self.model.geom_size[self._ball_geom_id][0])
         adr, dadr = self._ball_qadr, self._ball_vadr
@@ -617,6 +644,7 @@ class FoosballEnv(gym.Env):
         else:
             self._set_ctrl(np.asarray(action, dtype=np.float32), away)
 
+        previous_x = float(self._ball_pos()[0])
         for _ in range(self.frame_skip):
             mujoco.mj_step(self.model, self.data)
             self._scan_contacts()
@@ -693,7 +721,27 @@ class FoosballEnv(gym.Env):
             oob=oob,
         )
 
-        terminated = bool(home_goal or away_goal)
+        shot = False
+        if self.drill:
+            was_received = self.received
+            for event in new_touches:
+                if event.team == "away":
+                    self.pass_attempted = self.shot_ready = False
+                elif self.drill == "pass_finish" and event.team == "home" and event.rod == "mid":
+                    self.pass_attempted = ball_vx > 0.2
+                    self.ever_attempted |= self.pass_attempted
+                    self.shot_ready = False
+                elif event.team == "home" and event.rod == "fwd":
+                    self.received |= self.pass_attempted
+                    self.shot_ready = self.drill == "finish" or self.pass_attempted
+            gate_x = self._rod_x("home", "fwd") + 0.10
+            shot = bool(self.shot_ready and previous_x < gate_x <= ball[0]
+                        and abs(ball[1]) < 0.16 and not oob)
+            info.update(pass_attempted=self.ever_attempted,
+                        received=self.received, gate_shot=shot)
+            reward = float(shot) + 0.2 * (self.received and not was_received)
+            info["reward_components"] = {"total": reward, "gate": float(shot)}
+        terminated = bool(home_goal or away_goal or shot)
         truncated = bool(self._step_count >= self.max_episode_steps or oob)
         obs = self._get_obs()
 
@@ -709,9 +757,9 @@ class FoosballEnv(gym.Env):
             return self._renderer.render()
         if self.render_mode == "human":
             if self._viewer is None:
-                import mujoco.viewer
+                from mujoco.viewer import launch_passive
 
-                self._viewer = mujoco.viewer.launch_passive(self.model, self.data)
+                self._viewer = launch_passive(self.model, self.data)
             self._viewer.sync()
         return None
 

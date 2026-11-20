@@ -50,8 +50,12 @@ def evaluate_policy(
     seeds: tuple[int, ...] = EVAL_SEEDS,
     away_policy: str = "scripted",
     n_episodes_per_seed: int = 1,
+    env: FoosballEnv | None = None,
 ) -> dict[str, Any]:
-    env = FoosballEnv(task=task, constraint=constraint, away_policy=away_policy)
+    if env is None:
+        env = FoosballEnv(task=task, constraint=constraint, away_policy=away_policy)
+    task = env.task
+    constraint = env.constraint_tracker.config.constraint_id.value
     episodes: list[EpisodeEvents] = []
     try:
         for seed in seeds:
