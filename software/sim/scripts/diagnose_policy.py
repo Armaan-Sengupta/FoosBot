@@ -19,16 +19,10 @@ from typing import Any, Callable
 
 import numpy as np
 import yaml
-from stable_baselines3.common.monitor import Monitor
-from stable_baselines3.common.vec_env import DummyVecEnv, VecNormalize
 
 from sim.envs.env import FoosballEnv
 from sim.envs.scripted import RandomPolicy
-<<<<<<< Updated upstream
-from sim.training import env_kwargs_from_config, load_ppo
-=======
 from sim.training import env_kwargs_from_config, load_run
->>>>>>> Stashed changes
 
 
 def _rollout(
@@ -141,63 +135,6 @@ def _rollout(
 def _frozen_slide_policy(_obs: np.ndarray) -> np.ndarray:
     """No lateral move; small constant spin so contact can still occur if ball hits a man."""
     return np.array([0.0, 0.3], dtype=np.float32)
-
-
-def _make_policy(
-    *,
-    model_path: str | None,
-    random: bool,
-    env: FoosballEnv,
-    seed: int,
-) -> tuple[Callable[[np.ndarray], np.ndarray], str]:
-    if random:
-        return (
-            RandomPolicy(action_dim=int(np.prod(env.action_space.shape)), seed=seed),
-            "random",
-        )
-
-    assert model_path is not None
-    model = load_ppo(model_path)
-    label = Path(model_path).parent.name
-    vec_path = Path(model_path).with_name("vecnormalize.pkl")
-    if not vec_path.exists():
-        def _raw(obs: np.ndarray, _model=model) -> np.ndarray:
-            action, _ = _model.predict(obs, deterministic=True)
-            return np.asarray(action, dtype=np.float32)
-
-        return _raw, label
-
-    def _thunk() -> Monitor:
-        # Fresh env only used to satisfy VecNormalize.load's vec_env requirement.
-        return Monitor(
-            FoosballEnv(
-                task=env.task,
-                constraint=env.constraint_tracker.config.constraint_id.value,
-                away_policy=env.away_policy_name,
-                away_park=env.away_park,
-                control_rod=env.control_rod,
-                obs_mode=env.obs_mode,
-                reset_mode=env.reset_mode,
-                require_slide=env.spawn.require_slide,
-                slide_offset_range=env.spawn.slide_offset_range,
-                ball_track=env.reward_computer.config.ball_track,
-                touch=env.reward_computer.config.touch,
-                touch_forward=env.reward_computer.config.touch_forward,
-                oob_penalty=env.reward_computer.config.oob_penalty,
-                ball_progress=env.reward_computer.config.ball_progress,
-            )
-        )
-
-    vn = VecNormalize.load(str(vec_path), DummyVecEnv([_thunk]))
-    vn.training = False
-    vn.norm_reward = False
-
-    def _normed(obs: np.ndarray, _vn: VecNormalize = vn, _model=model) -> np.ndarray:
-        obs_n = _vn.normalize_obs(np.asarray(obs, dtype=np.float32).reshape(1, -1))
-        action, _ = _model.predict(obs_n, deterministic=True)
-        return np.asarray(action, dtype=np.float32).reshape(-1)
-
-    return _normed, label
 
 
 def _plot_diagnostics(rows: list[dict[str, Any]], output: Path, title: str) -> Path:
@@ -325,31 +262,6 @@ def main() -> None:
     if not args.model and not args.random:
         raise SystemExit("Provide --model path or --random")
 
-<<<<<<< Updated upstream
-    with open(args.config) as f:
-        config = yaml.safe_load(f)
-    env_kwargs = env_kwargs_from_config(config)
-    env = FoosballEnv(
-        task=config.get("task", "B"),
-        constraint=config.get("constraint", "none"),
-        **env_kwargs,
-    )
-
-    policy, label = _make_policy(
-        model_path=args.model, random=args.random, env=env, seed=args.seed
-    )
-    rows = [
-        _rollout(env, policy, seed=args.seed + i, dump_traj=args.dump_traj)
-        for i in range(args.episodes)
-    ]
-    summaries = {"policy": _summarize(rows, label, args.episodes)}
-
-    frozen_rows = [
-        _rollout(env, _frozen_slide_policy, seed=args.seed + i, dump_traj=False)
-        for i in range(args.episodes)
-    ]
-    summaries["frozen_slide"] = _summarize(frozen_rows, "frozen_slide", args.episodes)
-=======
     if args.random:
         with open(args.config) as f:
             config = yaml.safe_load(f)
@@ -367,7 +279,17 @@ def main() -> None:
     else:
         env, policy = load_run(args.model, args.config)
         label = Path(args.model).parent.name
->>>>>>> Stashed changes
+    rows = [
+        _rollout(env, policy, seed=args.seed + i, dump_traj=args.dump_traj)
+        for i in range(args.episodes)
+    ]
+    summaries = {"policy": _summarize(rows, label, args.episodes)}
+
+    frozen_rows = [
+        _rollout(env, lambda obs: np.tile(_frozen_slide_policy(obs), env.action_space.shape[0] // 2), seed=args.seed + i, dump_traj=False)
+        for i in range(args.episodes)
+    ]
+    summaries["frozen_slide"] = _summarize(frozen_rows, "frozen_slide", args.episodes)
 
     env.close()
 
@@ -381,30 +303,13 @@ def main() -> None:
         rows, out_dir / f"diagnose_{label}.png", title=f"Track/touch diagnose — {label}"
     )
 
-<<<<<<< Updated upstream
     payload: dict[str, Any] = {"summary": summaries, "episodes": rows}
     if not args.dump_traj:
         for ep in payload["episodes"]:
             ep.pop("trajectory", None)
-=======
-    summary = {
-        "label": label,
-        "episodes": args.episodes,
-        "reward_mean": float(np.mean([r["reward"] for r in rows])),
-        "reward_std": float(np.std([r["reward"] for r in rows])),
-        "length_mean": float(np.mean([r["steps"] for r in rows])),
-        "touches_per_ep": float(np.mean([r["touches"] for r in rows])),
-        "goals_per_ep": float(np.mean([r["home_goals"] for r in rows])),
-        "timeout_rate": float(np.mean([r["timed_out"] for r in rows])),
-        "touch_reward_mean": float(np.mean([r["touch_reward"] for r in rows])),
-        "track_reward_mean": float(np.mean([r["track_reward"] for r in rows])),
-        "progress_reward_mean": float(np.mean([r["progress_reward"] for r in rows])),
-        "mean_track_error": float(np.nanmean([r["mean_track_error"] for r in rows])),
-    }
     for key in ("gate_shot", "received", "pass_attempted"):
         if key in rows[0]:
-            summary[key + "_rate"] = float(np.mean([row[key] for row in rows]))
->>>>>>> Stashed changes
+            summaries["policy"][key + "_rate"] = float(np.mean([row[key] for row in rows]))
     json_path = out_dir / f"diagnose_{label}.json"
     json_path.write_text(json.dumps(payload, indent=2))
     print(json.dumps(summaries, indent=2))

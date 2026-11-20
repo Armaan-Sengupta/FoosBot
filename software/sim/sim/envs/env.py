@@ -559,12 +559,6 @@ class FoosballEnv(gym.Env):
             self.data.qpos[self._qpos_adr(name)] = 0.0
             self.data.qvel[self._qvel_adr(name)] = 0.0
 
-<<<<<<< Updated upstream
-        ball_xy, ball_v, target_rod = self._sample_ball(cfg)
-        # After ball sampling (which may jitter home slides in random mode), park
-        # static away rods clear of the goal when requested.
-        self._park_away_rods()
-=======
         self.ever_attempted = False
         self.pass_attempted = self.received = self.shot_ready = False
         if self.drill:
@@ -579,7 +573,7 @@ class FoosballEnv(gym.Env):
             ball_v[0] = -self._uniform(0.28, 0.38)
         else:
             ball_xy, ball_v, target_rod = self._sample_ball(cfg)
->>>>>>> Stashed changes
+        self._park_away_rods()
 
         ball_r = float(self.model.geom_size[self._ball_geom_id][0])
         adr, dadr = self._ball_qadr, self._ball_vadr

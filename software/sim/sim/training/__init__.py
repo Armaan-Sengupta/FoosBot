@@ -176,27 +176,8 @@ def _make_train_eval_envs(
     config: dict[str, Any],
     env_kwargs: dict[str, Any],
     *,
-<<<<<<< Updated upstream
     seed: int,
 ) -> tuple[VecNormalize, VecNormalize]:
-=======
-    output_dir: str | Path,
-) -> PPO:
-    """Train PPO and write artifacts into output_dir.
-
-    model.zip / vecnormalize.pkl are replaced when eval improves.
-    evaluations.npz is the test score at each eval.
-    """
-    output_dir = Path(output_dir)
-    output_dir.mkdir(parents=True, exist_ok=True)
-    model_path = output_dir / "model.zip"
-    if model_path.exists():
-        raise FileExistsError(f"Choose a fresh output directory: {output_dir}")
-    (output_dir / "config.yaml").write_text(yaml.safe_dump(config))
-
-    seed = int(config.get("seed", 0))
-    env_kwargs = env_kwargs_from_config(config)
->>>>>>> Stashed changes
     env = wrap_normalize(
         build_vec_env(
             n_envs=int(config.get("n_envs", 4)),
@@ -482,6 +463,7 @@ def train_ppo(
         )
 
     model_path = output_dir / "model.zip"
+    (output_dir / "config.yaml").write_text(yaml.safe_dump(config))
     seed = int(config.get("seed", 0))
     env_kwargs = env_kwargs_from_config(config)
     env, eval_env = _make_train_eval_envs(config, env_kwargs, seed=seed)
