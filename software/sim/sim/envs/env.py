@@ -11,22 +11,35 @@ import mujoco
 import numpy as np
 from gymnasium import spaces
 
+from sim.classical.controller import ClassicalFoosballPolicy
 from sim.envs.scripted import ScriptedAwayPolicy
 from sim.envs.spawn import BallSpawnConfig, resolve_spawn_call, resolve_target_rod
+from sim.events.detector import HOME_ROD_XS, EventDetector
 from sim.rewards import RewardComputer, RewardConfig
 from sim.rewards.constraints import ConstraintConfig, ConstraintId, ConstraintTracker
+from sim.rewards.v2 import AnnealedRewardConfig, AnnealedRewardEngine
 
-ENV_VERSION = "1.3.0"
-MODEL_PATH = Path(__file__).resolve().parent.parent / "mujoco_models" / "table_v1.xml"
+ENV_VERSION = "2.0.0"
+MODELS_DIR = Path(__file__).resolve().parent.parent / "mujoco_models"
+MODEL_VARIANTS: dict[str, Path] = {
+    "v2": MODELS_DIR / "table_v2.xml",
+    "v1": MODELS_DIR / "table_v1.xml",
+    "single_rod": MODELS_DIR / "table_single_rod.xml",
+}
+MODEL_PATH = MODEL_VARIANTS["v2"]
 
 # Four rods per team: goalkeeper, defense, midfield, forward. Each contributes slide then spin.
 ROD_NAMES = ("gk", "def", "mid", "fwd")
 N_RODS_PER_TEAM = len(ROD_NAMES)
 ACTION_DIM = N_RODS_PER_TEAM * 2
-# Full obs: ball pos/vel (6) + 8 rods * (slide, spin, slide vel, spin vel) + two goal xy vectors
-OBS_DIM = 6 + (N_RODS_PER_TEAM * 2) * 4 + 4
-# Reduced one-rod obs: ball pos/vel (6) + controlled rod (4) + two goal xy vectors (4)
-OBS_DIM_REDUCED = 6 + 4 + 4
+# v1 angle encoding: 4 floats per rod (slide, spin, slide_v, spin_v)
+OBS_DIM_V1 = 6 + (N_RODS_PER_TEAM * 2) * 4 + 4
+OBS_DIM_REDUCED_V1 = 6 + 4 + 4
+# v2 sincos encoding: 5 floats per rod (slide, sin(spin), cos(spin), slide_v, spin_v)
+OBS_DIM_V2 = 6 + (N_RODS_PER_TEAM * 2) * 5 + 4
+OBS_DIM_REDUCED_V2 = 6 + 5 + 4
+OBS_DIM = OBS_DIM_V2
+OBS_DIM_REDUCED = OBS_DIM_REDUCED_V2
 
 HOME_ACTUATOR_IDX = list(range(ACTION_DIM))
 AWAY_ACTUATOR_IDX = list(range(ACTION_DIM, 2 * ACTION_DIM))
@@ -66,7 +79,7 @@ def wrap_pi(x: float) -> float:
 
 
 class FoosballEnv(gym.Env):
-    """Foosball-v1: home team controls 4 rods (slide + spin each).
+    """Foosball-v2: home team controls 4 rods (slide + spin each).
 
     Set ``control_rod`` to one of ``gk|def|mid|fwd`` for a one-rod curriculum:
     action space becomes 2-D and observations shrink to ball + that rod + goals.
@@ -83,16 +96,19 @@ class FoosballEnv(gym.Env):
         constraint: str = "none",
         reset_mode: str = "random",
         spawn: BallSpawnConfig | None = None,
-        v_slide_max: float = 0.8,
-        w_spin_max: float = 25.0,
-        away_policy: str = "scripted",  # scripted | zero | none
+        v_slide_max: float = 1.5,
+        w_spin_max: float = 40.0,
+        away_policy: str = "scripted",  # classical_easy|classical_medium|classical_hard|scripted|zero|none
         domain_rand: bool = False,
         control_rod: str | None = None,
         obs_mode: str | None = None,  # full | reduced | None=auto
-        ball_track: float = 0.0,
-        touch: float = 0.0,
-        touch_forward: float = 0.0,
-        oob_penalty: float = 0.0,
+        obs_spin_encoding: str = "sincos",  # sincos | angle
+        reward_mode: str = "v2",  # v2 | v1
+        model_variant: str = "v2",  # v2 | v1 | single_rod
+        ball_track: float | None = None,
+        touch: float | None = None,
+        touch_forward: float | None = None,
+        oob_penalty: float | None = None,
         ball_progress: float | None = None,
         render_mode: str | None = None,
         model_path: str | Path | None = None,
@@ -101,7 +117,11 @@ class FoosballEnv(gym.Env):
         self.env_version = ENV_VERSION
         self.frame_skip = frame_skip
         self.max_episode_steps = max_episode_steps
-        self.task = task
+        task_norm = str(task).strip().upper()
+        if task_norm not in ("A", "B", "C"):
+            raise ValueError(f"task must be 'A', 'B', or 'C', got {task!r}")
+        self.task = task_norm
+
         if control_rod is not None:
             rod = str(control_rod).strip().lower()
             if rod not in ROD_NAMES:
@@ -109,6 +129,7 @@ class FoosballEnv(gym.Env):
             self.control_rod: str | None = rod
         else:
             self.control_rod = None
+
         if obs_mode is None:
             obs_mode = "reduced" if self.control_rod is not None else "full"
         if obs_mode not in ("full", "reduced"):
@@ -116,6 +137,26 @@ class FoosballEnv(gym.Env):
         if obs_mode == "reduced" and self.control_rod is None:
             raise ValueError("obs_mode='reduced' requires control_rod to be set")
         self.obs_mode = obs_mode
+
+        enc_norm = str(obs_spin_encoding).strip().lower()
+        if enc_norm not in ("sincos", "angle"):
+            raise ValueError(f"obs_spin_encoding must be 'sincos' or 'angle', got {obs_spin_encoding!r}")
+        self.obs_spin_encoding = enc_norm
+
+        rew_norm = str(reward_mode).strip().lower()
+        if rew_norm not in ("v2", "v1"):
+            raise ValueError(f"reward_mode must be 'v2' or 'v1', got {reward_mode!r}")
+        self.reward_mode = rew_norm
+
+        var_norm = str(model_variant).strip().lower()
+        if var_norm not in MODEL_VARIANTS:
+            raise ValueError(f"model_variant must be one of {tuple(MODEL_VARIANTS)}, got {model_variant!r}")
+        self.model_variant = var_norm
+        if model_path is None and self.model_variant == "single_rod" and self.control_rod not in (None, "gk"):
+            raise ValueError(
+                f"model_variant='single_rod' only includes home_gk, incompatible with control_rod={self.control_rod!r}"
+            )
+
         # An explicit spawn config supplies the default mode, unless reset_mode
         # was set to something other than the historical default.
         if spawn is None:
@@ -124,19 +165,24 @@ class FoosballEnv(gym.Env):
                 spawn = BallSpawnConfig(mode="rod_targeted", target_rod=f"home_{self.control_rod}")
             else:
                 spawn = BallSpawnConfig(mode=reset_mode)
-                if self.control_rod is not None and spawn.mode in ("rod_targeted", "curriculum_interception"):
+                if self.control_rod is not None and spawn.mode in (
+                    "rod_targeted",
+                    "curriculum_interception",
+                    "goalie_shots",
+                ):
                     spawn = replace(spawn, target_rod=f"home_{self.control_rod}")
         elif reset_mode != "random":
             spawn = replace(spawn, mode=reset_mode)
         self.spawn = spawn
         self.reset_mode = spawn.mode
-        self.v_slide_max = v_slide_max
-        self.w_spin_max = w_spin_max
-        self.away_policy_name = away_policy
+        self.v_slide_max = float(v_slide_max)
+        self.w_spin_max = float(w_spin_max)
+        self.away_policy_name = str(away_policy).strip().lower()
         self.domain_rand = domain_rand
         self.render_mode = render_mode
 
-        path = Path(model_path) if model_path else MODEL_PATH
+        path = Path(model_path) if model_path is not None else MODEL_VARIANTS[self.model_variant]
+        self.model_path = path
         self.model = mujoco.MjModel.from_xml_path(str(path))
         self.data = mujoco.MjData(self.model)
         self._default_body_mass = self.model.body_mass.copy()
@@ -147,42 +193,77 @@ class FoosballEnv(gym.Env):
         self._goal_home_id = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_SITE, "goal_home")
         self._goal_away_id = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_SITE, "goal_away")
 
-        self._joint_ids = {
-            name: mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_JOINT, name) for name in ALL_JOINTS
-        }
+        self._joint_ids: dict[str, int] = {}
+        for name in ALL_JOINTS:
+            jid = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_JOINT, name)
+            if jid >= 0:
+                self._joint_ids[name] = int(jid)
+
         self._geom_id_to_meta: dict[int, tuple[str, str]] = {}
         for gname, rod in HOME_PLAYER_GEOMS.items():
             gid = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_GEOM, gname)
-            self._geom_id_to_meta[gid] = ("home", rod)
+            if gid >= 0:
+                self._geom_id_to_meta[int(gid)] = ("home", rod)
         for gname, rod in AWAY_PLAYER_GEOMS.items():
             gid = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_GEOM, gname)
-            self._geom_id_to_meta[gid] = ("away", rod)
+            if gid >= 0:
+                self._geom_id_to_meta[int(gid)] = ("away", rod)
+
+        self._home_actuators: list[tuple[int, int]] = []
+        self._away_actuators: list[tuple[int, int]] = []
+        for rod in ROD_NAMES:
+            for team, target_list in (("home", self._home_actuators), ("away", self._away_actuators)):
+                s_aid = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_ACTUATOR, f"{team}_{rod}_slide_act")
+                r_aid = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_ACTUATOR, f"{team}_{rod}_spin_act")
+                target_list.append((int(s_aid), int(r_aid)))
 
         action_dim = 2 if self.control_rod is not None else ACTION_DIM
-        obs_dim = OBS_DIM_REDUCED if self.obs_mode == "reduced" else OBS_DIM
+        if self.obs_mode == "reduced":
+            obs_dim = OBS_DIM_REDUCED_V2 if self.obs_spin_encoding == "sincos" else OBS_DIM_REDUCED_V1
+        else:
+            obs_dim = OBS_DIM_V2 if self.obs_spin_encoding == "sincos" else OBS_DIM_V1
         self.action_space = spaces.Box(low=-1.0, high=1.0, shape=(action_dim,), dtype=np.float32)
         self.observation_space = spaces.Box(
             low=-np.inf, high=np.inf, shape=(obs_dim,), dtype=np.float32
         )
 
+        # Only swap home/away actuators for full-table Task C vs scripted opponent.
+        self._swap_roles = (
+            self.task == "C" and self.control_rod is None and self.away_policy_name == "scripted"
+        )
+        progress_sign = -1.0 if self._swap_roles else 1.0
+
         reward_cfg = RewardConfig(
-            task=task,
-            ball_track=float(ball_track),
-            touch=float(touch),
-            touch_forward=float(touch_forward),
-            oob_penalty=float(oob_penalty),
+            task=self.task,
+            ball_track=0.0 if ball_track is None else float(ball_track),
+            touch=0.0 if touch is None else float(touch),
+            touch_forward=0.0 if touch_forward is None else float(touch_forward),
+            oob_penalty=0.0 if oob_penalty is None else float(oob_penalty),
+            progress_sign=progress_sign,
         )
         if ball_progress is not None:
             reward_cfg.ball_progress = float(ball_progress)
         self.reward_computer = RewardComputer(reward_cfg)
+
+        if self.reward_mode == "v2":
+            v2_cfg = AnnealedRewardConfig(task=self.task, progress_sign=progress_sign)
+            if ball_track is not None:
+                v2_cfg.ball_track = float(ball_track)
+            if touch is not None:
+                v2_cfg.touch = float(touch)
+            if touch_forward is not None:
+                v2_cfg.touch_forward = float(touch_forward)
+            if oob_penalty is not None:
+                v2_cfg.oob_penalty = float(oob_penalty)
+            if ball_progress is not None:
+                v2_cfg.ball_progress = float(ball_progress)
+            self.reward_engine: AnnealedRewardEngine | None = AnnealedRewardEngine(v2_cfg)
+        else:
+            self.reward_engine = None
+
         self.constraint_tracker = ConstraintTracker(
             ConstraintConfig(constraint_id=ConstraintId(constraint))
         )
-        self._away_policy = ScriptedAwayPolicy() if away_policy == "scripted" else None
-        self._step_count = 0
-        self._ep_touch_count = 0
-        self._viewer = None
-        self._renderer: mujoco.Renderer | None = None
 
         # Goal half-sizes from model sites
         self._goal_home_pos = self.model.site_pos[self._goal_home_id].copy()
@@ -190,20 +271,97 @@ class FoosballEnv(gym.Env):
         self._goal_away_pos = self.model.site_pos[self._goal_away_id].copy()
         self._goal_away_size = self.model.site_size[self._goal_away_id].copy()
 
-        floor_id = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_GEOM, "floor")
+        self._floor_id = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_GEOM, "floor")
         ball_r = float(self.model.geom_size[self._ball_geom_id][0])
-        half = self.model.geom_size[floor_id]
+        half = self.model.geom_size[self._floor_id]
         margin = ball_r + 0.02
         self._play_x = float(half[0] - margin)
         self._play_y = float(half[1] - margin)
-        self._rod_body_ids = {
-            (team, rod): mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_BODY, f"{team}_{rod}_rod")
-            for team in ("home", "away")
+        self._rod_body_ids: dict[tuple[str, str], int] = {}
+        for team in ("home", "away"):
+            for rod in ROD_NAMES:
+                bid = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_BODY, f"{team}_{rod}_rod")
+                if bid >= 0:
+                    self._rod_body_ids[(team, rod)] = int(bid)
+
+        home_rod_xs = [
+            float(self.model.body_pos[self._rod_body_ids[("home", rod)]][0])
             for rod in ROD_NAMES
-        }
+            if ("home", rod) in self._rod_body_ids
+        ]
+        self.event_detector = EventDetector(
+            away_goal_x=float(half[0]),
+            home_goal_x=-float(half[0]),
+            default_rod_xs=home_rod_xs or HOME_ROD_XS,
+        )
+
+        self._away_policy = self._build_away_policy(self.away_policy_name)
+        self._step_count = 0
+        self._ep_touch_count = 0
+        self._viewer = None
+        self._renderer: mujoco.Renderer | None = None
+
         ball_jnt = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_JOINT, "ball_free")
         self._ball_qadr = int(self.model.jnt_qposadr[ball_jnt])
         self._ball_vadr = int(self.model.jnt_dofadr[ball_jnt])
+
+    @property
+    def agent_team(self) -> str:
+        """Team whose rods the RL agent directly actuates ('home' or 'away')."""
+        return "away" if self._swap_roles else "home"
+
+    def set_anneal_progress(self, frac: float) -> float:
+        """Update v2 reward shaping annealing progress in [0.0, 1.0]."""
+        if self.reward_engine is not None:
+            return self.reward_engine.set_anneal_progress(frac)
+        return 1.0
+
+    def _build_away_policy(self, policy_name: str) -> Any:
+        name = str(policy_name).strip().lower()
+        if name in ("zero", "none"):
+            return None
+        if name == "scripted":
+            return ScriptedAwayPolicy()
+        classical_map = {
+            "classical_easy": "easy",
+            "classical_medium": "medium",
+            "classical_med": "medium",
+            "classical_hard": "hard",
+        }
+        if name in classical_map:
+            pol = ClassicalFoosballPolicy(
+                team="away",
+                difficulty=classical_map[name],
+                v_slide_max=self.v_slide_max,
+                w_spin_max=self.w_spin_max,
+                obs_spin_encoding=self.obs_spin_encoding,
+            )
+            pol.configure_from_model(self.model)
+            return pol
+        raise ValueError(
+            f"Unknown away_policy {policy_name!r}; expected one of "
+            "('classical_easy', 'classical_medium', 'classical_hard', 'scripted', 'zero', 'none')."
+        )
+
+    def set_away_policy(self, policy: Any) -> None:
+        """Attach an away policy callable, named preset string, or None."""
+        if isinstance(policy, str):
+            norm = policy.strip().lower()
+            self._away_policy = self._build_away_policy(norm)
+            self.away_policy_name = norm
+        elif policy is None:
+            self._away_policy = None
+            self.away_policy_name = "zero"
+        else:
+            self._away_policy = policy
+            self.away_policy_name = "custom"
+        self._swap_roles = (
+            self.task == "C" and self.control_rod is None and self.away_policy_name == "scripted"
+        )
+        progress_sign = -1.0 if self._swap_roles else 1.0
+        self.reward_computer.config.progress_sign = progress_sign
+        if self.reward_engine is not None:
+            self.reward_engine.config.progress_sign = progress_sign
 
     def _qpos_adr(self, joint_name: str) -> int:
         jid = self._joint_ids[joint_name]
@@ -226,29 +384,27 @@ class FoosballEnv(gym.Env):
     def _rod_state(self, team: str, rod: str) -> list[float]:
         slide_name = f"{team}_{rod}_slide"
         spin_name = f"{team}_{rod}_spin"
+        if slide_name not in self._joint_ids or spin_name not in self._joint_ids:
+            return [0.0, 0.0, 0.0, 0.0]
         slide = float(self.data.qpos[self._qpos_adr(slide_name)])
         spin = wrap_pi(float(self.data.qpos[self._qpos_adr(spin_name)]))
         slide_v = float(self.data.qvel[self._qvel_adr(slide_name)])
         spin_v = float(self.data.qvel[self._qvel_adr(spin_name)])
         return [slide, spin, slide_v, spin_v]
 
+    def _encode_rod_state(self, team: str, rod: str) -> list[float]:
+        slide, spin, slide_v, spin_v = self._rod_state(team, rod)
+        if self.obs_spin_encoding == "sincos":
+            return [slide, float(np.sin(spin)), float(np.cos(spin)), slide_v, spin_v]
+        return [slide, spin, slide_v, spin_v]
+
     def _get_obs_full(self) -> np.ndarray:
         ball_p = self._ball_pos()
         ball_v = self._ball_vel()
-        rods = []
-        for name in ALL_JOINTS:
-            q = float(self.data.qpos[self._qpos_adr(name)])
-            v = float(self.data.qvel[self._qvel_adr(name)])
-            if "spin" in name:
-                q = wrap_pi(q)
-            rods.extend([q, v])
-
-        # joints are stored as [slide, slide_v, spin, spin_v] per rod.
-        # Spec packs each rod as slide, spin, slide_v, spin_v.
-        packed = []
-        for i in range(0, len(rods), 4):
-            slide, slide_v, spin, spin_v = rods[i : i + 4]
-            packed.extend([slide, spin, slide_v, spin_v])
+        packed: list[float] = []
+        for team in ("home", "away"):
+            for rod in ROD_NAMES:
+                packed.extend(self._encode_rod_state(team, rod))
 
         home_goal_xy = self._goal_home_pos[:2] - ball_p[:2]
         away_goal_xy = self._goal_away_pos[:2] - ball_p[:2]
@@ -262,7 +418,7 @@ class FoosballEnv(gym.Env):
         assert self.control_rod is not None
         ball_p = self._ball_pos()
         ball_v = self._ball_vel()
-        rod = self._rod_state("home", self.control_rod)
+        rod = self._encode_rod_state("home", self.control_rod)
         home_goal_xy = self._goal_home_pos[:2] - ball_p[:2]
         away_goal_xy = self._goal_away_pos[:2] - ball_p[:2]
         return np.concatenate(
@@ -285,7 +441,8 @@ class FoosballEnv(gym.Env):
     def _track_error(self, team: str, rod: str) -> float:
         """Lateral distance from ball to the nearest figure on ``rod``."""
         ball_y = float(self._ball_pos()[1])
-        slide = float(self.data.qpos[self._qpos_adr(f"{team}_{rod}_slide")])
+        slide_name = f"{team}_{rod}_slide"
+        slide = float(self.data.qpos[self._qpos_adr(slide_name)]) if slide_name in self._joint_ids else 0.0
         figure_ys = self._figure_ys(team, rod)
         return float(np.min(np.abs(ball_y - (figure_ys + slide))))
 
@@ -305,14 +462,19 @@ class FoosballEnv(gym.Env):
         away = np.clip(np.asarray(away_action, dtype=np.float32), -1.0, 1.0).astype(np.float64)
         if away.shape[0] != ACTION_DIM:
             raise ValueError(f"Expected away action dim {ACTION_DIM}, got {away.shape[0]}")
-        scale = np.tile(
-            np.array([self.v_slide_max, self.w_spin_max], dtype=np.float64),
-            N_RODS_PER_TEAM,
-        )
-        self.data.ctrl[HOME_ACTUATOR_IDX] = home * scale
-        self.data.ctrl[AWAY_ACTUATOR_IDX] = away * scale
+        for i, (s_aid, r_aid) in enumerate(self._home_actuators):
+            if s_aid >= 0:
+                self.data.ctrl[s_aid] = home[2 * i] * self.v_slide_max
+            if r_aid >= 0:
+                self.data.ctrl[r_aid] = home[2 * i + 1] * self.w_spin_max
+        for i, (s_aid, r_aid) in enumerate(self._away_actuators):
+            if s_aid >= 0:
+                self.data.ctrl[s_aid] = away[2 * i] * self.v_slide_max
+            if r_aid >= 0:
+                self.data.ctrl[r_aid] = away[2 * i + 1] * self.w_spin_max
 
     def _scan_contacts(self) -> None:
+        step_idx = self._step_count + 1
         for i in range(self.data.ncon):
             contact = self.data.contact[i]
             g1, g2 = int(contact.geom1), int(contact.geom2)
@@ -326,10 +488,13 @@ class FoosballEnv(gym.Env):
             if other in self._geom_id_to_meta:
                 team, rod = self._geom_id_to_meta[other]
                 self.constraint_tracker.record_touch(rod, team, self._step_count)
+                self.event_detector.record_contact(team, rod, step_idx)
             else:
                 name = mujoco.mj_id2name(self.model, mujoco.mjtObj.mjOBJ_GEOM, other) or ""
                 if name.startswith(WALL_PREFIXES) or name in ("floor",):
-                    self.constraint_tracker.record_touch(name or "wall", "wall", self._step_count)
+                    part = name or "wall"
+                    self.constraint_tracker.record_touch(part, "wall", self._step_count)
+                    self.event_detector.record_contact("wall", part, step_idx)
 
     def _oob(self, pos: np.ndarray) -> bool:
         # Field ends at x=+/-0.60; goals extend to about +/-0.72.
@@ -380,6 +545,8 @@ class FoosballEnv(gym.Env):
             return self._sample_rod_targeted(cfg)
         if cfg.mode == "curriculum_interception":
             return self._sample_curriculum(cfg)
+        if cfg.mode == "goalie_shots":
+            return self._sample_goalie_shot(cfg)
         raise ValueError(f"Unknown spawn mode {cfg.mode!r}.")
 
     def _sample_random_center(self) -> tuple[np.ndarray, np.ndarray]:
@@ -388,14 +555,65 @@ class FoosballEnv(gym.Env):
         ball_xy = self.np_random.uniform(low=[-0.04, -0.10], high=[0.04, 0.10])
         ball_v = np.zeros(6)
         ball_v[:2] = self.np_random.uniform(-0.3, 0.3, size=2)
-        for name in ALL_JOINTS:
+        for name, jid in self._joint_ids.items():
             if not name.endswith("_slide"):
                 continue
-            jid = self._joint_ids[name]
             lo, hi = self.model.jnt_range[jid]
             span = 0.3 * (hi - lo)
             self.data.qpos[self._qpos_adr(name)] = float(self.np_random.uniform(-span, span))
         return ball_xy, ball_v
+
+    def _sample_goalie_shot(self, cfg: BallSpawnConfig) -> tuple[np.ndarray, np.ndarray, str]:
+        """Spawn ball in front of home_gk firing direct, angled, or side-wall-bank shots at -x."""
+        assert self.np_random is not None
+        x_lo, x_hi = float(cfg.goalie_shot_x_range[0]), float(cfg.goalie_shot_x_range[1])
+        other_xs = [
+            float(self.model.body_pos[bid][0])
+            for (team, rod), bid in self._rod_body_ids.items()
+            if not (team == "home" and rod == "gk")
+        ]
+        ball_x = self._uniform(x_lo, x_hi)
+        if other_xs:
+            for _ in range(32):
+                cand_x = self._uniform(x_lo, x_hi)
+                if all(abs(cand_x - rx) >= 0.045 for rx in other_xs):
+                    ball_x = cand_x
+                    break
+
+        floor_half = self.model.geom_size[self._floor_id]
+        ball_r = float(self.model.geom_size[self._ball_geom_id][0])
+        y_lim = self._y_limit(cfg.goalie_shot_y_limit)
+        goal_half = max(float(self._goal_away_size[1]) - 0.015, 0.05)
+        y_target = self._uniform(-goal_half, goal_half)
+        x_goal = -float(floor_half[0]) + 0.02
+
+        if float(self.np_random.random()) < cfg.goalie_shot_bank_prob:
+            # Method-of-images side-wall bank shot with ~0.80 lateral bounce retention.
+            wall_sign = float(self.np_random.choice(np.array([-1.0, 1.0])))
+            y_wall = wall_sign * (float(floor_half[1]) - ball_r)
+            ball_y = self._uniform(-min(y_lim, 0.24), min(y_lim, 0.24))
+            if abs(y_wall - ball_y) < 0.08:
+                ball_y = float(np.clip(ball_y - wall_sign * 0.12, -y_lim, y_lim))
+            d1 = abs(y_wall - ball_y)
+            d2 = abs(y_wall - y_target) / 0.80
+            x_bounce = ball_x + (x_goal - ball_x) * (d1 / max(d1 + d2, 1e-6))
+            aim = np.array([x_bounce - ball_x, y_wall - ball_y], dtype=np.float64)
+        else:
+            if float(self.np_random.random()) < 0.5:
+                # Direct shot mostly straight along x into the goal mouth.
+                ball_y = float(np.clip(y_target + self._uniform(-0.04, 0.04), -y_lim, y_lim))
+            else:
+                # Angled shot crossing diagonally into the goal mouth.
+                ball_y = self._uniform(-y_lim, y_lim)
+            aim = np.array([x_goal - ball_x, y_target - ball_y], dtype=np.float64)
+
+        direction = aim / max(float(np.linalg.norm(aim)), 1e-8)
+        speed = self._uniform(*cfg.goalie_shot_speed_range)
+        ball_v = np.zeros(6)
+        ball_v[0] = direction[0] * speed
+        ball_v[1] = direction[1] * speed
+        target_rod = f"home_{self.control_rod}" if self.control_rod is not None else "home_gk"
+        return np.array([ball_x, ball_y]), ball_v, target_rod
 
     def _sample_rod_targeted(self, cfg: BallSpawnConfig) -> tuple[np.ndarray, np.ndarray, str]:
         team, rod = resolve_target_rod(cfg.target_rod)
@@ -474,15 +692,18 @@ class FoosballEnv(gym.Env):
         self._step_count = 0
         self._ep_touch_count = 0
         self.constraint_tracker.reset()
+        self.event_detector.reset()
         track_rod = self.control_rod or "fwd"
-        self.reward_computer.reset(
-            float(self._ball_pos()[0]),
-            track_error=self._track_error("home", track_rod),
-        )
-        if self._away_policy is not None:
+        init_ball_x = float(self._ball_pos()[0])
+        init_track_err = self._track_error("home", track_rod)
+        self.reward_computer.reset(init_ball_x, track_error=init_track_err)
+        if self.reward_engine is not None:
+            self.reward_engine.reset(init_ball_x, track_error=init_track_err)
+        if self._away_policy is not None and hasattr(self._away_policy, "reset"):
             self._away_policy.reset(seed)
 
         obs = self._get_obs()
+        anneal_scale = self.reward_engine.shaping_scale if self.reward_engine is not None else 1.0
         info = {
             "env_version": self.env_version,
             "task": self.task,
@@ -490,27 +711,33 @@ class FoosballEnv(gym.Env):
             "target_rod": target_rod,
             "control_rod": self.control_rod,
             "obs_mode": self.obs_mode,
+            "obs_spin_encoding": self.obs_spin_encoding,
+            "reward_mode": self.reward_mode,
+            "model_variant": self.model_variant,
+            "agent_team": self.agent_team,
+            "anneal_scale": float(anneal_scale),
             **self.constraint_tracker.info_snapshot(),
+            **self.event_detector.to_info_dict(cumulative=True),
         }
         return obs, info
 
     def step(self, action: np.ndarray) -> tuple[np.ndarray, SupportsFloat, bool, bool, dict[str, Any]]:
-        # Scripted away always consumes the full 42-D observation layout.
         obs_full = self._get_obs_full()
-        if self.away_policy_name == "scripted" and self._away_policy is not None:
-            away = self._away_policy(obs_full)
+        if self._away_policy is not None:
+            away = np.asarray(self._away_policy(obs_full), dtype=np.float32)
         else:
             away = np.zeros(ACTION_DIM, dtype=np.float32)
 
         touches_before = len(self.constraint_tracker.touches)
+        action_arr = np.asarray(action, dtype=np.float32)
 
-        # Task C: agent is defender — swap roles: action drives away rods, scripted attacks home.
-        if self.task == "C":
-            if self.control_rod is not None:
-                raise NotImplementedError("Task C with control_rod is not supported yet")
-            self._set_ctrl(away, np.asarray(action, dtype=np.float32))
+        # Role swap only for full-table Task C vs scripted opponent; single-rod Task C stays on home_<rod>.
+        if self._swap_roles:
+            self._set_ctrl(away, action_arr)
+            home_action_applied = away
         else:
-            self._set_ctrl(np.asarray(action, dtype=np.float32), away)
+            self._set_ctrl(action_arr, away)
+            home_action_applied = action_arr
 
         for _ in range(self.frame_skip):
             mujoco.mj_step(self.model, self.data)
@@ -518,6 +745,7 @@ class FoosballEnv(gym.Env):
 
         self._step_count += 1
         ball = self._ball_pos()
+        ball_vel = self._ball_vel()
         home_goal = self._in_goal(ball, self._goal_home_pos, self._goal_home_size)
         away_goal = self._in_goal(ball, self._goal_away_pos, self._goal_away_size)
         oob = self._oob(ball)
@@ -536,13 +764,29 @@ class FoosballEnv(gym.Env):
         if self.control_rod is not None:
             touched = any(t.team == "home" and t.rod == self.control_rod for t in new_touches)
             track_rod = self.control_rod
+            controlled_rod_x: float | list[float] = self._rod_x("home", self.control_rod)
         else:
             touched = any(t.team == "home" for t in new_touches)
             track_rod = "fwd"
+            controlled_rod_x = [
+                self._rod_x("home", r) for r in ROD_NAMES if ("home", r) in self._rod_body_ids
+            ]
         if touched:
             self._ep_touch_count += 1
         track_error = self._track_error("home", track_rod)
-        ball_vx = float(self._ball_vel()[0])
+        ball_vx = float(ball_vel[0])
+
+        events = self.event_detector.step(
+            ball,
+            ball_vel,
+            home_action_applied,
+            step=self._step_count,
+            home_goal=home_goal,
+            away_goal=away_goal,
+            oob=oob,
+            controlled_rod_x=controlled_rod_x,
+        )
+        anneal_scale = self.reward_engine.shaping_scale if self.reward_engine is not None else 1.0
 
         info: dict[str, Any] = {
             "env_version": self.env_version,
@@ -554,25 +798,46 @@ class FoosballEnv(gym.Env):
             # Per-step contact flag for shaping / diagnose; cumulative for Monitor.
             "touched": float(self._ep_touch_count > 0),
             "touch_count": float(self._ep_touch_count),
+            "anneal_scale": float(anneal_scale),
             "control_rod": self.control_rod,
             "obs_mode": self.obs_mode,
+            "obs_spin_encoding": self.obs_spin_encoding,
+            "reward_mode": self.reward_mode,
+            "model_variant": self.model_variant,
+            "agent_team": self.agent_team,
             "track_error": track_error,
             "ball_vx": ball_vx,
             "step_touched": touched,
+            "step_events": events.to_info_dict(),
             **constraint_eval,
             **self.constraint_tracker.info_snapshot(),
+            **self.event_detector.to_info_dict(cumulative=True),
         }
-        reward = self.reward_computer.compute(
-            ball_x=float(ball[0]),
-            home_goal=home_goal,
-            away_goal=away_goal,
-            goal_valid=goal_valid if home_goal else False,
-            info=info,
-            track_error=track_error,
-            touched=touched,
-            ball_vx=ball_vx,
-            oob=oob,
-        )
+        if self.reward_engine is not None:
+            reward, reward_components = self.reward_engine.compute(
+                events,
+                ball_x=float(ball[0]),
+                track_error=track_error,
+                ball_vx=ball_vx,
+                goal_valid=goal_valid if home_goal else True,
+            )
+            info["reward_components"] = reward_components
+            if home_goal:
+                info["valid_home_goal"] = bool(goal_valid)
+                if not goal_valid:
+                    info["invalid_home_goal"] = True
+        else:
+            reward = self.reward_computer.compute(
+                ball_x=float(ball[0]),
+                home_goal=home_goal,
+                away_goal=away_goal,
+                goal_valid=goal_valid if home_goal else False,
+                info=info,
+                track_error=track_error,
+                touched=touched,
+                ball_vx=ball_vx,
+                oob=oob,
+            )
 
         terminated = bool(home_goal or away_goal)
         truncated = bool(self._step_count >= self.max_episode_steps or oob)
@@ -590,9 +855,9 @@ class FoosballEnv(gym.Env):
             return self._renderer.render()
         if self.render_mode == "human":
             if self._viewer is None:
-                import mujoco.viewer
+                from mujoco import viewer as mj_viewer
 
-                self._viewer = mujoco.viewer.launch_passive(self.model, self.data)
+                self._viewer = mj_viewer.launch_passive(self.model, self.data)
             self._viewer.sync()
         return None
 
