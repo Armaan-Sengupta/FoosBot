@@ -20,6 +20,7 @@ from sim.classical import (
 from sim.envs.env import ENV_VERSION, MODEL_VARIANTS, FoosballEnv, make_env
 from sim.envs.spawn import SPAWN_MODES, BallSpawnConfig
 from sim.events import EventDetector, SimEvents
+from sim.eval import NumpyMLPPolicyAdapter, PolicyAdapter, SB3PolicyAdapter, CallablePolicyAdapter, evaluate_matchup
 from sim.physics import DEFAULT_PHYSICS_CONFIG, DEFAULT_TABLE_SPEC, PhysicsConfig, TableSpec
 from sim.rewards.v2 import AnnealedRewardConfig, AnnealedRewardEngine
 
@@ -28,6 +29,7 @@ __all__ = [
     "AnnealedRewardConfig",
     "AnnealedRewardEngine",
     "BallSpawnConfig",
+    "CallablePolicyAdapter",
     "ClassicalFoosballPolicy",
     "DEFAULT_PHYSICS_CONFIG",
     "DEFAULT_TABLE_SPEC",
@@ -39,13 +41,17 @@ __all__ = [
     "MACRO_SKILLS",
     "MODEL_VARIANTS",
     "MacroActionWrapper",
+    "NumpyMLPPolicyAdapter",
     "PhysicsConfig",
+    "PolicyAdapter",
     "PositionPDActionWrapper",
+    "SB3PolicyAdapter",
     "SPAWN_MODES",
     "SimEvents",
     "TableSpec",
     "VelocityActionWrapper",
     "__version__",
+    "evaluate_matchup",
     "execute_rod_skill",
     "make_env",
     "predict_ball_intercept",
