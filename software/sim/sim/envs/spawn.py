@@ -13,6 +13,7 @@ SPAWN_MODES = (
     "random",
     "rod_targeted",
     "curriculum_interception",
+    "goalie_shots",
 )
 
 _ROD_ALIASES = {
@@ -57,6 +58,11 @@ class BallSpawnConfig:
     intercept_speed_range: tuple[float, float] = (0.8, 3.5)
     # Keep the crossing near a figure. Wider than the man and the ball sails through the gap.
     cross_y_jitter: float = 0.02
+    # Goalie shot drill: ball spawned in front of home_gk firing toward home goal (-x).
+    goalie_shot_x_range: tuple[float, float] = (-0.35, 0.15)
+    goalie_shot_y_limit: float = 0.28
+    goalie_shot_speed_range: tuple[float, float] = (1.5, 4.0)
+    goalie_shot_bank_prob: float = 0.35
 
     def __post_init__(self) -> None:
         if self.mode not in SPAWN_MODES:
