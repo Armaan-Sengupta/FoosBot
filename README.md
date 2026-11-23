@@ -44,10 +44,22 @@ If a pull leaves a `.SLDPRT` or `.SLDASM` that SolidWorks will not open, the wor
 
 ## Quick start (sim)
 
+**macOS / Linux:**
+
 ```bash
 cd software/sim
 python3 -m venv .venv
 source .venv/bin/activate
+pip install -e .
+python scripts/smoke_test.py
+```
+
+**Windows (PowerShell):**
+
+```powershell
+cd software/sim
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
 pip install -e .
 python scripts/smoke_test.py
 ```
