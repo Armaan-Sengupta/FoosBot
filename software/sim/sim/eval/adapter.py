@@ -1,0 +1,228 @@
+"""Unified policy evaluation adapters for SB3, classical, and scripted policies."""
+
+from __future__ import annotations
+
+import inspect
+import pickle
+from abc import ABC, abstractmethod
+from pathlib import Path
+from typing import Any, Callable
+
+import gymnasium as gym
+import numpy as np
+from stable_baselines3 import PPO, SAC
+from stable_baselines3.common.save_util import load_from_zip_file
+
+
+class PolicyAdapter(ABC):
+    """Abstract interface for evaluating any foosball policy on raw or wrapped envs."""
+
+    @abstractmethod
+    def reset(self, seed: int | None = None) -> None:
+        """Reset per-episode internal policy state."""
+
+    @abstractmethod
+    def act(self, obs: np.ndarray) -> np.ndarray:
+        """Return an action for the given observation."""
+
+    def __call__(self, obs: np.ndarray) -> np.ndarray:
+        return self.act(obs)
+
+
+def resolve_vecnormalize_path(
+    model_path: str | Path,
+    explicit: str | Path | None = None,
+) -> Path | None:
+    """Locate matching VecNormalize pickle beside a saved SB3 checkpoint."""
+    if explicit is not None:
+        return Path(explicit)
+    model_file = Path(model_path)
+    parent = model_file.parent
+    stem_map = {
+        "best_model": "best_vecnormalize.pkl",
+        "latest_model": "latest_vecnormalize.pkl",
+    }
+    preferred = stem_map.get(model_file.stem)
+    candidates = [preferred] if preferred else []
+    for name in ("best_vecnormalize.pkl", "latest_vecnormalize.pkl", "vecnormalize.pkl"):
+        if name not in candidates:
+            candidates.append(name)
+    for name in candidates:
+        cand = parent / name
+        if cand.exists():
+            return cand
+    return None
+
+
+def _load_sb3_model(path: Path, *, algo: str | None, device: str) -> PPO | SAC:
+    if algo is not None:
+        key = algo.strip().lower()
+        if key == "ppo":
+            return PPO.load(str(path), env=None, device=device)
+        if key == "sac":
+            return SAC.load(str(path), env=None, device=device)
+        raise ValueError(f"Unsupported SB3 algorithm {algo!r}; expected 'ppo' or 'sac'.")
+
+    data, _, _ = load_from_zip_file(path, device=device)
+    if data is not None:
+        if "clip_range" in data or "gae_lambda" in data:
+            return PPO.load(str(path), env=None, device=device)
+        if "tau" in data or "buffer_size" in data:
+            return SAC.load(str(path), env=None, device=device)
+    try:
+        return PPO.load(str(path), env=None, device=device)
+    except Exception:
+        return SAC.load(str(path), env=None, device=device)
+
+
+class SB3PolicyAdapter(PolicyAdapter):
+    """Loads an SB3 PPO/SAC model plus optional VecNormalize stats without DummyVecEnv."""
+
+    def __init__(
+        self,
+        model_path: str | Path,
+        vecnormalize_path: str | Path | None = None,
+        deterministic: bool = True,
+        *,
+        algo: str | None = None,
+        device: str = "cpu",
+    ) -> None:
+        self.model_path = Path(model_path)
+        self.vecnormalize_path = Path(vecnormalize_path) if vecnormalize_path is not None else None
+        self.deterministic = bool(deterministic)
+        self.model = _load_sb3_model(self.model_path, algo=algo, device=device)
+
+        self._vec_normalize: Any = None
+        if self.vecnormalize_path is not None:
+            with open(self.vecnormalize_path, "rb") as f:
+                self._vec_normalize = pickle.load(f)
+            self._vec_normalize.training = False
+
+    def reset(self, seed: int | None = None) -> None:
+        if seed is not None:
+            self.model.set_random_seed(int(seed))
+
+    def normalize_obs(self, obs: np.ndarray) -> np.ndarray:
+        """Apply saved VecNormalize obs_rms scaling if loaded."""
+        arr = np.asarray(obs, dtype=np.float32)
+        if self._vec_normalize is None or not getattr(self._vec_normalize, "norm_obs", True):
+            return arr
+        return np.asarray(self._vec_normalize.normalize_obs(arr), dtype=np.float32)
+
+    def act(self, obs: np.ndarray) -> np.ndarray:
+        obs_in = self.normalize_obs(obs)
+        action, _ = self.model.predict(obs_in, deterministic=self.deterministic)
+        arr = np.asarray(action)
+        if np.issubdtype(arr.dtype, np.floating):
+            return arr.astype(np.float32)
+        return arr
+
+
+class CallablePolicyAdapter(PolicyAdapter):
+    """Wraps a callable classical/scripted policy into a PolicyAdapter."""
+
+    def __init__(
+        self,
+        fn: Callable[[np.ndarray], np.ndarray],
+        reset_fn: Callable[..., None] | None = None,
+    ) -> None:
+        self.fn = fn
+        if reset_fn is not None:
+            self._reset_fn = reset_fn
+        elif callable(getattr(fn, "reset", None)):
+            self._reset_fn = fn.reset
+        else:
+            self._reset_fn = None
+
+    def reset(self, seed: int | None = None) -> None:
+        if self._reset_fn is None:
+            return
+        try:
+            sig = inspect.signature(self._reset_fn)
+            if len(sig.parameters) == 0:
+                self._reset_fn()
+            else:
+                self._reset_fn(seed)
+        except (TypeError, ValueError):
+            self._reset_fn(seed)
+
+    def act(self, obs: np.ndarray) -> np.ndarray:
+        action = self.fn(obs)
+        arr = np.asarray(action)
+        if np.issubdtype(arr.dtype, np.floating):
+            return arr.astype(np.float32)
+        return arr
+
+
+def _attach_away_adapter(env: gym.Env, away_adapter: PolicyAdapter | None) -> None:
+    if away_adapter is None:
+        return
+    unwrapped = env.unwrapped
+    if callable(getattr(unwrapped, "set_away_policy", None)):
+        unwrapped.set_away_policy(away_adapter)
+        return
+    if hasattr(unwrapped, "_away_policy") and hasattr(unwrapped, "away_policy_name"):
+        unwrapped._away_policy = away_adapter
+        unwrapped.away_policy_name = "scripted"
+        return
+    raise TypeError(
+        f"Environment {type(unwrapped).__name__} does not accept an external away_adapter."
+    )
+
+
+def evaluate_matchup(
+    home_adapter: PolicyAdapter,
+    away_adapter: PolicyAdapter | None,
+    env_factory: Callable[[], gym.Env],
+    n_episodes: int = 10,
+    base_seed: int = 100,
+) -> dict[str, Any]:
+    """Run seeded matchup episodes and aggregate goal, OOB, and step statistics."""
+    n_eps = max(1, int(n_episodes))
+    home_goals = 0
+    away_goals = 0
+    oob_count = 0
+    step_counts: list[int] = []
+    episode_rewards: list[float] = []
+
+    env = env_factory()
+    try:
+        _attach_away_adapter(env, away_adapter)
+        for i in range(n_eps):
+            ep_seed = int(base_seed) + i
+            home_adapter.reset(ep_seed)
+            if away_adapter is not None:
+                away_adapter.reset(ep_seed)
+            obs, info = env.reset(seed=ep_seed)
+            steps = 0
+            ep_reward = 0.0
+            last_info = info
+            while True:
+                action = home_adapter.act(obs)
+                obs, reward, terminated, truncated, last_info = env.step(action)
+                ep_reward += float(reward)
+                steps += 1
+                if terminated or truncated:
+                    break
+            h_goal = bool(last_info.get("home_goal", False))
+            a_goal = bool(last_info.get("away_goal", False))
+            ep_oob = bool(last_info.get("oob", False))
+            home_goals += int(h_goal)
+            away_goals += int(a_goal)
+            oob_count += int(ep_oob)
+            step_counts.append(steps)
+            episode_rewards.append(ep_reward)
+    finally:
+        env.close()
+
+    draws = n_eps - home_goals - away_goals
+    return {
+        "n_episodes": n_eps,
+        "home_goals": home_goals,
+        "away_goals": away_goals,
+        "draws": draws,
+        "oob": oob_count,
+        "mean_steps": float(np.mean(step_counts)),
+        "mean_reward": float(np.mean(episode_rewards)),
+        "home_win_rate": float(home_goals / n_eps),
+    }
