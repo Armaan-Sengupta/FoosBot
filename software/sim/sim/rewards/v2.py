@@ -1,0 +1,177 @@
+"""Annealed event-driven reward computation (v2) for foosball RL."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+import numpy as np
+
+from sim.events.detector import SimEvents
+
+
+@dataclass
+class AnnealedRewardConfig:
+    """Weights and annealing schedule for event-driven CPU RL rewards."""
+
+    task: str = "B"  # A=progress, B=score, C=defend
+
+    # Unannealed terminal outcome rewards
+    goal_home: float = 1.0
+    goal_away: float = -1.0
+    invalid_goal_penalty: float = 0.0
+
+    # Annealed dense shaping weights (multiplied by current shaping_scale)
+    ball_progress: float = 0.02
+    ball_track: float = 0.08
+    touch: float = 0.02
+    touch_forward: float = 0.05
+    shot_on_target: float = 0.08
+    save_block: float = 0.15
+    pass_completed: float = 0.05
+
+    # Unannealed regularization and anti-hack penalties
+    alive: float = -0.0001
+    oob_penalty: float = 0.25
+    stall_penalty: float = 0.005
+    spin_spam_penalty: float = 0.002
+    own_goal_penalty: float = 0.30
+
+    # Linear shaping annealing from 1.0 down to min_shaping_scale
+    min_shaping_scale: float = 0.05
+    anneal_progress: float = 0.0
+    progress_sign: float | None = None
+
+
+class AnnealedRewardEngine:
+    """Computes annealed shaping, terminal outcomes, and anti-hack penalties."""
+
+    def __init__(self, config: AnnealedRewardConfig | None = None) -> None:
+        self.config = config or AnnealedRewardConfig()
+        self._anneal_progress = float(np.clip(self.config.anneal_progress, 0.0, 1.0))
+        self._prev_ball_x: float | None = None
+        self._prev_track_error: float | None = None
+
+    @property
+    def anneal_progress(self) -> float:
+        return self._anneal_progress
+
+    @property
+    def shaping_scale(self) -> float:
+        min_scale = float(np.clip(self.config.min_shaping_scale, 0.0, 1.0))
+        return 1.0 - self._anneal_progress * (1.0 - min_scale)
+
+    def set_anneal_progress(self, frac: float) -> float:
+        """Set annealing progress in [0.0, 1.0] and return resulting shaping_scale."""
+        self._anneal_progress = float(np.clip(frac, 0.0, 1.0))
+        return self.shaping_scale
+
+    def reset(self, ball_x: float, track_error: float | None = None) -> None:
+        """Reset kinematic baselines at episode start."""
+        self._prev_ball_x = float(ball_x)
+        self._prev_track_error = None if track_error is None else float(track_error)
+
+    def compute(
+        self,
+        events: SimEvents,
+        ball_x: float,
+        track_error: float | None = None,
+        ball_vx: float | None = None,
+        goal_valid: bool = True,
+    ) -> tuple[float, dict[str, float]]:
+        """Compute scalar reward and component breakdown from SimEvents and kinematics."""
+        cfg = self.config
+        scale = self.shaping_scale
+        components: dict[str, float] = {"shaping_scale": scale}
+        reward = 0.0
+
+        # 1. Annealed dense shaping
+        curr_x = float(ball_x)
+        if self._prev_ball_x is not None and cfg.ball_progress != 0.0:
+            sign = (
+                float(cfg.progress_sign)
+                if cfg.progress_sign is not None
+                else (-1.0 if cfg.task == "C" else 1.0)
+            )
+            progress = scale * sign * cfg.ball_progress * (curr_x - self._prev_ball_x)
+            reward += progress
+            components["ball_progress"] = progress
+        self._prev_ball_x = curr_x
+
+        if track_error is not None:
+            curr_err = float(track_error)
+            if self._prev_track_error is not None and cfg.ball_track != 0.0:
+                track = scale * cfg.ball_track * (self._prev_track_error - curr_err)
+                reward += track
+                components["ball_track"] = track
+            self._prev_track_error = curr_err
+
+        if events.home_touched:
+            if cfg.touch != 0.0 and not events.touch_cooldown_active:
+                touch_r = scale * cfg.touch
+                reward += touch_r
+                components["touch"] = touch_r
+            elif events.touch_cooldown_active:
+                components["touch"] = 0.0
+
+            if cfg.touch_forward != 0.0 and ball_vx is not None:
+                fwd_r = scale * cfg.touch_forward * max(0.0, float(ball_vx))
+                reward += fwd_r
+                components["touch_forward"] = fwd_r
+
+        if events.shot_on_target and cfg.shot_on_target != 0.0:
+            shot_r = scale * cfg.shot_on_target
+            reward += shot_r
+            components["shot_on_target"] = shot_r
+
+        if events.save_block and cfg.save_block != 0.0:
+            save_r = scale * cfg.save_block
+            reward += save_r
+            components["save_block"] = save_r
+
+        if events.pass_completed and cfg.pass_completed != 0.0:
+            pass_r = scale * cfg.pass_completed
+            reward += pass_r
+            components["pass_completed"] = pass_r
+
+        # 2. Unannealed outcome rewards
+        if events.goal_home:
+            if goal_valid:
+                reward += cfg.goal_home
+                components["goal_home"] = cfg.goal_home
+            else:
+                inv_pen = -abs(cfg.invalid_goal_penalty)
+                reward += inv_pen
+                components["invalid_goal_penalty"] = inv_pen
+
+        if events.goal_away:
+            reward += cfg.goal_away
+            components["goal_away"] = cfg.goal_away
+
+        # 3. Unannealed regularization and anti-hack penalties
+        if cfg.alive != 0.0:
+            reward += cfg.alive
+            components["alive"] = cfg.alive
+
+        if events.oob and cfg.oob_penalty != 0.0:
+            oob_r = -abs(cfg.oob_penalty)
+            reward += oob_r
+            components["oob_penalty"] = oob_r
+
+        if events.ball_stalled and cfg.stall_penalty != 0.0:
+            stall_r = -abs(cfg.stall_penalty)
+            reward += stall_r
+            components["stall_penalty"] = stall_r
+
+        if events.spin_spam and cfg.spin_spam_penalty != 0.0:
+            spam_r = -abs(cfg.spin_spam_penalty)
+            reward += spam_r
+            components["spin_spam_penalty"] = spam_r
+
+        if events.own_goal and cfg.own_goal_penalty != 0.0:
+            own_r = -abs(cfg.own_goal_penalty)
+            reward += own_r
+            components["own_goal_penalty"] = own_r
+
+        total = float(reward)
+        components["total"] = total
+        return total, components
