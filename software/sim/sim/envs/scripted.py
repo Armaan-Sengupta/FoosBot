@@ -9,6 +9,19 @@ def wrap_angle(angle: float) -> float:
     return float((angle + np.pi) % (2 * np.pi) - np.pi)
 
 
+def _detect_obs_stride(obs: np.ndarray) -> int:
+    """Infer per-rod observation stride: 4 for legacy v1 (42-D), 5 for v2 sincos (50-D)."""
+    n = int(obs.shape[0])
+    if n == 42:
+        return 4
+    if n == 50:
+        return 5
+    rem = n - 10
+    if rem > 0 and rem % 8 == 0 and (rem // 8) in (4, 5):
+        return rem // 8
+    return 5 if n >= 50 else 4
+
+
 class ScriptedAwayPolicy:
     """Tracks ball laterally and occasionally spins when ball is nearby."""
 
@@ -21,12 +34,13 @@ class ScriptedAwayPolicy:
             self.rng = np.random.default_rng(seed)
 
     def __call__(self, obs: np.ndarray) -> np.ndarray:
-        # Away rods start after the four home rods: slide positions at 22, 26, 30, 34.
+        stride = _detect_obs_stride(obs)
+        slide_idxs = tuple(6 + (4 + i) * stride for i in range(4))
         ball_x = float(obs[0])
         spin = 0.0
         if ball_x > 0.0:
             spin = self.aggressiveness * float(self.rng.choice([-1.0, 1.0]))
-        return _track_rods(obs, (22, 26, 30, 34), gain=4.0, spin=spin)
+        return _track_rods(obs, slide_idxs, gain=4.0, spin=spin)
 
 
 class ScriptedAttackerPolicy:
@@ -42,10 +56,11 @@ class ScriptedAttackerPolicy:
         self._phase = 0
 
     def __call__(self, obs: np.ndarray) -> np.ndarray:
-        # Home rods: slide positions at 6, 10, 14, 18 (gk, def, mid, fwd).
+        stride = _detect_obs_stride(obs)
+        slide_idxs = tuple(6 + i * stride for i in range(4))
         self._phase += 1
         spin = float(np.clip(np.sin(self._phase * 0.15) + 0.2 * self.rng.normal(), -1, 1))
-        return _track_rods(obs, (6, 10, 14, 18), gain=3.0, spin=spin)
+        return _track_rods(obs, slide_idxs, gain=3.0, spin=spin)
 
 
 def _track_rods(obs: np.ndarray, slide_idxs: tuple[int, ...], gain: float, spin: float) -> np.ndarray:

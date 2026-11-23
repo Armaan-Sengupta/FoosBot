@@ -299,7 +299,7 @@ def collect(args: argparse.Namespace) -> Path:
         "action_dim": ACTION_FULL,
         "state_layout": (
             "ball xyz (m), ball linear vel (m/s), "
-            "8 rods x (slide m, spin rad, slide vel m/s, spin vel rad/s) "
+            "8 rods x (slide m, sin(spin), cos(spin), slide vel m/s, spin vel rad/s) "
             "home gk/def/mid/fwd then away, "
             "ball-to-home-goal xy (m), ball-to-away-goal xy (m)"
         ),
