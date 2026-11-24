@@ -1,0 +1,25 @@
+{
+  "python.venvPath": "${workspaceFolder}/software/sim",
+  "python.defaultInterpreterPath": "${workspaceFolder}/software/sim/.venv/Scripts/python.exe",
+  "python.terminal.activateEnvironment": true,
+  "python.terminal.activateEnvInCurrentTerminal": true,
+  "terminal.integrated.profiles.windows": {
+    "Sim PowerShell": {
+      "source": "PowerShell",
+      "icon": "terminal-powershell",
+      "cwd": "${workspaceFolder}/software/sim"
+    }
+  },
+  "terminal.integrated.profiles.osx": {
+    "Sim zsh": {
+      "path": "zsh",
+      "cwd": "${workspaceFolder}/software/sim"
+    }
+  },
+  "terminal.integrated.profiles.linux": {
+    "Sim bash": {
+      "path": "bash",
+      "cwd": "${workspaceFolder}/software/sim"
+    }
+  }
+}

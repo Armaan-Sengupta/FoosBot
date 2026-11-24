@@ -18,7 +18,8 @@ checkpoints/
 .DS_Store
 *.swp
 .idea/
-.vscode/
+**/.vscode/*
+!**/.vscode/settings.json
 
 # Large media (keep out of git unless intentionally added)
 *.mp4
