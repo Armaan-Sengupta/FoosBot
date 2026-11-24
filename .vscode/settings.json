@@ -3,6 +3,18 @@
   "python.defaultInterpreterPath": "${workspaceFolder}/software/sim/.venv/Scripts/python.exe",
   "python.terminal.activateEnvironment": true,
   "python.terminal.activateEnvInCurrentTerminal": true,
+  "terminal.integrated.env.windows": {
+    "VIRTUAL_ENV": "${workspaceFolder}\\software\\sim\\.venv",
+    "PATH": "${workspaceFolder}\\software\\sim\\.venv\\Scripts;${env:PATH}"
+  },
+  "terminal.integrated.env.osx": {
+    "VIRTUAL_ENV": "${workspaceFolder}/software/sim/.venv",
+    "PATH": "${workspaceFolder}/software/sim/.venv/bin:${env:PATH}"
+  },
+  "terminal.integrated.env.linux": {
+    "VIRTUAL_ENV": "${workspaceFolder}/software/sim/.venv",
+    "PATH": "${workspaceFolder}/software/sim/.venv/bin:${env:PATH}"
+  },
   "terminal.integrated.profiles.windows": {
     "Sim PowerShell": {
       "source": "PowerShell",
