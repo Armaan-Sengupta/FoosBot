@@ -17,6 +17,13 @@ Built in SolidWorks 2025 SP4 (Student) on Armaan's G15 through the foosbot-cad b
 - Camera holes: 4x M3 clearance (3.4 mm) on the camera's 38.5 x 58.5 mm bottom-plate layout. Each carries an ISO 4762 counterbore (Ø6.5 x 3.3 mm) on the beam side and a Ø8 x 2 mm standoff boss on the camera side. The bosses hold the plate away from the cooling fins and label and leave an air gap.
 - Volume 73,666 mm³, matching the hand calculation. Roughly 199 g in 6061.
 
+## Sketches (all fully defined)
+Every sketch is fully defined with design-intent dimensions. The build job checks this and fails if any sketch isn't fully defined. Geometry and volume are unchanged from the first version (73,666 mm³).
+- `SK_plate_arm_X`, `SK_plate_arm_Z`: 110 x 76 and 30 x 110 rectangles, each centred on the origin (construction diagonal with its midpoint on the origin).
+- `SK_camera_bosses`: 4x Ø8 (the others are equal to it) on the camera's 38.5 x 58.5 M3 pattern. One boss is 19.25 / 29.25 from the origin, and the rest are placed by the 38.5 and 58.5 pitches plus alignment relations.
+- `SK_M6_holes`: 4x Ø6.6 (equal), each on an arm centreline (aligned with the origin) and 47 from the centre.
+- `SK_M3_counterbores` (Ø6.5, 3.3 deep) and `SK_M3_holes` (Ø3.4 through): the same pattern scheme as the bosses. See `SK_M3_holes_fully_defined.png`.
+
 ## Hardware
 - 2x M6x16 SHCS + 2x M6 T-nuts (frame BOM).
 - 4x **M3x10** SHCS into the camera. That provides 3.3 mm of thread in the 4.5 mm deep holes. Cognex's maximum torque is 0.90 N·m.
