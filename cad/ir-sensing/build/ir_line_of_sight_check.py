@@ -4,8 +4,9 @@ All 8 sensors and targets are on the ROBOT side of the table (Armaan, Discord, N
 one side so it can be enclosed):
   * powered rods (4): m8325s_ir_target_spacer disc between motor and coupler, wall-mounted sensor 54 mm off axis
     looking out along the rod at the disc's table-facing side.
-  * non-powered rods (4): rod_tail_ir_target_cap on the rod TAIL (robot side), sensor on the rod axis on the
-    robot-side 3030 frame, looking back at the cap.
+  * non-powered rods (4, rev 3): rod_tail_ir_target_extension clamps on the rod TAIL (robot side) and carries a
+    disc 132 mm past the rod end; the sensor is on the robot-side CABINET WALL, 45 mm off the rod axis, looking
+    out along the rod at the disc's table-facing side (same arrangement as the powered rods).
 Everything is checked in a plane perpendicular to the rods (radial clearances) plus along the rod (distance).
 Run: python3 ir_line_of_sight_check.py  -> ir_los_table.md, ir_los_distance.png, ir_los_layout.png
 """
@@ -38,9 +39,10 @@ LENS_FROM_MOUNT = 32.5                 # gp2y0a21_ir_sensor_mount: lens face hei
 P_DISC_R, P_TUBE_R, COUPLER_R, MOTOR_R = 85.0, 23.0, 23.0, 46.0
 P_DISC_BEYOND_ROD_END = 100.0          # spacer: disc face is 100 mm outboard of the rod end (10 coupler floor + 90 tube)
 P_RB = 53.0                            # powered emitter-axis offset (below the rod)
-H_RB = 25.0                            # human emitter axis 25 mm BELOW the rod axis (not coaxial: plate top 12 mm off-axis)
-H_CAP_R, H_HUB_R, ROD_R = 57.0, 15.0, 15.875 / 2
-H_D_SET = 120.0                        # install the tail sensor so the cap is 120 mm away at its closest
+H_HUB_R, ROD_R = 15.0, 15.875 / 2      # extension clamp hub (largest thing between the wall sensor and the disc)
+H_RB = H_HUB_R + 27.0 + 3.0            # 45: human emitter-axis offset from the rod axis
+H_CAP_R = H_RB + 27.0 + 5.0            # 77: disc dia 154
+H_EXT = 132.0                          # extension: target face is 132 mm past the rod end
 COUPLER_TO_WALL_MIN = 50.0             # PR #15 hub is 50 mm long over the rod: rod end must be >= 50 mm out
 
 def sharp_v(d_mm):                     # common power-law fit of the datasheet curve, for resolution only
@@ -59,12 +61,12 @@ for i, (role, kind) in enumerate(LAYOUT):
         outer = P_DISC_R - (math.hypot(BASE_HALF, P_RB) + f)  # footprint stays on the disc
         target = "spacer disc dia 170"
     else:
-        d_min = H_D_SET
+        d_min = T_MIN + H_EXT - LENS_FROM_MOUNT                # tail end at full pull + extension - lens standoff
         d_max = d_min + s
         f = footprint_r(d_max)
-        inner = float("nan")                                  # nothing between sensor and cap (cap is the rod end)
+        inner = H_RB - f - H_HUB_R                            # footprint vs clamp hub (worst: full range)
         outer = H_CAP_R - (math.hypot(BASE_HALF, H_RB) + f)
-        target = "tail cap dia 114"
+        target = "tail extension disc dia 154"
     res = (sharp_v(d_max - 1) - sharp_v(d_max + 1)) / 2 * 1000  # mV per mm at the far end
     ok = d_min >= D_MIN_DESIGN and d_max <= D_MAX_OK and outer >= TARGET_MARGIN - 1e-9 and (math.isnan(inner) or inner >= MARGIN)
     rows.append(dict(pos=i, x=(i - 3.5) * PITCH, role=role, kind=kind, target=target, stroke=s, d_min=d_min,
@@ -90,9 +92,9 @@ for r in rows:
 
 for r in rows:
     r["inner_s"] = "-" if math.isnan(r["inner"]) else f"{r['inner']:.0f}"
-hdr = "| Pos | Rod | Side | Target | Stroke | D min | D max | Footprint r | Clear of coupler | Margin on target | mV/mm @ far end | Verdict |\n|---|---|---|---|---|---|---|---|---|---|---|---|\n"
+hdr = "| Pos | Rod | Side | Target | Stroke | D min | D max | Footprint r | Clear of coupler / hub | Margin on target | mV/mm @ far end | Verdict |\n|---|---|---|---|---|---|---|---|---|---|---|---|\n"
 md = hdr + "".join(
-    f"| {r['pos']+1} | {r['role']} | {'powered' if r['kind']=='P' else 'human (tail)'} | {r['target']} | {r['stroke']:.0f} | "
+    f"| {r['pos']+1} | {r['role']} | {'powered' if r['kind']=='P' else 'human (tail ext.)'} | {r['target']} | {r['stroke']:.0f} | "
     f"{r['d_min']:.0f} | {r['d_max']:.0f} | {r['foot']:.0f} | {r['inner_s']} | "
     f"{r['outer']:.0f} | {r['mv_per_mm']:.1f} | {'PASS' if r['ok'] else 'FAIL'} |\n" for r in rows)
 md += "\n| Neighbours (149.2 mm apart) | Radial gap between swept targets (mm) | OK |\n|---|---|---|\n" + "".join(
@@ -135,6 +137,6 @@ for r in rows:
     ax.add_patch(Circle((cx, cy), f, fc="tab:red", alpha=.25, ec="tab:red"))
     ax.text(x, 100, f"{r['role']}\n{'powered' if r['kind']=='P' else 'human tail'}", ha="center", fontsize=8)
 ax.set_aspect("equal"); ax.set_xlim(-650, 650); ax.set_ylim(-110, 125)
-ax.set_title("Robot-side wall, seen from outside. Blue: powered target disc (R85). Green: tail cap (R57). "
+ax.set_title("Robot-side wall, seen from outside. Blue: powered target disc (R85). Green: tail-extension disc (R77). "
              "Red: worst-case beam footprint. Grey: motor / coupler / sensor plates", fontsize=8)
 ax.set_xlabel("mm along the table"); plt.tight_layout(); plt.savefig("ir_los_layout.png", dpi=140)
