@@ -1,6 +1,6 @@
-# IR target for the POWERED rods: a dia-176 target disc + 90 mm torque tube that bolts between the
+# IR target for the POWERED rods: a dia-170 target disc + 90 mm torque tube that bolts between the
 # ODrive M8325s shell face and the PR #15 rod coupler (same M3 / dia-31 + centre-pin interface on both ends).
-# A GP2Y0A21 on the robot-side cabinet wall, 54 mm off the rod axis, looks out along the rod at the disc's
+# A GP2Y0A21 on the robot-side cabinet wall, 53 mm off the rod axis (emitter axis), looks out along the rod at the disc's
 # table-facing face. The tube pushes the disc 100 mm beyond the rod end, so the disc is >= 117.5 mm from the
 # sensor lens even at full push (as long as the coupler itself clears the wall, i.e. rod end >= 50 mm out).
 # The disc rotates with the rod; it is axisymmetric, so the reading does not depend on rotation.
@@ -10,7 +10,7 @@ import os, math
 import sketchkit as sk
 
 name = "m8325s_ir_target_spacer"
-DISC_D, DISC_T = 176.0, 2.5    # target disc (thin to limit rod inertia; ribs not needed in PETG at this size)
+DISC_D, DISC_T = 170.0, 2.5    # target disc (thin to limit rod inertia; ribs not needed in PETG at this size)
 TUBE_D, TUBE_L = 46.0, 90.0    # = coupler flange dia
 BC_R = 15.5                    # M3 on dia 31
 M3_D, CH_D, FLOOR = 3.4, 7.0, 6.0   # clearance, counterbore channel (driver access), floor under the heads
@@ -98,7 +98,7 @@ REND = 60.0
 Y_RE = Y_TOP + 10.0            # rod end (coupler floor)
 WALL_Y = Y_RE + REND
 YS = WALL_Y - 32.5             # sensor lens face
-RB = 54.0
+RB = 53.0
 def names(bl): return [x.get("name") if isinstance(x, dict) else x for x in bl]
 def newest(fn, *args, **kw):
     before = names(swx.list_bodies()); fn(*args, **kw); after = names(swx.list_bodies())

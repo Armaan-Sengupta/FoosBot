@@ -29,14 +29,17 @@ D_MIN_OK, D_MAX_OK = 100.0, 800.0
 D_MIN_DESIGN = 110.0                   # keep >= 1 cm clear of the non-monotonic zone
 def footprint_r(z):                    # radius around the lens axis that affects the reading, mm
     return min(27.0, 3.0 + 0.12 * z)   # app note: about +/-1.5 cm at 10 cm, +/-2.7 cm at 20-80 cm
-BASE_HALF = 10.0                       # emitter/detector 20 mm apart -> footprint is a stadium, +/-10 mm along the baseline
-MARGIN = 3.0
+BASE_HALF = 0.0                        # footprint centred on the EMITTER axis (the spot is the emitter's light);
+                                       # rev 1 widened it +/-10 mm along the baseline as extra caution - dropped in rev 2
+MARGIN = 3.0                           # footprint vs coupler/tube edge
+TARGET_MARGIN = 5.0                    # footprint vs target edge: mount tolerance +/-3 + rod runout/sag ~2
 LENS_FROM_MOUNT = 32.5                 # gp2y0a21_ir_sensor_mount: lens face height above the mounting surface
 # parts
-P_DISC_R, P_TUBE_R, COUPLER_R, MOTOR_R = 88.0, 23.0, 23.0, 46.0
+P_DISC_R, P_TUBE_R, COUPLER_R, MOTOR_R = 85.0, 23.0, 23.0, 46.0
 P_DISC_BEYOND_ROD_END = 100.0          # spacer: disc face is 100 mm outboard of the rod end (10 coupler floor + 90 tube)
-P_RB = 54.0                            # powered beam offset (below the rod)
-H_CAP_R, H_HUB_R, ROD_R = 45.0, 15.0, 15.875 / 2
+P_RB = 53.0                            # powered emitter-axis offset (below the rod)
+H_RB = 25.0                            # human emitter axis 25 mm BELOW the rod axis (not coaxial: plate top 12 mm off-axis)
+H_CAP_R, H_HUB_R, ROD_R = 57.0, 15.0, 15.875 / 2
 H_D_SET = 120.0                        # install the tail sensor so the cap is 120 mm away at its closest
 COUPLER_TO_WALL_MIN = 50.0             # PR #15 hub is 50 mm long over the rod: rod end must be >= 50 mm out
 
@@ -54,16 +57,16 @@ for i, (role, kind) in enumerate(LAYOUT):
         f = footprint_r(d_max)
         inner = P_RB - f - max(P_TUBE_R, COUPLER_R)           # footprint vs coupler/tube (worst: full range)
         outer = P_DISC_R - (math.hypot(BASE_HALF, P_RB) + f)  # footprint stays on the disc
-        target = "spacer disc dia 176"
+        target = "spacer disc dia 170"
     else:
         d_min = H_D_SET
         d_max = d_min + s
         f = footprint_r(d_max)
         inner = float("nan")                                  # nothing between sensor and cap (cap is the rod end)
-        outer = H_CAP_R - (BASE_HALF + f)
-        target = "tail cap dia 90"
+        outer = H_CAP_R - (math.hypot(BASE_HALF, H_RB) + f)
+        target = "tail cap dia 114"
     res = (sharp_v(d_max - 1) - sharp_v(d_max + 1)) / 2 * 1000  # mV per mm at the far end
-    ok = d_min >= D_MIN_DESIGN and d_max <= D_MAX_OK and outer >= MARGIN and (math.isnan(inner) or inner >= MARGIN)
+    ok = d_min >= D_MIN_DESIGN and d_max <= D_MAX_OK and outer >= TARGET_MARGIN - 1e-9 and (math.isnan(inner) or inner >= MARGIN)
     rows.append(dict(pos=i, x=(i - 3.5) * PITCH, role=role, kind=kind, target=target, stroke=s, d_min=d_min,
                      d_max=d_max, foot=f, inner=inner, outer=outer, mv_per_mm=res, ok=ok))
 
@@ -124,15 +127,14 @@ for r in rows:
         ax.add_patch(Circle((x, 0), MOTOR_R, fill=False, ec="0.4", ls="--"))
         ax.add_patch(Circle((x, 0), COUPLER_R, fill=False, ec="0.6", ls=":"))
         cx, cy = x, -P_RB
-        ax.add_patch(Rectangle((x - 40, -P_RB - 13), 80, 26, fill=False, ec="0.3"))
+        ax.add_patch(Rectangle((x - 40 + 10.25, -P_RB - 13), 80, 26, fill=False, ec="0.3"))
     else:
-        cx, cy = x, 0
-        ax.add_patch(Rectangle((x - 13, -40), 26, 80, fill=False, ec="0.3", ls="-."))
+        cx, cy = x, -H_RB
+        ax.add_patch(Rectangle((x - 40 + 10.25, -H_RB - 13), 80, 26, fill=False, ec="0.3", ls="-."))
     f = r["foot"]
-    ax.add_patch(FancyBboxPatch((cx - BASE_HALF, cy), 2 * BASE_HALF, 0.01, boxstyle=f"round,pad={f}",
-                                fc="tab:red", alpha=.25, ec="tab:red"))
+    ax.add_patch(Circle((cx, cy), f, fc="tab:red", alpha=.25, ec="tab:red"))
     ax.text(x, 100, f"{r['role']}\n{'powered' if r['kind']=='P' else 'human tail'}", ha="center", fontsize=8)
 ax.set_aspect("equal"); ax.set_xlim(-650, 650); ax.set_ylim(-110, 125)
-ax.set_title("Robot-side wall, seen from outside. Blue: powered target disc (R88). Green: tail cap (R45). "
+ax.set_title("Robot-side wall, seen from outside. Blue: powered target disc (R85). Green: tail cap (R57). "
              "Red: worst-case beam footprint. Grey: motor / coupler / sensor plates", fontsize=8)
 ax.set_xlabel("mm along the table"); plt.tight_layout(); plt.savefig("ir_los_layout.png", dpi=140)

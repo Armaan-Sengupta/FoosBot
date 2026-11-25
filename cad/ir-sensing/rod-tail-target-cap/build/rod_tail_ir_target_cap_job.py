@@ -1,7 +1,7 @@
 # IR target cap for the NON-POWERED (human) rods, worn on the rod TAIL that sticks out on the robot side.
-# Replaces the rod's dome end cap. Its outer face is a flat dia-90 disc perpendicular to the rod, read
-# end-on by a GP2Y0A21 on the rod axis (sensor mount bolted to the robot-side 3030 frame, facing the
-# table). The face is axisymmetric, so the reading does not depend on rod rotation.
+# Replaces the rod's dome end cap. Its outer face is a flat dia-114 disc perpendicular to the rod, read
+# by a GP2Y0A21 whose emitter axis is parallel to the rod but 25 mm OFF it (NOT coaxial), on the
+# robot-side 3030 frame facing the table; the beam lands on an annulus of the face. The face is axisymmetric, so the reading does not depend on rod rotation.
 # Why the tail and not "after the handle": the rod end comes within a few cm of the wall at full push
 # (Tornado rod lengths vs a 30" cabinet), so a wall-mounted sensor can never get the 10 cm minimum on
 # the handle side, and a sensor looking back at the handle would be in the player's hand. See README.
@@ -11,7 +11,8 @@ import os, math
 import sketchkit as sk
 
 name = "rod_tail_ir_target_cap"
-DISC_D, DISC_T = 90.0, 4.0     # target disc; the rod end bottoms on its back (4 mm floor)
+RB = 25.0                      # emitter axis offset from the rod axis (sensor plate top 12 mm off-axis, clears the 5/8" rod line)
+DISC_D, DISC_T = 2 * (RB + 27.0 + 5.0), 4.0   # 114: offset + Sharp spot r27 + 5 mm (mount tol + runout); the rod end bottoms on its back (4 mm floor)
 HUB_D, HUB_L = 30.0, 22.0
 BORE_D = 16.1                  # 15.875 rod + 0.225 print clearance (PETG, slip fit)
 SS_D, SS_Y = 4.0, 15.0         # M3 heat-set insert hole for the set screws, centre height
@@ -29,7 +30,7 @@ sk.finish("SK_target_disc")
 T.extrude(depth_mm=DISC_T)
 
 # 2. Clamp hub on the disc's back face
-FACE_BACK = [35.0, DISC_T, 0.0]
+FACE_BACK = [40.0, DISC_T, 0.0]
 sk.start(face=FACE_BACK)
 sk.hole_pattern([sk.m2s([0, DISC_T, 0])], HUB_D, sk.O)
 sk.finish("SK_hub")
@@ -119,19 +120,19 @@ try:
     nb = newest(cyl_top, 15.875, WALL_Y + 80)                         # rod tail
     if nb: swx.set_color("#C8CCD2", body_name=nb)
     nb = newest(box_front, -110, 110, WALL_Y, WALL_Y + 40, 160)       # cabinet wall (40 mm, T-3000)
-    if nb: swx.set_color("#6B4F3A", transparency=0.6, body_name=nb)
+    if nb: swx.set_color("#6B4F3A", transparency=0.35, body_name=nb)
     ys = -D_SET                                                        # sensor lens face
-    nb = newest(box_front, -6.5, 6.5, ys - 13.5, ys, 29.5)             # GP2Y0A21 envelope (long axis along Z)
+    nb = newest(box_front, -RB - 6.5, -RB + 6.5, ys - 13.5, ys, 29.5)  # GP2Y0A21 envelope, emitter 25 mm off the rod axis
     if nb: swx.set_color("#2B2F36", body_name=nb)
-    nb = newest(box_front, -13, 13, ys - 32.5, ys - 27.5, 80)          # mount base plate
+    nb = newest(box_front, -RB - 13, -RB + 13, ys - 32.5, ys - 27.5, 80)  # mount base plate (top edge 12 mm off the rod axis)
     if nb: swx.set_color("#A9ADB2", body_name=nb)
-    nb = newest(box_front, -15, 15, ys - 62.5, ys - 32.5, 120)         # 3030 stub
-    if nb: swx.set_color("#8E949B", transparency=0.3, body_name=nb)
+    nb = newest(box_front, -RB - 15, -RB + 15, ys - 62.5, ys - 32.5, 120)  # 3030 stub
+    if nb: swx.set_color("#8E949B", body_name=nb)
     r0 = 3 + 0.12 * D_SET
-    nb = newest(cyl_top, 2 * r0, D_SET, True, 0.0, 0.0, math.degrees(math.atan(0.12)))  # beam footprint cone
-    if nb: swx.set_color("#E0403A", transparency=0.55, body_name=nb)
+    nb = newest(cyl_top, 2 * r0, D_SET, True, -RB, 0.0, math.degrees(math.atan(0.12)))  # beam footprint (Sharp app note)
+    if nb: swx.set_color("#E0403A", transparency=0.3, body_name=nb)
     png(os.path.join(b, f"{name}_context.png"))
-    png(os.path.join(b, f"{name}_context_side.png"), view="right")
+    png(os.path.join(b, f"{name}_context_side.png"), view="front")
 except Exception as e:
     print("context failed:", e)
 T.close_document(discard_changes=True)
