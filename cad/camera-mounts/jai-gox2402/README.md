@@ -41,6 +41,7 @@ With the beam extending along the table length, the camera's bottom surface is v
 - JAI GOX-2402M-USB product site: 29 x 29 x 51.5 mm, 65 g. https://www.jai.com/products/gox-2402m-usb/
 - Go-X USB handbook v1.3: lower 3x M3, 3 mm deep, 20 mm pitch (lens side). https://ritcam.com/DOWNLOADS/JAI/MAN/Manual_Go-X-Series-USB.pdf
 - GOX-2402 dimension diagram (Machine Vision Direct, reference only): 12.5 mm and 23.7 mm hole offsets. https://files.machinevisiondirect.com/JAI/GOX-2402C-USB/GOX-2402C-USB_Dimension.pdf
+- JAI GO-X Series GigE manual, dimensions page (p. 131), via B&H: https://www.bhphotovideo.com/lit_files/1263762.pdf. It gives two M3 holes 20 mm apart, 12.5 mm behind the C-mount flange face, and a third M3 on the centreline 23.7 mm further back, all 3 mm deep. That's the GigE model; the USB version uses the same 29 x 29 housing and hole pattern.
 - JCH-C118-0620C lens Ø27 x 27.5 mm (JAI lens handbook, Oct 2025).
 
 ## Assumptions / check before printing
