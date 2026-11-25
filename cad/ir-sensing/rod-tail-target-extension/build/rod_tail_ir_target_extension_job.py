@@ -5,8 +5,8 @@
 # beam can sit closer to the rod and the disc shrinks enough for the def/gk human pair to clear.
 # Sizing (Sharp GP2Y0A app note, detectable-area figure: spot r = 27 mm at 20-80 cm):
 #   emitter offset RB = sleeve R10 + spot 27 + 3 clearance = 40;  disc R = RB + 27 + 5 margin = 72 -> dia 144.
-#   extension: tail sticks out >= 20 mm at full pull (ASSUMPTION), lens 32.5 off the wall ->
-#   D_min = 20 + 132 - 32.5 = 119.5 mm (>= 110 design minimum, sensor is non-monotonic below 100).
+#   extension: tail sticks out >= 20 mm at full pull (ASSUMPTION); sensor screwed flat to the wall by its own
+#   tabs, lens 13.5 off the wall -> D_min = 20 + 132 - 13.5 = 138.5 mm (>= 110 design minimum).
 # Model frame: origin = centre of the disc's OUTBOARD face; +Y along the rod toward the table wall.
 import os, math
 import sketchkit as sk
@@ -85,10 +85,10 @@ for skn in ("SK_target_disc", "SK_tube", "SK_rod_bore"):
 print(T.get_feature_tree())
 
 # Context render (NOT saved): rod tail at FULL PULL (20 mm out of the wall), robot-side cabinet wall, GP2Y0A21 +
-# mount on the wall, emitter 40 mm off the rod axis, beam footprint up to the disc (D = 119.5 mm, closest case).
+# screwed flat to the wall by its tabs, emitter 40 mm off the rod axis, beam up to the disc (D = 138.5 mm, closest case).
 RB = 40.0
 WALL_IN = Y_FLOOR + 20.0                # wall's outer face
-D_SET = WALL_IN - 32.5 - DISC_T         # lens face -> target face
+D_SET = WALL_IN - 13.5 - DISC_T         # lens face -> target face (sensor flat on the wall, datasheet depth 13.5)
 def names(bl): return [x.get("name") if isinstance(x, dict) else x for x in bl]
 def newest(fn, *args, **kw):
     before = names(swx.list_bodies()); fn(*args, **kw); after = names(swx.list_bodies())
@@ -106,13 +106,9 @@ try:
     if nb: swx.set_color("#C8CCD2", body_name=nb)
     nb = newest(box_front, -120, 120, WALL_IN, WALL_IN + 40, 200)          # cabinet wall (40 mm)
     if nb: swx.set_color("#6B4F3A", transparency=0.35, body_name=nb)
-    yl = WALL_IN - 32.5                                                     # sensor lens plane
-    nb = newest(box_front, -RB - 6.5, -RB + 6.5, yl, yl + 13.5, 29.5)       # GP2Y0A21 envelope
+    yl = WALL_IN - 13.5                                                     # sensor lens plane
+    nb = newest(box_front, -RB - 6.5, -RB + 6.5, yl, WALL_IN, 29.5)         # GP2Y0A21 body, back flat on the wall
     if nb: swx.set_color("#2B2F36", body_name=nb)
-    nb = newest(box_front, -RB - 20, -RB + 20, WALL_IN - 5, WALL_IN, 70)     # tape-mount base on the wall
-    if nb: swx.set_color("#A9ADB2", body_name=nb)
-    nb = newest(box_front, -RB - 4.5, -RB + 4.5, yl + 13.5, WALL_IN - 5, 46)   # the two standoff bosses (37 c-c along Z), shown as one block
-    if nb: swx.set_color("#A9ADB2", body_name=nb)
     # beam: from the target face (y = DISC_T) back to the lens, footprint r = 3 + 0.12 z
     rf = min(27.0, 3 + 0.12 * D_SET)
     nb = newest(cyl_top, 2 * rf, D_SET + DISC_T, False, -RB, 0.0, math.degrees(math.atan(0.12)))

@@ -1,6 +1,6 @@
 """Line-of-sight / range check for the FoosBot IR rod-position sensors (Sharp GP2Y0A21YK0F, 10-80 cm), rev 4.
 
-All 8 sensors sit on the ROBOT-side cabinet wall on the generic tape mount (gp2y0a21_ir_tape_mount), beam
+All 8 sensors are screwed flat to the ROBOT-side cabinet wall by their own Ø3.2 tabs (no printed mount), beam
 parallel to the rod:
   * powered rods (4): read the table-facing face of the non-rotating vertical beam coupler (rod -> belt carriage,
     Nov 24 whiteboard sketch). No CAD exists for it yet, so its size/position is an ASSUMPTION and this script
@@ -33,10 +33,10 @@ BASE_HALF = 0.0                        # footprint centred on the EMITTER axis (
                                        # rev 1 widened it +/-10 mm along the baseline as extra caution - dropped in rev 2
 MARGIN = 3.0                           # footprint vs coupler/tube edge
 TARGET_MARGIN = 5.0                    # footprint vs target edge: mount tolerance +/-3 + rod runout/sag ~2
-LENS_FROM_MOUNT = 32.5                 # gp2y0a21_ir_tape_mount: lens face above the mounting surface
+LENS_FROM_MOUNT = 13.5                 # datasheet: tab back face -> lens top = 13.5 (sensor flat on the wall)
 # powered: vertical beam coupler strip (ASSUMPTION - not designed yet)
 P_RB = ROD_R_ = 15.875 / 2 + 27.0 + 3.0   # 38: beam below the rod axis (clears the rod itself)
-P_STRIP_D_MIN = 110.0                  # design choice: closest strip position 110 mm from the lens (142.5 from the wall)
+P_STRIP_D_MIN = 110.0                  # design choice: closest strip position 110 mm from the lens (123.5 from the wall)
 P_STRIP_HALF = 27.0 + 5.0              # flat patch needed on the strip: +/-32 mm around the beam -> 64 x 64
 P_HW_R, MOTOR_R = 35.0, 46.0           # powered robot-side envelope near the neighbour: 70 wide strip / motor R46 (PR #15)
 # human: tail extension
@@ -129,10 +129,20 @@ for r in rows:
         ax.add_patch(Circle((x, 0), H_CAP_R, fill=False, ec="tab:green", lw=1.8))
         ax.add_patch(Circle((x, 0), H_HUB_R, fill=False, ec="0.5", ls=":"))
         cy = -H_RB
-    ax.add_patch(Rectangle((x - 35 + 10.25, cy - 20), 70, 40, fill=False, ec="0.3", ls="-."))
+    ax.add_patch(Rectangle((x + 10.25 - 14.75, cy - 6.5), 29.5, 13, fill=False, ec="0.3"))   # sensor body, emitter on the rod centreline
+    for hx in (x + 10.25 - 18.5, x + 10.25 + 18.5): ax.add_patch(Circle((hx, cy), 1.6, color="0.3"))
     ax.add_patch(Circle((x, cy), f, fc="tab:red", alpha=.25, ec="tab:red"))
     ax.text(x, 100, f"{r['role']}\n{'powered' if r['kind']=='P' else 'human'}", ha="center", fontsize=8)
 ax.set_aspect("equal"); ax.set_xlim(-650, 650); ax.set_ylim(-110, 125)
 ax.set_title("Robot-side wall from outside. Blue: vertical coupler strip (assumed 70 wide). Green: tail disc Ø144. "
-             "Red: worst-case beam spot. Dash-dot: 70x40 tape mount. Grey dashed: motor R46", fontsize=8)
+             "Red: worst-case beam spot. Black: sensor body + tab holes. Grey dashed: motor R46", fontsize=8)
 ax.set_xlabel("mm along the table"); plt.tight_layout(); plt.savefig("ir_los_layout.png", dpi=140)
+
+# ---- drill spec: tab-hole centres on the wall face, relative to the rod axis (x along the table, y up)
+EMIT_FROM_CENTRE = 10.25   # emitter lens centre from the body centre, along the hole line (datasheet 14.75 - 4.5)
+spec = "| Rod | Emitter below rod axis | Hole 1 (emitter side) x, y | Hole 2 x, y |\n|---|---|---|---|\n"
+for r in rows:
+    rb = P_RB if r["kind"] == "P" else H_RB
+    c = EMIT_FROM_CENTRE
+    spec += f"| {r['role']}{r['kind']} | {rb:.0f} | {c - 18.5:+.2f}, {-rb:.0f} | {c + 18.5:+.2f}, {-rb:.0f} |\n"
+open("ir_drill_spec.md", "w").write(spec); print(spec)
