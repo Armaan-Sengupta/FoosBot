@@ -49,6 +49,17 @@ def build_parser() -> argparse.ArgumentParser:
         help="Resume from latest_model.zip and latest_vecnormalize.pkl if present",
     )
     parser.add_argument(
+        "--init-from",
+        type=str,
+        default=None,
+        help="Warm-start policy and VecNormalize stats from an existing SB3 .zip checkpoint",
+    )
+    parser.add_argument(
+        "--domain-rand",
+        action="store_true",
+        help="Enable domain randomization in the environment",
+    )
+    parser.add_argument(
         "--action-mode",
         type=str,
         choices=list(VALID_ACTION_MODES),
@@ -71,9 +82,11 @@ def main() -> None:
         config["seed"] = int(args.seed)
     if args.action_mode is not None:
         config["action_mode"] = args.action_mode
+    if args.domain_rand:
+        config["domain_rand"] = True
 
     out = Path(args.output)
-    model = train_sb3_ppo(config, output_dir=out, resume=args.resume)
+    model = train_sb3_ppo(config, output_dir=out, resume=args.resume, init_from=args.init_from)
     print(
         f"Training complete at {model.num_timesteps} timesteps. "
         f"Artifacts in {out.resolve()}"

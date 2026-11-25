@@ -18,6 +18,7 @@ from stable_baselines3.common.monitor import Monitor
 from stable_baselines3.common.vec_env import DummyVecEnv, SubprocVecEnv, VecNormalize
 
 from sim.envs.env import FoosballEnv
+from sim.eval.adapter import resolve_vecnormalize_path
 
 VALID_ACTION_MODES: tuple[str, ...] = ("vel", "pos_pd", "hybrid", "macro")
 
@@ -440,6 +441,7 @@ def train_sb3_ppo(
     *,
     output_dir: str | Path,
     resume: bool = False,
+    init_from: str | Path | None = None,
 ) -> PPO:
     """Train or resume PPO with VecNormalize, TensorBoard, periodic & signal checkpointing."""
     output_dir = Path(output_dir)
@@ -496,6 +498,14 @@ def train_sb3_ppo(
             env = VecNormalize.load(str(latest_vec_path), raw_venv)
             env.training = True
             env.norm_reward = False
+        elif not resuming and init_from is not None:
+            init_vec = resolve_vecnormalize_path(init_from)
+            if init_vec is not None and init_vec.exists():
+                env = VecNormalize.load(str(init_vec), raw_venv)
+                env.training = True
+                env.norm_reward = False
+            else:
+                env = wrap_normalize_v2(raw_venv, training=True)
         else:
             env = wrap_normalize_v2(raw_venv, training=True)
 
@@ -507,6 +517,20 @@ def train_sb3_ppo(
         if resuming:
             model = PPO.load(str(latest_model_path), env=env, device=device)
             model.tensorboard_log = str(tb_dir)
+        elif init_from is not None:
+            lr_val = float(config.get("learning_rate", 3e-4))
+            clip_val = float(config.get("clip_range", 0.2))
+            ent_coef = float(config.get("ent_coef", config.get("entropy", 0.0)))
+            target_kl = config.get("target_kl")
+            model = PPO.load(
+                str(init_from),
+                env=env,
+                device=device,
+                custom_objects={"learning_rate": lr_val, "clip_range": clip_val},
+            )
+            model.tensorboard_log = str(tb_dir)
+            model.ent_coef = ent_coef
+            model.target_kl = None if target_kl is None else float(target_kl)
         else:
             ent_coef = float(config.get("ent_coef", config.get("entropy", 0.0)))
             target_kl = config.get("target_kl")

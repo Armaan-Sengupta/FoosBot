@@ -1,0 +1,130 @@
+#!/usr/bin/env python3
+"""Unified CPU MuJoCo head-to-head tournament evaluator across all policy tracks."""
+
+from __future__ import annotations
+
+import argparse
+import json
+from pathlib import Path
+from typing import Any
+
+from sim.actions.wrappers import wrap_action_mode
+from sim.classical.controller import ClassicalFoosballPolicy
+from sim.envs.env import FoosballEnv
+from sim.envs.scripted import ScriptedAwayPolicy
+from sim.eval.adapter import (
+    CallablePolicyAdapter,
+    NumpyMLPPolicyAdapter,
+    PolicyAdapter,
+    SB3PolicyAdapter,
+    evaluate_matchup,
+    resolve_vecnormalize_path,
+)
+
+SIM_ROOT = Path(__file__).resolve().parent.parent
+
+
+def _load_candidate(spec: tuple[str, str, str, dict[str, Any]]) -> tuple[str, PolicyAdapter, str, dict[str, Any]] | None:
+    name, kind, path_rel, akw = spec
+    if kind == "classical":
+        probe = FoosballEnv(away_policy="zero")
+        pol = ClassicalFoosballPolicy(team="home", difficulty=path_rel, obs_spin_encoding="sincos")
+        pol.configure_from_model(probe.model)
+        probe.close()
+        return name, CallablePolicyAdapter(pol), "vel", akw
+    p = SIM_ROOT / path_rel
+    if not p.exists():
+        return None
+    if kind == "npz":
+        return name, NumpyMLPPolicyAdapter(p), akw.get("_mode", "vel"), {k: v for k, v in akw.items() if k != "_mode"}
+    if kind == "sb3":
+        vec = resolve_vecnormalize_path(p)
+        return name, SB3PolicyAdapter(p, vecnormalize_path=vec, deterministic=True), akw.get("_mode", "vel"), {k: v for k, v in akw.items() if k != "_mode"}
+    raise ValueError(f"Unknown kind {kind!r}")
+
+
+def run_tournament(n_episodes: int = 20, out_prefix: Path = SIM_ROOT / "runs" / "round_robin_v1") -> dict[str, Any]:
+    probe = FoosballEnv(away_policy="zero")
+    opps: dict[str, PolicyAdapter] = {"scripted": CallablePolicyAdapter(ScriptedAwayPolicy(seed=0))}
+    for d in ("easy", "medium", "hard"):
+        c = ClassicalFoosballPolicy(team="away", difficulty=d, obs_spin_encoding="sincos")
+        c.configure_from_model(probe.model)
+        opps[f"classical_{d}"] = CallablePolicyAdapter(c)
+    probe.close()
+
+    candidate_specs: list[tuple[str, str, str, dict[str, Any]]] = [
+        ("Track0_Classical_Hard", "classical", "hard", {}),
+        ("TrackA_pos_curr", "npz", "runs/gpu0_suite/mjx_03_full_pos_curriculum/best_policy.npz", {"_mode": "pos_pd"}),
+        ("TrackA_pos_selfplay", "npz", "runs/gpu0_suite/mjx_04_full_pos_selfplay/best_policy.npz", {"_mode": "pos_pd"}),
+        ("TrackB_vel_curr", "npz", "runs/gpu1_suite/mjx_03_full_vel_curriculum/best_policy.npz", {"_mode": "vel"}),
+        ("TrackB_vel_selfplay", "npz", "runs/gpu1_suite/mjx_04_full_vel_selfplay/best_policy.npz", {"_mode": "vel"}),
+        ("TrackC_hybrid_curr", "npz", "runs/gpu1_suite/mjx_01_full_hybrid_curriculum/best_policy.npz", {"_mode": "hybrid"}),
+        ("TrackC_hybrid_selfplay", "npz", "runs/gpu1_suite/mjx_02_full_hybrid_selfplay/best_policy.npz", {"_mode": "hybrid"}),
+        ("TrackD_macro_cpu", "sb3", "runs/cpu_v2_suite/05_full_table_macro/best_model.zip", {"_mode": "macro", "decision_skip": 10}),
+        ("R2_BC_vel", "npz", "runs/round2_bc/bc_classical_hard_vel.npz", {"_mode": "vel"}),
+        ("R2_BC_PPO_hard", "npz", "runs/round2_gpu0/r2_vel_bc_ppo_vs_hard/best_policy.npz", {"_mode": "vel"}),
+        ("R2_BC_PPO_selfplay_dr", "npz", "runs/round2_gpu0/r2_vel_bc_ppo_selfplay_dr/best_policy.npz", {"_mode": "vel"}),
+        ("R2_BC_selfplay_direct", "npz", "runs/round2_gpu1/r2_vel_bc_selfplay_direct/best_policy.npz", {"_mode": "vel"}),
+        ("R2_Hybrid_v2", "npz", "runs/round2_gpu1/r2_hybrid_pure_rl_v2/best_policy.npz", {"_mode": "hybrid"}),
+        ("R2_Macro_med", "sb3", "runs/round2_cpu_macro/r2_macro_vs_med/best_model.zip", {"_mode": "macro", "decision_skip": 10}),
+        ("R2_Macro_hard", "sb3", "runs/round2_cpu_macro/r2_macro_vs_hard/best_model.zip", {"_mode": "macro", "decision_skip": 10}),
+        ("R2_Macro_hard_dr", "sb3", "runs/round2_cpu_macro/r2_macro_hard_dr/best_model.zip", {"_mode": "macro", "decision_skip": 10}),
+    ]
+
+    full_results: list[dict[str, Any]] = []
+    for spec in candidate_specs:
+        loaded = _load_candidate(spec)
+        if loaded is None:
+            continue
+        name, adp, mode, akw = loaded
+        entry: dict[str, Any] = {"name": name, "mode": mode, "matchups": {}}
+        for oname, oadp in opps.items():
+            res = evaluate_matchup(
+                adp,
+                oadp,
+                lambda m=mode, kw=akw: wrap_action_mode(
+                    FoosballEnv(task="B", obs_mode="full", reset_mode="random", away_policy="zero"),
+                    mode=m,
+                    **kw,
+                ),
+                n_episodes=n_episodes,
+                base_seed=1000,
+            )
+            entry["matchups"][oname] = res
+        full_results.append(entry)
+        print(f"Evaluated {name}", flush=True)
+
+    out_prefix.parent.mkdir(parents=True, exist_ok=True)
+    json_path = out_prefix.with_suffix(".json")
+    md_path = out_prefix.with_suffix(".md")
+    json_path.write_text(json.dumps({"n_episodes": n_episodes, "full_table": full_results}, indent=2), encoding="utf-8")
+
+    lines = [
+        f"# FoosBot Tournament Benchmark ({n_episodes} episodes per matchup)",
+        "",
+        "| Policy | Mode | vs Scripted | vs Classical Easy | vs Classical Med | vs Classical Hard |",
+        "|---|---|---|---|---|---|",
+    ]
+    for e in full_results:
+        cols = [f"`{e['name']}`", f"`{e['mode']}`"]
+        for k in ("scripted", "classical_easy", "classical_medium", "classical_hard"):
+            m = e["matchups"][k]
+            cols.append(f"{m['home_goals']}-{m['away_goals']} ({m['draws']}D, {m['home_win_rate']:.0%})")
+        lines.append("| " + " | ".join(cols) + " |")
+    md_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return {"full_table": full_results}
+
+
+def main() -> None:
+    p = argparse.ArgumentParser(description="Evaluate all trained policies head-to-head on CPU MuJoCo")
+    p.add_argument("--episodes", type=int, default=20)
+    p.add_argument("--output-prefix", type=str, default="runs/round_robin")
+    args = p.parse_args()
+    out = Path(args.output_prefix)
+    if not out.is_absolute():
+        out = SIM_ROOT / out
+    run_tournament(n_episodes=args.episodes, out_prefix=out)
+
+
+if __name__ == "__main__":
+    main()

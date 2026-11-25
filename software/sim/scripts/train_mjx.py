@@ -41,6 +41,12 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--resume", action="store_true", help="Resume from latest_policy.npz + latest_resume.pkl")
     parser.add_argument("--seed", type=int, default=None, help="Override seed")
     parser.add_argument("--eval-every", type=int, default=None, help="Override eval_every_steps")
+    parser.add_argument("--critic-warmup-updates", type=int, default=None)
+    parser.add_argument("--anneal-start", type=float, default=None)
+    parser.add_argument("--reset-log-std", action="store_true")
+    parser.add_argument("--log-std-init", type=float, default=None)
+    parser.add_argument("--lr", type=float, default=None)
+    parser.add_argument("--self-play-classical-prob", type=float, default=None)
     return parser
 
 
@@ -66,6 +72,18 @@ def main() -> None:
         raw["seed"] = int(args.seed)
     if args.eval_every is not None:
         raw["eval_every_steps"] = int(args.eval_every)
+    if args.critic_warmup_updates is not None:
+        raw["critic_warmup_updates"] = int(args.critic_warmup_updates)
+    if args.anneal_start is not None:
+        raw["anneal_start"] = float(args.anneal_start)
+    if args.reset_log_std:
+        raw["reset_log_std"] = True
+    if args.log_std_init is not None:
+        raw["log_std_init"] = float(args.log_std_init)
+    if args.lr is not None:
+        raw["learning_rate"] = float(args.lr)
+    if args.self_play_classical_prob is not None:
+        raw["self_play_classical_prob"] = float(args.self_play_classical_prob)
 
     env_cfg = MJXEnvConfig(**_filter_dataclass(MJXEnvConfig, raw))
     ppo_cfg = MJXPPOConfig(**_filter_dataclass(MJXPPOConfig, raw))

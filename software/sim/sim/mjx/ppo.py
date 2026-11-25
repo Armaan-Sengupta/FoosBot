@@ -73,6 +73,11 @@ class MJXPPOConfig:
     pool_max_size: int = 8
     self_play_classical_prob: float = 0.20
 
+    # Warm-start / BC-to-RL stabilization
+    critic_warmup_updates: int = 0
+    anneal_start: float = 0.0
+    reset_log_std: bool = False
+
     # Checkpointing & evaluation
     log_every_updates: int = 5
     checkpoint_every_steps: int = 2_000_000
@@ -408,6 +413,8 @@ def train_mjx_ppo(
         if not params["critic"]:
             fresh = init_ppo_params(k_init, env.obs_dim, env.action_dim, ppo_cfg.hidden_sizes, ppo_cfg.log_std_init)
             params["critic"] = fresh["critic"]
+        if ppo_cfg.reset_log_std:
+            params["log_std"] = jnp.full((env.action_dim,), float(ppo_cfg.log_std_init), dtype=jnp.float32)
         opt_state = optimizer.init(params)
     else:
         params = init_ppo_params(k_init, env.obs_dim, env.action_dim, ppo_cfg.hidden_sizes, ppo_cfg.log_std_init)
@@ -496,6 +503,7 @@ def train_mjx_ppo(
         opp_params: dict[str, Any],
         opp_mean: jax.Array,
         opp_var: jax.Array,
+        freeze_actor: jax.Array,
     ) -> tuple[dict[str, Any], Any, MJXEnvState, jax.Array, jax.Array, jax.Array, jax.Array, jax.Array, dict[str, jax.Array]]:
         # 1. Rollout unroll_len steps
         def _rollout_step(carry, _):
@@ -586,6 +594,16 @@ def train_mjx_ppo(
                     flat_logp[idxs],
                     flat_adv[idxs],
                     flat_ret[idxs],
+                )
+                grads = jax.lax.cond(
+                    freeze_actor,
+                    lambda g: {
+                        "actor": jax.tree.map(jnp.zeros_like, g["actor"]),
+                        "critic": g["critic"],
+                        "log_std": jnp.zeros_like(g["log_std"]),
+                    },
+                    lambda g: g,
+                    grads,
                 )
                 updates, o_next = optimizer.update(grads, o_mb, p_mb)
                 p_next = optax.apply_updates(p_mb, updates)
@@ -687,11 +705,14 @@ def train_mjx_ppo(
     t_prev = time.monotonic()
     steps_prev = completed_steps
     update_idx = 0
+    updates_done_start = start_step // steps_per_update
     current_opp_name = ppo_cfg.opponent
 
     try:
         while completed_steps < ppo_cfg.total_timesteps and not stop_event.is_set():
             progress = float(np.clip(completed_steps / max(1, ppo_cfg.total_timesteps), 0.0, 1.0))
+            eff_anneal = float(np.clip(ppo_cfg.anneal_start + (1.0 - ppo_cfg.anneal_start) * progress, 0.0, 1.0))
+            freeze_actor = jnp.bool_((updates_done_start + update_idx) < int(ppo_cfg.critic_warmup_updates))
             current_opp_name = _select_curriculum_opponent(progress, ppo_cfg.opponent, ppo_cfg.curriculum)
 
             # PFSP pool sampling when opponent == "self_play"
@@ -711,7 +732,7 @@ def train_mjx_ppo(
                 opp_p, opp_m, opp_v = pfsp_pool[-1]
 
             opp_id = jnp.int32(OPPONENT_IDS[opp_name_eff])
-            anneal_j = jnp.float32(progress)
+            anneal_j = jnp.float32(eff_anneal)
 
             params, opt_state, env_state, raw_obs, obs_mean, obs_var, obs_count, rng, summary = train_one_update(
                 params,
@@ -727,6 +748,7 @@ def train_mjx_ppo(
                 opp_p,
                 opp_m,
                 opp_v,
+                freeze_actor,
             )
             # Block for accurate timing & logging on log steps
             update_idx += 1
@@ -744,7 +766,7 @@ def train_mjx_ppo(
                     raise RuntimeError(f"Non-finite PPO loss detected at step {completed_steps}: {s}")
 
                 writer.add_scalar("perf/sps", sps, completed_steps)
-                writer.add_scalar("train/anneal_progress", progress, completed_steps)
+                writer.add_scalar("train/anneal_progress", eff_anneal, completed_steps)
                 writer.add_scalar("train/policy_loss", s["policy_loss"], completed_steps)
                 writer.add_scalar("train/value_loss", s["value_loss"], completed_steps)
                 writer.add_scalar("train/entropy", s["entropy"], completed_steps)

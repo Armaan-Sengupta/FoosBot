@@ -1,0 +1,40 @@
+# Round 2 single-rod goalkeeper defense (direct velocity, dense updates & save shaping).
+
+seed: 0
+model_variant: single_rod
+control_rod: gk
+obs_mode: reduced
+task: C
+action_mode: vel
+reset_mode: goalie_shots
+domain_rand: false
+
+n_envs: 512
+unroll_length: 16
+total_timesteps: 15000000
+n_epochs: 6
+num_minibatches: 8
+learning_rate: 0.0003
+lr_end: 0.00003
+gamma: 0.995
+gae_lambda: 0.95
+clip_range: 0.2
+vf_coef: 0.5
+ent_coef: 0.003
+max_grad_norm: 0.5
+hidden_sizes: [256, 256]
+activation: tanh
+log_std_init: -0.7
+
+# Tuned GK defense shaping
+save_block: 0.60
+ball_track: 0.30
+touch: 0.05
+ball_progress: 0.05
+alive: 0.0005
+min_shaping_scale: 0.15
+
+opponent: zero
+checkpoint_every_steps: 3000000
+eval_every_steps: 3000000
+eval_episodes: 30
