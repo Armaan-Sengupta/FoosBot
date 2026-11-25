@@ -60,6 +60,19 @@ Distances are in mm. "Clear of coupler / hub" is the radial gap between the foot
 - **❌ Neighbours clash: every adjacent pair overlaps.** The rods are 149.2 mm apart, and the targets on neighbouring rods sweep the same axial band (118-513 mm from the wall). So two targets clear only if their radii add up to less than 149.2. With the app note's 27 mm spot: powered R85 + human R77 overlap by **13 mm** (5 pairs), goalie/2-bar powered R85 + R85 by **21 mm**, and human/human R77 + R77 by **5 mm**. Rev 2's coaxial-ish Ø114 caps on an outside frame cleared, but the wall-mounted sensor needs the beam to pass outside the clamp hub, and that pushes the disc out to Ø154. Every target radius is about 2 × spot radius + the hub or coupler radius + margins, so **the spot size is the whole problem**.
   - **What would fix it:** if the real spot radius (where the reading starts to change) is **≤ 21 mm**, the discs shrink to **Ø130 (human) and Ø146 (powered)**, and every pair clears, goalie/2-bar included. The app note's plateau edges sit at about ±2.0-2.3 cm at 30-80 cm, so this is plausible but not proven. **Bench-test one sensor before printing more:** grey target at 30 cm and 50 cm, slide a card in from the side, and note where the reading starts to move.
   - If the bench test shows ~27 mm, the fallback is a **non-rotating flag** instead of a disc. For powered rods, that's a flag on the linear carriage. For human rods, it's a flag on a bearing collar running on a small guide rail. A flag only has to be about 60 mm wide, so neighbours clear easily.
+- **Nesting by axial stagger (checked, not adopted):**  Script: [`build/ir_nest_stagger_check.py`](build/ir_nest_stagger_check.py).
+
+  best stagger: farthest reading 740 mm (sensor limit 800)
+  | Rod | Stroke | Band now (mm) | Staggered band (mm) | Extra extension (mm) | mV/mm at far end |
+  |---|---|---|---|---|---|
+  | gkP | 220 | 118-338 | 118-338 | 0 | 1.65 |
+  | defP | 370 | 143-513 | 370-740 | 227 | 0.31 |
+  | fwdH | 240 | 120-360 | 120-360 | 0 | 1.44 |
+  | midP | 160 | 118-278 | 370-530 | 252 | 0.63 |
+  | midH | 160 | 120-280 | 120-280 | 0 | 2.48 |
+  | fwdP | 240 | 146-386 | 500-740 | 354 | 0.31 |
+  | defH | 370 | 120-490 | 120-490 | 0 | 0.74 |
+  | gkH | 220 | 120-340 | 500-720 | 380 | 0.33 |
 - **Sensor plates vs neighbours:** each plate (80 × 26, 45 or 53 mm below its own rod) is on the wall, inside the 118 mm closest-approach distance of every disc, so no disc can reach a plate.
 - **Cantilever:** the extension sags 0.04 mm at the tip (1.6 arcmin, so 0.02 mm of reading error), and its first bending mode is about 80 Hz. See [`build/ext_stiffness.py`](build/ext_stiffness.py) and the part README.
 
