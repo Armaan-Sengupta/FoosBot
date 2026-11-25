@@ -1,0 +1,65 @@
+# IR rod-position sensing (Studica IR Range Sensor, 10-80 cm)
+
+One GP2Y0A21 range sensor per rod, on all 8 rods, each reading a flat, round target that moves with the rod. The target is a face perpendicular to the rod, so the reading tracks the rod's linear position and doesn't change with rotation.
+
+**Everything is on the robot side** (Armaan, Discord, Nov 25: keep the electronics on one side so it can be enclosed). The human players' side gets nothing.
+
+| Part | Qty | What it is |
+|---|---|---|
+| [`m8325s-target-spacer/`](m8325s-target-spacer/) | 4 (powered rods) | Ø176 target disc on a 90 mm torque tube, bolted between the M8325s shell face and the PR #15 coupler |
+| [`rod-tail-target-cap/`](rod-tail-target-cap/) | 4 (human rods) | Ø90 target cap that replaces the dome end cap on the rod **tail** (the end that comes out on the robot side) |
+| [`gp2y0a21-sensor-mount/`](gp2y0a21-sensor-mount/) | 8 | Standoff plate for the sensor; screws to the cabinet wall or to a 3030 face (M6, 64 c-c) |
+
+All parts are PETG prints, grey `#A9ADB2`, built in SolidWorks 2026 SP5.2 through the G15 bridge. Every sketch is fully defined, with no fallback, and every part's volume matches a hand calculation. The job scripts and renders are in each part's `build/` folder.
+
+## The sensor (verified)
+
+Studica's "IR Range Sensor (10 cm to 80 cm)" is the **Sharp GP2Y0A21YK0F**: the Studica product text names it. The studica.ca page itself sits behind a Cloudflare check, so I couldn't download Studica's STEP file. Every dimension below comes from Sharp's datasheet (sheet E4-A00201EN), shown in [`build/gp2y0a21_datasheet_outline.png`](build/gp2y0a21_datasheet_outline.png).
+
+- 2× Ø3.2 mounting holes at **37.0 c-c** on R3.75 tabs (44.5 overall), body 29.5 × 13 × 13.5 deep
+- Emitter lens centre is 4.5 mm in from the body edge, and the detector is **20.0 ± 0.1 mm** further along. Both sit on the hole centre line.
+- The sensor's range is 10-80 cm. Under about 10 cm the output folds back, so one voltage maps to two distances. The design keeps **≥ 11 cm** at the closest point.
+- Beam footprint is taken from Sharp's application note ("detectable area", [`build/gp2y0a21_appnote_detectable_area.png`](build/gp2y0a21_appnote_detectable_area.png)): about ±1.5 cm at 10 cm and ±2.7 cm from 20 to 80 cm. The check uses r = min(27, 3 + 0.12·z) mm, widened ±10 mm along the emitter-detector baseline. Olimex's sheet quotes a bigger 12 cm spot at 80 cm, but we never go past about 51 cm.
+- Best practice from Sharp's notes and the datasheet: use a matte target (not a mirror), keep the target's edges out of the footprint, keep direct light off the detector, and calibrate on the real target. Bare PETG grey works. Matte white is slightly better.
+
+## Why not "clamp it past the handle"
+
+The rods barely stick out of the cabinet. Tornado rods are 38.9-48.4 in long against a cabinet about 763 mm wide at the rods. Take off the stroke and the handle insertion, and the rod end comes within about **2-6 cm of the wall at full push**. So a disc next to the handle would get closer to a wall-mounted sensor than the 10 cm minimum. A sensor looking back from outside would sit in the player's hand. Moving the human rods' targets to the **tail** on the robot side, as Armaan asked, fixes both problems: nobody's hand is there, and the sensor can sit as far out as it needs to.
+
+On the **powered rods**, a disc clamped on the rod between the wall and the coupler has the same problem: it's too close at full push. So the target goes *outboard* of the coupler instead. The spacer tube puts the disc 100 mm past the rod end. As long as the PR #15 coupler clears the wall (rod end ≥ 50 mm out), the disc is ≥ 117.5 mm from the lens at full push.
+
+A custom handle with a built-in disc would give the same geometry as the tail cap, just on the wrong (human) side. It isn't better here.
+
+## Line-of-sight check
+
+[`build/ir_line_of_sight_check.py`](build/ir_line_of_sight_check.py) produces the table and both plots.
+
+![distance](build/ir_los_distance.png)
+![layout](build/ir_los_layout.png)
+
+| Pos | Rod | Side | Target | Stroke | D min | D max | Footprint r | Clear of coupler | Margin on target | mV/mm @ far end | Verdict |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 1 | gk | powered | spacer disc Ø176 | 220 | 118 | 338 | 27 | 4 | 6 | 1.7 | PASS |
+| 2 | def | powered | spacer disc Ø176 | 370 | 143 | 513 | 27 | 4 | 6 | 0.7 | PASS |
+| 3 | fwd | human (tail) | tail cap Ø90 | 240 | 120 | 360 | 27 | - | 8 | 1.4 | PASS |
+| 4 | mid | powered | spacer disc Ø176 | 160 | 118 | 278 | 27 | 4 | 6 | 2.5 | PASS |
+| 5 | mid | human (tail) | tail cap Ø90 | 160 | 120 | 280 | 27 | - | 8 | 2.5 | PASS |
+| 6 | fwd | powered | spacer disc Ø176 | 240 | 146 | 386 | 27 | 4 | 6 | 1.2 | PASS |
+| 7 | def | human (tail) | tail cap Ø90 | 370 | 120 | 490 | 27 | - | 8 | 0.7 | PASS |
+| 8 | gk | human (tail) | tail cap Ø90 | 220 | 120 | 340 | 27 | - | 8 | 1.6 | PASS |
+
+Distances are in mm. "Clear of coupler" is the radial gap between the footprint and the coupler flange or tube. "Margin on target" is how far inside the target's edge the whole footprint stays, at the far end of travel.
+
+- **Range: all 8 pass.** The closest distance is 118 mm and the farthest is 513 mm (2-bar). Resolution is lowest on the 2-bars at the far end, about 0.7 mV/mm, or roughly 1.2 mm per count on a 12-bit 3.3 V ADC.
+- **Rotation:** both targets are axisymmetric, so the reading doesn't depend on rod angle. Runout from a tilted print or clamp shows up as a small ripple: 1° of tilt gives about ±0.9 mm at the 54 mm beam offset.
+- **Blockage:** on the powered rods, the beam runs 54 mm below the rod axis. Its footprint clears the coupler flange and tube (R23) by 4 mm and stays 6 mm inside the disc edge. The bumper (Ø59) sits behind the lens plane. On the human rods, the sensor looks end-on at the cap, and nothing sits between them.
+- **Neighbours:** the human tail cap (R45) clears the adjacent powered disc (R88) by 16 mm, and the powered motor (R46) by 58 mm. The powered beams point down and stay within ±37 mm of their own rod.
+- **❌ One clash: goalie and 2-bar powered discs.** On a Tornado table, our goalie and 2-bar rods are next to each other, 149.2 mm apart, so two Ø176 discs overlap by 27 mm when they pass the same plane. The other two powered rods (5-bar and 3-bar) have human tails as neighbours and are fine. Fix for those two: make their targets **non-rotating flags on the linear-actuator carriage**. A flag only needs to cover the area under the rod (±40 mm wide), so the pair clears easily. As a bonus, the rods carry no extra spin inertia. That has to wait for the carriage design. Until then, print discs for the 5-bar and 3-bar only.
+
+## Measure before printing (all are assumptions in the check)
+
+1. **Tail stick-out with the rod pulled fully toward the handle**, dome cap off. The tail cap needs ≥ 22 mm of bare rod. Also measure the stick-out at full push, which sets where the tail sensors go.
+2. **Rod end to wall with the rod pushed fully in**, on our side. It must be ≥ 50 mm for the PR #15 coupler anyway, and that guarantees ≥ 117.5 mm here.
+3. **Stroke of each rod**. The check uses the sim values (gk 220, 2-bar 370, 5-bar 160, 3-bar 240). The T-3000 3-man goalie and 5-bar strokes are probably shorter, which only helps.
+4. **Rod pitch**. The check uses 149.2 mm (T-3000).
+5. Wall bolts or hardware under each powered rod, where the sensor plate sits 54 mm below the rod centre.
