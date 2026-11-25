@@ -118,6 +118,80 @@ class SB3PolicyAdapter(PolicyAdapter):
         return arr
 
 
+class NumpyMLPPolicyAdapter(PolicyAdapter):
+    """Pure-NumPy inference adapter for JAX/MJX-exported .npz MLP checkpoints."""
+
+    def __init__(
+        self,
+        checkpoint_path: str | Path,
+        *,
+        clip_obs: float = 10.0,
+    ) -> None:
+        self.checkpoint_path = Path(checkpoint_path)
+        data = np.load(str(self.checkpoint_path), allow_pickle=False)
+        n_layers = int(data["n_layers"]) if "n_layers" in data else self._infer_n_layers(data)
+        self.weights: list[tuple[np.ndarray, np.ndarray]] = [
+            (
+                np.asarray(data[f"w_{i}"], dtype=np.float32),
+                np.asarray(data[f"b_{i}"], dtype=np.float32),
+            )
+            for i in range(n_layers)
+        ]
+        self.obs_mean: np.ndarray | None = (
+            np.asarray(data["obs_mean"], dtype=np.float32) if "obs_mean" in data else None
+        )
+        self.obs_var: np.ndarray | None = (
+            np.asarray(data["obs_var"], dtype=np.float32) if "obs_var" in data else None
+        )
+        self.clip_obs = float(data["clip_obs"]) if "clip_obs" in data else float(clip_obs)
+        if "activation" in data:
+            raw_act = data["activation"]
+            self.activation = str(raw_act.item() if hasattr(raw_act, "item") else raw_act).lower()
+        else:
+            self.activation = "tanh"
+        self.action_mode = (
+            str(data["action_mode"].item() if hasattr(data["action_mode"], "item") else data["action_mode"])
+            if "action_mode" in data
+            else "vel"
+        )
+
+    @staticmethod
+    def _infer_n_layers(data: Any) -> int:
+        i = 0
+        while f"w_{i}" in data and f"b_{i}" in data:
+            i += 1
+        if i == 0:
+            raise ValueError("Checkpoint .npz does not contain w_0/b_0 layers.")
+        return i
+
+    def reset(self, seed: int | None = None) -> None:
+        del seed
+
+    def normalize_obs(self, obs: np.ndarray) -> np.ndarray:
+        arr = np.asarray(obs, dtype=np.float32).reshape(-1)
+        if self.obs_mean is None or self.obs_var is None:
+            return arr
+        norm = (arr - self.obs_mean) / np.sqrt(self.obs_var + 1e-8)
+        return np.clip(norm, -self.clip_obs, self.clip_obs).astype(np.float32)
+
+    def _activate(self, x: np.ndarray) -> np.ndarray:
+        if self.activation == "tanh":
+            return np.tanh(x)
+        if self.activation == "relu":
+            return np.maximum(0.0, x)
+        if self.activation == "silu":
+            return x / (1.0 + np.exp(-np.clip(x, -30.0, 30.0)))
+        raise ValueError(f"Unsupported activation {self.activation!r}")
+
+    def act(self, obs: np.ndarray) -> np.ndarray:
+        x = self.normalize_obs(obs)
+        for w, b in self.weights[:-1]:
+            x = self._activate(x @ w + b)
+        w_last, b_last = self.weights[-1]
+        out = x @ w_last + b_last
+        return np.clip(out, -1.0, 1.0).astype(np.float32)
+
+
 class CallablePolicyAdapter(PolicyAdapter):
     """Wraps a callable classical/scripted policy into a PolicyAdapter."""
 

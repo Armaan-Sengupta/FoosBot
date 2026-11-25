@@ -1,0 +1,267 @@
+"""Pure-JAX batched opponent policies for GPU MuJoCo MJX training and self-play."""
+
+from __future__ import annotations
+
+from typing import Any
+
+import jax
+import jax.numpy as jnp
+
+from sim.mjx.env import (
+    DEFAULT_FIGURE_VALID,
+    DEFAULT_FIGURE_YS_PAD,
+    DEFAULT_ROD_XS_ARR,
+    DEFAULT_SLIDE_LIMITS_ARR,
+    apply_action_mode_to_vel,
+    mirror_action_from_away,
+    mirror_obs_for_away,
+    wrap_pi_jax,
+)
+
+_ROD_XS = jnp.asarray(DEFAULT_ROD_XS_ARR, dtype=jnp.float32)
+_SLIDE_LIMS = jnp.asarray(DEFAULT_SLIDE_LIMITS_ARR, dtype=jnp.float32)
+_FIG_YS = jnp.asarray(DEFAULT_FIGURE_YS_PAD, dtype=jnp.float32)
+_FIG_VALID = jnp.asarray(DEFAULT_FIGURE_VALID, dtype=bool)
+
+
+def zero_opponent(obs_50d: jax.Array, rng: jax.Array) -> jax.Array:
+    """Zero-action stationary opponent."""
+    del rng
+    return jnp.zeros(obs_50d.shape[:-1] + (8,), dtype=jnp.float32)
+
+
+def scripted_opponent(obs_50d: jax.Array, rng: jax.Array) -> jax.Array:
+    """Pure-JAX equivalent of ScriptedAwayPolicy (lateral track + spin when ball_x > 0)."""
+    ball_x = obs_50d[..., 0]
+    ball_y = obs_50d[..., 1]
+    away_rods = obs_50d[..., 26:46].reshape(obs_50d.shape[:-1] + (4, 5))
+    slides = away_rods[..., 0]
+
+    slide_cmds = jnp.clip((ball_y[..., None] - slides) * 4.0, -1.0, 1.0)
+    rand_sign = jnp.where(jax.random.uniform(rng, ball_x.shape) < 0.5, -1.0, 1.0)
+    spin_val = jnp.where(ball_x > 0.0, 0.6 * rand_sign, 0.0)
+    spin_cmds = jnp.broadcast_to(spin_val[..., None], slide_cmds.shape)
+    return jnp.stack([slide_cmds, spin_cmds], axis=-1).reshape(obs_50d.shape[:-1] + (8,)).astype(jnp.float32)
+
+
+def _best_slide_for_y_jax(rod_idx: int, target_y: jax.Array, cur_slide: jax.Array) -> jax.Array:
+    lo, hi = _SLIDE_LIMS[rod_idx, 0], _SLIDE_LIMS[rod_idx, 1]
+    figs = _FIG_YS[rod_idx]
+    valid = _FIG_VALID[rod_idx]
+    s_req = jnp.clip(target_y[..., None] - figs, lo, hi)
+    err = jnp.abs(target_y[..., None] - (figs + s_req))
+    cost = err + 1e-3 * jnp.abs(s_req - cur_slide[..., None]) + 1e-4 * jnp.abs(s_req)
+    cost = jnp.where(valid, cost, 1e9)
+    best_i = jnp.argmin(cost, axis=-1)
+    return jnp.take_along_axis(s_req, best_i[..., None], axis=-1)[..., 0]
+
+
+def _predict_intercept_y_jax(
+    bx: jax.Array,
+    by: jax.Array,
+    bvx: jax.Array,
+    bvy: jax.Array,
+    target_x: jax.Array,
+    *,
+    y_bound: float = 0.322,
+    restitution: float = 0.85,
+    max_time: float = 1.0,
+    max_bounces: int = 4,
+) -> tuple[jax.Array, jax.Array]:
+    """Branchless multi-bounce wall-reflection intercept predictor using triangle-wave unfolding."""
+    approaching = ((target_x - bx) * bvx) > 0.0
+    dt_raw = jnp.where(jnp.abs(bvx) > 1e-4, (target_x - bx) / jnp.where(jnp.abs(bvx) > 1e-4, bvx, 1.0), 1e6)
+    will_reach = approaching & (dt_raw >= 0.0) & (dt_raw <= max_time)
+    dt = jnp.clip(dt_raw, 0.0, max_time)
+
+    # Unfolded y position + reflection parity
+    y_unfolded = by + bvy * dt
+    period = 2.0 * y_bound
+    shifted = y_unfolded + y_bound
+    n_bounces = jnp.floor(shifted / period)
+    rem = shifted - n_bounces * period
+    odd = (jnp.abs(n_bounces) % 2.0) > 0.5
+    # Damped bounce approximation: clamp bounce count & apply restitution to lateral overshoot
+    y_folded = jnp.where(odd, y_bound - rem, -y_bound + rem)
+    damp = restitution ** jnp.minimum(jnp.abs(n_bounces), float(max_bounces))
+    y_pred = jnp.clip(y_folded * damp + (1.0 - damp) * 0.0, -y_bound, y_bound)
+    return will_reach, jnp.where(will_reach, y_pred, by)
+
+
+def _hold_spin_jax(target_rel_spin: jax.Array, spin: jax.Array, spin_v: jax.Array, max_cmd: float = 0.85) -> jax.Array:
+    err = wrap_pi_jax(target_rel_spin - spin)
+    return jnp.clip(4.0 * err - 0.12 * spin_v, -max_cmd, max_cmd)
+
+
+def classical_lite_opponent(
+    obs_50d: jax.Array,
+    rng: jax.Array,
+    *,
+    difficulty: str = "medium",
+    v_slide_max: float = 1.5,
+    w_spin_max: float = 40.0,
+) -> jax.Array:
+    """Vectorized pure-JAX Classical AI opponent (easy | medium | hard)."""
+    del rng
+    diff = str(difficulty).strip().lower()
+    if diff == "easy":
+        kp_phys, kd_phys, power, max_bounces, use_lift = 5.4, 0.45, 0.40, 0, False
+    elif diff in ("med", "medium"):
+        kp_phys, kd_phys, power, max_bounces, use_lift = 9.6, 0.50, 0.55, 1, False
+    elif diff == "hard":
+        kp_phys, kd_phys, power, max_bounces, use_lift = 13.5, 0.55, 0.68, 4, True
+    else:
+        raise ValueError(f"Unknown classical_lite difficulty {difficulty!r}")
+
+    kp = kp_phys / max(v_slide_max, 1e-3)
+    kd = kd_phys / max(v_slide_max, 1e-3)
+
+    m_obs = mirror_obs_for_away(obs_50d)
+    bx = m_obs[..., 0]
+    by = m_obs[..., 1]
+    bvx = m_obs[..., 3]
+    bvy = m_obs[..., 4]
+    rods_5 = m_obs[..., 6:26].reshape(obs_50d.shape[:-1] + (4, 5))
+
+    slides = rods_5[..., 0]
+    spins = jnp.arctan2(rods_5[..., 1], rods_5[..., 2])
+    slide_vs = rods_5[..., 3]
+    spin_vs = rods_5[..., 4]
+
+    # Open goal corner selection for hard tier
+    opp_gk_slide = m_obs[..., 26]
+    if diff == "hard":
+        open_goal_y = jnp.where(opp_gk_slide >= 0.0, -0.075, 0.075)
+    else:
+        open_goal_y = jnp.zeros_like(by)
+
+    actions = []
+    for r_idx in range(4):
+        rx = _ROD_XS[r_idx]
+        s = slides[..., r_idx]
+        sp = spins[..., r_idx]
+        sv = slide_vs[..., r_idx]
+        wv = spin_vs[..., r_idx]
+
+        rel_x = bx - rx
+        figs = _FIG_YS[r_idx] + s[..., None]
+        fig_dists = jnp.where(_FIG_VALID[r_idx], jnp.abs(figs - by[..., None]), 1e9)
+        lat_err = jnp.min(fig_dists, axis=-1)
+
+        will_reach, y_int = _predict_intercept_y_jax(
+            bx, by, bvx, bvy, rx, max_bounces=max_bounces, max_time=1.0
+        )
+
+        # Threat cone ray to defended goal (-0.60)
+        denom = jnp.where(jnp.abs(bx - (-0.60)) > 1e-4, bx - (-0.60), 1.0)
+        t_ray = jnp.clip((rx - (-0.60)) / denom, 0.0, 1.0)
+        anchor_y = jnp.clip(0.25 * by, -0.05, 0.05)
+        ray_y = anchor_y + t_ray * (by - anchor_y)
+        defend_y = jnp.where(
+            (rel_x > -0.01) & (bvx < -0.05) & will_reach,
+            y_int,
+            jnp.where(rel_x > 0.0, ray_y, jnp.clip(by, -0.10, 0.10)),
+        )
+
+        # Should lift out of way if ball is coming fast from behind?
+        should_lift = use_lift & (r_idx >= 1) & (rel_x < -0.03) & (bvx > (0.35 + 0.08 * r_idx))
+
+        # Strike / approach zone
+        in_strike_win = (rel_x >= -0.03) & (rel_x <= 0.06)
+        approaching_front = (rel_x > 0.06) & (rel_x <= 0.20)
+
+        aim_off = jnp.where(r_idx >= 2, jnp.clip((by - open_goal_y) * 0.025, -0.008, 0.008), 0.0)
+        desired_y = jnp.where(
+            in_strike_win | approaching_front,
+            jnp.clip(by + aim_off, -0.322, 0.322),
+            defend_y,
+        )
+        # Dodge behind GK if ball behind GK
+        if r_idx == 0:
+            dodge_y = by + jnp.where(by <= 0.0, 0.05, -0.05)
+            desired_y = jnp.where(rel_x < -0.025, dodge_y, desired_y)
+
+        target_s = _best_slide_for_y_jax(r_idx, desired_y, s)
+        s_cmd = jnp.clip(kp * (target_s - s) - kd * sv, -1.0, 1.0)
+
+        # Spin logic: never back-kick when rel_x < -0.03 or foot already swung ahead
+        foot_ahead = (sp < -0.18)
+        whip_ready = in_strike_win & (lat_err <= 0.035) & (~foot_ahead)
+        re_cock_sweep = in_strike_win & foot_ahead
+        cock_cmd = _hold_spin_jax(jnp.where(in_strike_win, 0.65, 0.55), sp, wv, max_cmd=0.85)
+        defend_spin_cmd = _hold_spin_jax(0.28, sp, wv, max_cmd=0.60)
+        lift_target = jnp.where(sp <= 0.1, -0.5 * jnp.pi, 0.5 * jnp.pi)
+        lift_cmd = jnp.clip(4.0 * wrap_pi_jax(lift_target - sp) - 0.15 * wv, -1.0, 1.0)
+
+        w_cmd = jnp.where(
+            should_lift,
+            lift_cmd,
+            jnp.where(
+                rel_x < -0.03,
+                jnp.where((rel_x > -0.10) & (bvx > 0.05), lift_cmd, _hold_spin_jax(0.55, sp, wv, 0.6)),
+                jnp.where(
+                    whip_ready,
+                    -power,
+                    jnp.where(
+                        re_cock_sweep,
+                        -0.8,
+                        jnp.where(in_strike_win | approaching_front, cock_cmd, defend_spin_cmd),
+                    ),
+                ),
+            ),
+        )
+        actions.append(jnp.stack([s_cmd, w_cmd], axis=-1))
+
+    vel_8d = jnp.concatenate(actions, axis=-1)
+    return mirror_action_from_away(vel_8d)
+
+
+def mlp_forward(params: dict[str, Any], norm_obs: jax.Array, activation: str = "tanh") -> jax.Array:
+    """Pure-JAX MLP actor forward pass matching NumpyMLPPolicyAdapter."""
+    x = norm_obs
+    layers = params["actor"]
+    for i, layer in enumerate(layers):
+        x = x @ layer["w"] + layer["b"]
+        if i < len(layers) - 1:
+            if activation == "tanh":
+                x = jnp.tanh(x)
+            elif activation == "silu":
+                x = jax.nn.silu(x)
+            elif activation == "relu":
+                x = jax.nn.relu(x)
+    return jnp.clip(x, -1.0, 1.0)
+
+
+def mlp_opponent(
+    obs_50d: jax.Array,
+    away_rod_states: jax.Array,
+    away_strike_phase: jax.Array,
+    away_cock_steps: jax.Array,
+    params: dict[str, Any],
+    obs_mean: jax.Array,
+    obs_var: jax.Array,
+    *,
+    action_mode: str = "pos_pd",
+    activation: str = "tanh",
+    clip_obs: float = 10.0,
+    v_slide_max: float = 1.5,
+    w_spin_max: float = 40.0,
+) -> tuple[jax.Array, jax.Array, jax.Array]:
+    """Run a frozen full-table policy as symmetric away opponent in self-play."""
+    m_obs = mirror_obs_for_away(obs_50d)
+    norm_obs = jnp.clip((m_obs - obs_mean) / jnp.sqrt(obs_var + 1e-8), -clip_obs, clip_obs)
+    raw_action = mlp_forward(params, norm_obs, activation=activation)
+
+    # Mirror away rod states into canonical home frame: negate spin & spin_v
+    m_rod_states = away_rod_states * jnp.array([1.0, -1.0, 1.0, -1.0], dtype=away_rod_states.dtype)
+    vel_home, new_phase, new_csteps = apply_action_mode_to_vel(
+        raw_action,
+        m_rod_states,
+        _SLIDE_LIMS,
+        v_slide_max,
+        w_spin_max,
+        action_mode,
+        away_strike_phase,
+        away_cock_steps,
+    )
+    return mirror_action_from_away(vel_home), new_phase, new_csteps
