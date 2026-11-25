@@ -8,8 +8,13 @@ Built in SolidWorks 2025 SP4 (Student) on Armaan's G15 through the foosbot-cad b
 |---|---|
 | `cognex_is3800_3030_mount.SLDPRT` | Native part (SW 2025, won't open in older releases) |
 | `cognex_is3800_3030_mount.step` | STEP |
-| `cognex_is3800_3030_mount.png` | Isometric render of the part |
-| `cognex_is3800_3030_mount_context.png` | Render on a 3030 beam stub with an approximate IS3800 body envelope (not part of the file) |
+| `build/cognex_is3800_3030_mount.png` | Isometric render of the part |
+| `build/cognex_is3800_3030_mount_context.png` | Render on a 3030 beam stub with an approximate IS3800 body envelope (not part of the file) |
+| `build/SK_M3_holes_fully_defined.png` | Screenshot of the fully defined `SK_M3_holes` sketch |
+| `build/SK_M6_holes_fully_defined.png` | Screenshot of the fully defined `SK_M6_holes` sketch |
+| `build/cognex_is3800_3030_mount_job.py` | Build script (SolidWorks bridge job) that regenerates the part |
+
+Scripts and images are in the `build/` folder. The part files (SLDPRT, STEP) and this README stay at the top level.
 
 ## Geometry
 - Plus-shaped plate, 8 mm thick, 110 x 110 mm overall (a 110 x 76 mm body plus a 30 mm broad cross strip). The top surface rests against the beam.
@@ -22,7 +27,7 @@ Every sketch is fully defined with design-intent dimensions. The build job check
 - `SK_plate_arm_X`, `SK_plate_arm_Z`: 110 x 76 and 30 x 110 rectangles, each centred on the origin (construction diagonal with its midpoint on the origin).
 - `SK_camera_bosses`: 4x Ø8 (the others are equal to it) on the camera's 38.5 x 58.5 M3 pattern. One boss is 19.25 / 29.25 from the origin, and the rest are placed by the 38.5 and 58.5 pitches plus alignment relations.
 - `SK_M6_holes`: 4x Ø6.6 (equal), each on an arm centreline (aligned with the origin) and 47 from the centre.
-- `SK_M3_counterbores` (Ø6.5, 3.3 deep) and `SK_M3_holes` (Ø3.4 through): the same pattern scheme as the bosses. See `SK_M3_holes_fully_defined.png`.
+- `SK_M3_counterbores` (Ø6.5, 3.3 deep) and `SK_M3_holes` (Ø3.4 through): the same pattern scheme as the bosses. See `build/SK_M3_holes_fully_defined.png`.
 
 ## Hardware
 - 2x M6x16 SHCS + 2x M6 T-nuts (frame BOM).
