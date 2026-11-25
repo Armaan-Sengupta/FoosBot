@@ -19,6 +19,14 @@ Built in SolidWorks 2025 SP4 (Student) on Armaan's G15 through the foosbot-cad b
 - The camera's lens-mount face rests flush with the underside of the plate, so the Ø27 x 27.5 mm lens hangs clear.
 - Volume 37,318 mm³, matching the hand calculation. Around 47 g in PETG.
 
+## Sketches (all fully defined)
+Every sketch is fully defined with design-intent dimensions. The build job checks this and fails if any sketch isn't fully defined. Geometry and volume are unchanged from the first version (37,318 mm³).
+- `SK_L_profile`: 36 flange width, 8 flange thickness, 63.5 drop, 5.5 plate thickness. The origin sits on the flange top edge, 15 mm from the beam-side end (the beam centreline).
+- `SK_gusset`: 22 x 22 legs, with the corner located 15.5 / 8 from the origin.
+- `SK_gusset_relief`: 26 x 26 relief, with its corner located 15.5 / 8 from the origin.
+- `SK_M6_holes`: Ø6.6, 15 from the origin and 30 pitch, on the beam centreline.
+- `SK_camera_M3_holes`: Ø3.4 (the other holes are equal to it). The pair is 12.5 from the lens-face edge, 20 apart and 10 either side of the centre plane. The third hole is 23.7 above the pair, on the centreline. See `SK_camera_M3_holes_fully_defined.png`.
+
 ## Hardware
 - 2x M6x16 SHCS + 2x M6 T-nuts (already on the frame BOM).
 - 3x **M3x8** SHCS into the camera. That yields about 2.5 mm of thread in a 3 mm deep hole. **Do not use longer screws.** JAI cautions that screws that are too long can harm the internal boards.
