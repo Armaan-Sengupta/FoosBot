@@ -64,7 +64,7 @@ class TableSpec:
 
     # Cabinet walls (inner faces remain at +/-half_x, +/-half_y)
     wall_thickness: float = 0.050
-    wall_height: float = 0.24
+    wall_height: float = 0.16
 
     # Goal pocket geometry
     goal_width: float = 0.20
@@ -187,7 +187,7 @@ class PhysicsConfig:
     viscosity: float = 0.0
 
     # Calibrated direct solref (-stiffness, -damping)
-    contact_stiffness: float = 2.5e6
+    contact_stiffness: float = 1.0e5  # tau = 1/sqrt(k) = 3.16 ms = 6.3*dt (CPU/MJX stable)
     ball_restitution: float = 0.95
     floor_restitution: float = 0.25
     ramp_restitution: float = 0.25
