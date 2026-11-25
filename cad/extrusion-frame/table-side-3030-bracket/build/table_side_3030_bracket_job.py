@@ -12,10 +12,10 @@ import sketchkit as sk
 name = "table_side_3030_bracket"
 BOLT_CC = 90.0        # (photo) c-c of the two big bolts, vertical
 SLOT_TRAVEL = 3.0     # bolt slots: +/-1.5 mm on each hole -> fits 87..93 c-c
-BOLT_D = 11.0         # clearance for M10 / 3/8" (M8 also passes)
+BOLT_D = 10.5         # 3/8"-16 ASTM A307 (head "307A SBY", ~9.5 mm measured): between close 10.3 / normal 10.7 fit
 T_BASE = 6.0          # base plate under the bolt heads
 X_RIGHT = 13.0        # bolt centre -> right edge (7.5 mm wall past the slot)
-X_FL_IN = -12.0       # bolt centre -> flange inner face (M10 head corner r9.24 + R3 fillet clear)
+X_FL_IN = -12.0       # bolt centre -> flange inner face (9/16" head corner r8.25 clears the R3 fillet end at -9)
 T_FL = 5.0            # flange thickness
 EXT = 30.0            # 3030
 Y_BOT, Y_TOP = -16.0, BOLT_CC + 16.0
@@ -76,7 +76,7 @@ audit = sk.assert_all_defined()
 print("AUDIT", audit, "FALLBACK", sk.REPORT["fallback"])
 T.set_material(name="6061 Alloy")
 try:
-    print(swx.set_color("#3A7BD5"))
+    print(swx.set_color("#A9ADB2"))  # plain aluminium grey (Armaan: "just grey")
 except Exception as e:
     print("color failed:", e)
 
@@ -119,7 +119,7 @@ def ctx_circ(dia, cx, cy, depth):
     T.end_sketch(); return T.extrude(depth_mm=depth, merge=False)
 try:
     ctx_rect(EXT, 300, X_FL_OUT - EXT / 2, 110, EXT)        # 3030 upright stub (left of flange)
-    ctx_circ(16.5, 0, 0, T_BASE + 6.5)                     # big bolt heads (3/8"/M10 envelope)
+    ctx_circ(16.5, 0, 0, T_BASE + 6.5)                     # big bolt heads (9/16" hex across corners)
     ctx_circ(16.5, 0, BOLT_CC, T_BASE + 6.5)
     ctx_circ(20.0, -58.0, BOLT_CC + 5, 8)                  # edge bolt + washer (photo)
     ctx_circ(59.0, 92.0, BOLT_CC + 150, 10)                # rod bumper (photo, nearest estimate)
