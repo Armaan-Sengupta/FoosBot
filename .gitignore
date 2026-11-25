@@ -6,6 +6,8 @@ __pycache__/
 venv/
 dist/
 build/
+# CAD part folders keep their job scripts and images in build/ (tracked)
+!cad/**/build/
 .pytest_cache/
 
 # Sim / ML artifacts
