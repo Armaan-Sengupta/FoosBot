@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field
 
 
@@ -163,39 +164,134 @@ class TableSpec:
         return tuple(by_name[name] for name in order)
 
 
+def direct_solref(stiffness: float, restitution: float) -> tuple[float, float]:
+    """MuJoCo direct-format ``solref`` ``(-stiffness, -damping)`` for a normal COR.
+
+    The positive ``(timeconst, dampratio)`` form ties stiffness to ``1/dampratio**2``,
+    so raising the damping ratio to kill bounce also makes the contact soft.
+    The negative form sets them independently and is the documented way to
+    control restitution:
+
+    https://mujoco.readthedocs.io/en/stable/modeling.html#restitution
+    https://mujoco.readthedocs.io/en/stable/modeling.html#solver-parameters
+
+    ``stiffness`` is the acceleration-space spring (1/s^2). Critical damping is
+    ``2 * sqrt(stiffness)`` (a ``dampratio`` of 1). For an underdamped
+    Kelvin-Voigt impact the coefficient of restitution is
+
+        e = exp(-zeta * pi / sqrt(1 - zeta**2)),
+        damping = 2 * zeta * sqrt(stiffness).
+
+    ``restitution`` is that Kelvin target. On this model's 0.5 ms implicitfast
+    step a floor target of 0.45 measures about 0.50 in a 20 cm drop, because
+    the contact is soft and lasts several steps. Do not treat the argument as
+    a guaranteed measured COR.
+
+    When both geoms use this form, MuJoCo combines them with an element-wise
+    minimum, so the larger damping (the less elastic geom) wins:
+
+    https://mujoco.readthedocs.io/en/stable/modeling.html#contact-parameters
+    """
+    e = min(max(float(restitution), 1e-4), 0.999)
+    zeta = -math.log(e) / math.sqrt(math.pi**2 + math.log(e) ** 2)
+    damping = 2.0 * zeta * math.sqrt(float(stiffness))
+    return (-float(stiffness), -float(damping))
+
+
 @dataclass(frozen=True)
 class PhysicsConfig:
-    """MuJoCo solver, contact tuning, and Capstone actuator parameters."""
+    """MuJoCo solver, contact tuning, and Capstone actuator parameters.
 
-    # Solver & integration (MJX-friendly pyramidal cone, condim=3)
+    Ball contacts are a hard plastic / urethane ball on a laminate field and
+    wood rails: a modest bounce, then rolling that dies out instead of
+    skating. Friction triplets are ``(sliding, torsional, rolling)``.
+    Torsional and rolling coefficients are lengths in meters (contact-patch
+    scale). MuJoCo takes the element-wise max of the two geoms, so
+    ``ball_friction`` sits below every surface and the surface sets the
+    contact:
+
+    https://mujoco.readthedocs.io/en/stable/computation/index.html#contact
+    """
+
+    # Solver & integration. Pyramidal cone stays for the MJX path; MJX accepts
+    # condim 1/3/4/6 (https://mujoco.readthedocs.io/en/stable/mjx.html).
     timestep: float = 0.0005
     gravity: tuple[float, float, float] = (0.0, 0.0, -9.81)
     integrator: str = "implicitfast"
     cone: str = "pyramidal"
     ccd_iterations: int = 50
+    # Non-ball geoms. The ball overrides this with ball_condim so only ball
+    # contacts pay for torsional and rolling rows (contact condim is the max).
     condim: int = 3
-    # Mild air/surface viscous damping provides smooth rolling deceleration under condim=3
-    viscosity: float = 0.025
+    ball_condim: int = 6
+    # No fluid viscosity. implicitfast + fluid drag is unsupported in MJX, and
+    # viscosity was only standing in for rolling resistance while condim was 3.
+    # Rolling friction below is Coulomb, so a hard shot still crosses the table.
+    viscosity: float = 0.0
 
-    # Contact impedance & solver reference (timeconst >= 8 * dt prevents energy injection)
-    default_friction: tuple[float, float, float] = (0.15, 0.002, 0.0001)
-    default_solref: tuple[float, float] = (0.006, 0.12)
+    # Acceleration-space contact stiffness (1/s^2). 2.5e6 matches the previous
+    # positive-format contact frequency (timeconst 6 ms, dampratio ~0.10,
+    # omega ~= 1/(timeconst*dampratio)) and keeps a 2 m/s impact inside ~1 mm.
+    # 1e7 injected energy on this timestep; 5e6 was still stable.
+    contact_stiffness: float = 2.5e6
+    # Kelvin targets. The ball is the more elastic partner so min() mixing
+    # selects the surface. Floor 0.45 measures ~0.50 from 20 cm (5 cm first
+    # bounce, then ~1 cm). Wall 0.25 measures ~0.42 horizontal rebound for a
+    # ball rolling into the rail (was ~0.67) and the ball stops within ~8 cm.
+    # Player 0.15 is deader than the field; a free rod still returns ~0.18 of
+    # the incoming speed because the 2 kg bar takes the momentum.
+    ball_restitution: float = 0.95
+    floor_restitution: float = 0.45
+    ramp_restitution: float = 0.45
+    wall_restitution: float = 0.25
+    player_restitution: float = 0.15
+
+    # solimp (dmin, dmax, width). High impedance, ~1 mm transition.
     default_solimp: tuple[float, float, float] = (0.9, 0.95, 0.001)
 
-    floor_friction: tuple[float, float, float] = (0.10, 0.001, 0.0001)
-    floor_solref: tuple[float, float] = (0.006, 0.11)
+    # Laminate field. Sliding 0.70 is textured urethane on melamine (grips
+    # within ~50 ms instead of skating). Rolling 2 mm stops a 1.5 m/s roll in
+    # about a metre, in the 30-40 inch band reported for a new Tornado ball
+    # (https://bayfoos.com/2024/04/13/better-foosball-refurbishing-part-2-measurement/).
+    # Torsional 0.8 mm stops a 40 rad/s spin in about 0.6 s.
+    default_friction: tuple[float, float, float] = (0.70, 0.0008, 0.0020)
+    floor_friction: tuple[float, float, float] = (0.70, 0.0008, 0.0020)
+    ramp_friction: tuple[float, float, float] = (0.70, 0.0008, 0.0020)
+    # Wood rail: less grip than the field so a glancing hit is not sticky.
+    wall_friction: tuple[float, float, float] = (0.35, 0.0005, 0.0004)
+    # Textured figure. High sliding/torsional friction is what lets a foot
+    # pinch and spin the ball; the 2 kg rod, not this restitution, absorbs
+    # most of a straight-on hit.
+    player_friction: tuple[float, float, float] = (0.90, 0.0025, 0.0015)
+    ball_friction: tuple[float, float, float] = (0.20, 0.0003, 0.0003)
 
-    ramp_friction: tuple[float, float, float] = (0.10, 0.001, 0.0001)
-    ramp_solref: tuple[float, float] = (0.006, 0.12)
+    def solref_for(self, restitution: float) -> tuple[float, float]:
+        """Direct solref for ``restitution`` at this config's contact stiffness."""
+        return direct_solref(self.contact_stiffness, restitution)
 
-    wall_friction: tuple[float, float, float] = (0.10, 0.002, 0.0001)
-    wall_solref: tuple[float, float] = (0.006, 0.13)
+    @property
+    def default_solref(self) -> tuple[float, float]:
+        return self.solref_for(self.floor_restitution)
 
-    player_friction: tuple[float, float, float] = (0.35, 0.005, 0.0002)
-    player_solref: tuple[float, float] = (0.005, 0.48)
+    @property
+    def floor_solref(self) -> tuple[float, float]:
+        return self.solref_for(self.floor_restitution)
 
-    ball_friction: tuple[float, float, float] = (0.12, 0.002, 0.0005)
-    ball_solref: tuple[float, float, float] = (0.006, 0.10)
+    @property
+    def ramp_solref(self) -> tuple[float, float]:
+        return self.solref_for(self.ramp_restitution)
+
+    @property
+    def wall_solref(self) -> tuple[float, float]:
+        return self.solref_for(self.wall_restitution)
+
+    @property
+    def player_solref(self) -> tuple[float, float]:
+        return self.solref_for(self.player_restitution)
+
+    @property
+    def ball_solref(self) -> tuple[float, float]:
+        return self.solref_for(self.ball_restitution)
 
     # Joint dynamics
     joint_damping: float = 0.05

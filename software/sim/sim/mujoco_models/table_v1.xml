@@ -28,30 +28,31 @@
     <default class="spin">
       <joint type="hinge" axis="0 1 0" damping="0.08" armature="0.002" limited="false"/>
     </default>
-    <!-- solref is (timeconst, dampratio). dampratio near 1 is a dead contact.
-         Friction is (sliding, torsional, rolling); rolling is a length in meters. -->
-    <geom friction="0.15 0.002 0.0001" solref="0.004 0.2" solimp="0.9 0.95 0.001" condim="3"/>
+    <!-- Contact matches PhysicsConfig in sim/physics/table_spec.py.
+         solref is the direct (-stiffness, -damping) form. Friction is
+         (sliding, torsional, rolling); torsional and rolling are lengths in meters. -->
+    <geom friction="0.7 0.0008 0.002" solref="-2.5e+06 -778.996" solimp="0.9 0.95 0.001" condim="3"/>
     <default class="wall">
       <geom type="box" rgba="0.35 0.22 0.12 1" contype="1" conaffinity="1"
-            friction="0.15 0.002 0.0001" solref="0.003 0.08"/>
+            friction="0.35 0.0005 0.0004" solref="-2.5e+06 -1276.65"/>
     </default>
     <!-- Leg ends above the foot. Mass 32 g; with the 8 g foot the figure is 40 g. -->
     <default class="player">
-      <geom type="capsule" size="0.012" rgba="0.15 0.35 0.85 1" friction="0.8 0.005 0.0002"
-            contype="1" conaffinity="1" mass="0.032" solref="0.003 0.35"/>
+      <geom type="capsule" size="0.012" rgba="0.15 0.35 0.85 1" friction="0.9 0.0025 0.0015"
+            contype="1" conaffinity="1" mass="0.032" solref="-2.5e+06 -1634.68"/>
     </default>
     <default class="player_away">
-      <geom type="capsule" size="0.012" rgba="0.85 0.2 0.15 1" friction="0.8 0.005 0.0002"
-            contype="1" conaffinity="1" mass="0.032" solref="0.003 0.35"/>
+      <geom type="capsule" size="0.012" rgba="0.85 0.2 0.15 1" friction="0.9 0.0025 0.0015"
+            contype="1" conaffinity="1" mass="0.032" solref="-2.5e+06 -1634.68"/>
     </default>
     <!-- 28 x 20 x 17 mm. Bottom at z=8 mm. Rod axis is 3.125 in (79.375 mm) above the field. -->
     <default class="foot">
       <geom type="box" size="0.014 0.010 0.0085" rgba="0.15 0.35 0.85 1"
-            friction="0.8 0.005 0.0002" contype="1" conaffinity="1" mass="0.008" solref="0.003 0.35"/>
+            friction="0.9 0.0025 0.0015" contype="1" conaffinity="1" mass="0.008" solref="-2.5e+06 -1634.68"/>
     </default>
     <default class="foot_away">
       <geom type="box" size="0.014 0.010 0.0085" rgba="0.85 0.2 0.15 1"
-            friction="0.8 0.005 0.0002" contype="1" conaffinity="1" mass="0.008" solref="0.003 0.35"/>
+            friction="0.9 0.0025 0.0015" contype="1" conaffinity="1" mass="0.008" solref="-2.5e+06 -1634.68"/>
     </default>
     <default class="rod">
       <!-- Solid 16 mm bar. Mass is set per geom. No contact, so bearings can pass through the walls. -->
@@ -73,12 +74,12 @@
   <worldbody>
     <!-- Playing surface; top at z=0. Half-size 0.60 x 0.34 => 1.20 m x 0.68 m. -->
     <geom name="floor" type="box" size="0.60 0.34 0.02" pos="0 0 -0.02"
-          material="field" friction="0.10 0.001 0.0001" solref="0.004 0.28"/>
+          material="field" friction="0.7 0.0008 0.002" solref="-2.5e+06 -778.996"/>
     <!-- Goal floors so the ball stays in the mouth after it crosses the line. -->
     <geom name="goal_home_floor" type="box" size="0.05 0.10 0.01" pos="0.65 0 -0.01"
-          material="field" friction="0.10 0.001 0.0001" solref="0.004 0.28"/>
+          material="field" friction="0.7 0.0008 0.002" solref="-2.5e+06 -778.996"/>
     <geom name="goal_away_floor" type="box" size="0.05 0.10 0.01" pos="-0.65 0 -0.01"
-          material="field" friction="0.10 0.001 0.0001" solref="0.004 0.28"/>
+          material="field" friction="0.7 0.0008 0.002" solref="-2.5e+06 -778.996"/>
 
     <!-- Side walls. Inner face at y = +/-0.34, top at z = 0.16. -->
     <geom name="wall_pos_y" class="wall" size="0.60 0.015 0.08" pos="0 0.355 0.08"/>
@@ -95,13 +96,13 @@
     <!-- 7° corner wedges. Origin is the inner wall corner; the slope meets the
          field at z=0 along the hypotenuse, 0.15 m down each wall. -->
     <geom name="ramp_nn" type="mesh" mesh="ramp_nn" pos="-0.60 -0.34 0"
-          rgba="0.14 0.42 0.20 1" friction="0.10 0.001 0.0001" solref="0.004 0.28"/>
+          rgba="0.14 0.42 0.20 1" friction="0.7 0.0008 0.002" solref="-2.5e+06 -778.996"/>
     <geom name="ramp_np" type="mesh" mesh="ramp_np" pos="-0.60 0.34 0"
-          rgba="0.14 0.42 0.20 1" friction="0.10 0.001 0.0001" solref="0.004 0.28"/>
+          rgba="0.14 0.42 0.20 1" friction="0.7 0.0008 0.002" solref="-2.5e+06 -778.996"/>
     <geom name="ramp_pn" type="mesh" mesh="ramp_pn" pos="0.60 -0.34 0"
-          rgba="0.14 0.42 0.20 1" friction="0.10 0.001 0.0001" solref="0.004 0.28"/>
+          rgba="0.14 0.42 0.20 1" friction="0.7 0.0008 0.002" solref="-2.5e+06 -778.996"/>
     <geom name="ramp_pp" type="mesh" mesh="ramp_pp" pos="0.60 0.34 0"
-          rgba="0.14 0.42 0.20 1" friction="0.10 0.001 0.0001" solref="0.004 0.28"/>
+          rgba="0.14 0.42 0.20 1" friction="0.7 0.0008 0.002" solref="-2.5e+06 -778.996"/>
 
     <geom name="goal_home_back" class="wall" size="0.01 0.10 0.075" pos="0.71 0 0.075" rgba="0.2 0.2 0.25 0.4"/>
     <geom name="goal_away_back" class="wall" size="0.01 0.10 0.075" pos="-0.71 0 0.075" rgba="0.2 0.2 0.25 0.4"/>
@@ -206,7 +207,7 @@
     <body name="ball" pos="0 0 0.018">
       <freejoint name="ball_free"/>
       <geom name="ball_geom" type="sphere" size="0.018" mass="0.025" rgba="1 1 1 1"
-            friction="0.12 0.002 0.0005" solref="0.004 0.10" condim="6"/>
+            friction="0.2 0.0003 0.0003" solref="-2.5e+06 -51.6241" condim="6"/>
       <site name="ball_site" pos="0 0 0" size="0.005" rgba="1 0 1 0.5"/>
     </body>
   </worldbody>
