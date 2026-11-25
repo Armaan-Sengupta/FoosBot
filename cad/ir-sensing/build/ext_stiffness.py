@@ -3,8 +3,8 @@ import math
 RHO = 1.27e-3            # g/mm^3 PETG
 E = 1700.0               # N/mm^2, printed PETG along the tube axis (datasheet ~2000; derated for FDM)
 G = 9.81e-3              # N per g
-DISC_D, DISC_T, TUBE_D = 154.0, 2.5, 20.0
-L = 130.5 - 2.5          # free tube length between the disc face and the hub (the hub is clamped on the rod)
+DISC_D, DISC_T, TUBE_D = 144.0, 2.5, 20.0
+L = 134.5 - 2.5          # free tube length between the disc face and the rod end (sleeve bonded on the rod)
 m_disc = RHO * math.pi * (DISC_D / 2) ** 2 * DISC_T
 m_tube = RHO * math.pi * (TUBE_D / 2) ** 2 * L
 I = math.pi * TUBE_D ** 4 / 64
