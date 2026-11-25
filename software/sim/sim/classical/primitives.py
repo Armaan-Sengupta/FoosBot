@@ -135,8 +135,8 @@ def block_goal(
     direction: float = 1.0,
     max_bounces: int = 4,
     y_bound: float = 0.322,
-    decel: float = 0.25,
-    restitution: float = 0.85,
+    decel: float = 0.22,
+    restitution: float = 0.65,
     kp: float = 8.0,
     kd: float = 0.35,
     lane_bias_y: float = 0.0,
@@ -224,8 +224,8 @@ def timed_kick(
     kp: float = 8.0,
     kd: float = 0.35,
     y_bound: float = 0.322,
-    decel: float = 0.25,
-    restitution: float = 0.85,
+    decel: float = 0.22,
+    restitution: float = 0.65,
     max_bounces: int = 4,
 ) -> tuple[float, float]:
     """Align behind the ball, cock figure back on approach, and whip forward in strike zone.
@@ -351,8 +351,8 @@ def execute_rod_skill(
     power: float = 1.0,
     max_bounces: int = 4,
     y_bound: float = 0.322,
-    decel: float = 0.25,
-    restitution: float = 0.85,
+    decel: float = 0.22,
+    restitution: float = 0.65,
     kp: float = 8.0,
     kd: float = 0.35,
 ) -> tuple[float, float]:

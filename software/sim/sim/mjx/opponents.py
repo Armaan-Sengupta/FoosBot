@@ -64,7 +64,7 @@ def _predict_intercept_y_jax(
     target_x: jax.Array,
     *,
     y_bound: float = 0.322,
-    restitution: float = 0.85,
+    restitution: float = 0.65,
     max_time: float = 1.0,
     max_bounces: int = 4,
 ) -> tuple[jax.Array, jax.Array]:

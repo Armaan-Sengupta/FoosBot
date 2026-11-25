@@ -263,6 +263,9 @@ def build_xml_string(
         f'pos="{-wall_x_center:g} {-end_wing_center_y:g} {end_wing_center_z:g}"/>',
         f'    <geom name="end_neg_x_top" class="wall" size="{half_wt:g} {spec.half_y:g} {top_bar_half_z:g}" '
         f'pos="{-wall_x_center:g} 0 {top_bar_center_z:g}"/>',
+        f'    <geom name="ceiling_lid" type="box" size="{side_wall_half_x:g} {spec.half_y + spec.wall_thickness:g} 0.01" '
+        f'pos="0 0 {cabinet_top + 0.01:g}" rgba="0.8 0.9 1 0" friction="0.1 0.0001 0.0001" '
+        f'solref="{_fmt(cfg.floor_solref)}" solimp="{_fmt(cfg.default_solimp)}" condim="{cfg.condim}"/>',
         "",
         "    <!-- 7 deg tilted primitive box corner wedges (zero mesh dependencies, MJX-safe). -->",
     ]
@@ -310,7 +313,7 @@ def build_xml_string(
         '      <freejoint name="ball_free"/>',
         f'      <geom name="ball_geom" type="sphere" size="{spec.ball_radius:g}" mass="{spec.ball_mass:g}" '
         f'rgba="1 1 1 1" friction="{_fmt(cfg.ball_friction)}" solref="{_fmt(cfg.ball_solref)}" '
-        f'solimp="{_fmt(cfg.default_solimp)}" condim="{cfg.condim}"/>',
+        f'solimp="{_fmt(cfg.default_solimp)}" condim="{cfg.ball_condim}"/>',
         '      <site name="ball_site" pos="0 0 0" size="0.005" rgba="1 0 1 0.5"/>',
         "    </body>",
         "  </worldbody>",
@@ -342,7 +345,7 @@ def build_xml_string(
         "",
         "  <keyframe>",
         f'    <key name="kickoff"',
-        f'         qpos="{rod_qpos}  0 0 0.35 1 0 0 0"',
+        f'         qpos="{rod_qpos}  0 0 0.22 1 0 0 0"',
         f'         qvel="{rod_qvel}  0 0.9 0  0 0 0"/>',
         "  </keyframe>",
         "</mujoco>",

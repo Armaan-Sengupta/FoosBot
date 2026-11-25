@@ -32,6 +32,7 @@ class AnnealedRewardConfig:
     # Unannealed regularization and anti-hack penalties
     alive: float = -0.0001
     oob_penalty: float = 0.25
+    timeout_penalty: float = 0.25
     stall_penalty: float = 0.005
     spin_spam_penalty: float = 0.002
     own_goal_penalty: float = 0.30
@@ -156,6 +157,11 @@ class AnnealedRewardEngine:
             oob_r = -abs(cfg.oob_penalty)
             reward += oob_r
             components["oob_penalty"] = oob_r
+
+        if events.timeout and not events.goal_home and not events.goal_away and not events.oob and cfg.timeout_penalty != 0.0:
+            to_r = -abs(cfg.timeout_penalty)
+            reward += to_r
+            components["timeout_penalty"] = to_r
 
         if events.ball_stalled and cfg.stall_penalty != 0.0:
             stall_r = -abs(cfg.stall_penalty)

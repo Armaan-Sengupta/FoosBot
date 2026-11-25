@@ -6,7 +6,7 @@
      Corners: 7 deg MJX-friendly primitive box wedges. -->
 <mujoco model="table_v2">
   <compiler angle="radian" coordinate="local" inertiafromgeom="true"/>
-  <option timestep="0.0005" gravity="0 0 -9.81" integrator="implicitfast" cone="pyramidal" ccd_iterations="50" viscosity="0.025"/>
+  <option timestep="0.0005" gravity="0 0 -9.81" integrator="implicitfast" cone="pyramidal" ccd_iterations="50" viscosity="0"/>
   <visual>
     <headlight ambient="0.5 0.5 0.5" diffuse="0.5 0.5 0.5" specular="0.4 0.4 0.4" active="1"/>
   </visual>
@@ -19,21 +19,21 @@
     <default class="spin">
       <joint type="hinge" axis="0 1 0" damping="0.04" armature="0.002" limited="false"/>
     </default>
-    <geom friction="0.15 0.002 0.0001" solref="0.006 0.12" solimp="0.9 0.95 0.001" condim="3"/>
+    <geom friction="0.4 0.0004 0.0004" solref="-2.5e+06 -1276.65" solimp="0.9 0.95 0.001" condim="3"/>
     <default class="wall">
-      <geom type="box" rgba="0.35 0.22 0.12 1" contype="1" conaffinity="1" friction="0.1 0.002 0.0001" solref="0.006 0.13" solimp="0.9 0.95 0.001" condim="3"/>
+      <geom type="box" rgba="0.35 0.22 0.12 1" contype="1" conaffinity="1" friction="0.25 0.0004 0.0003" solref="-2.5e+06 -429.599" solimp="0.9 0.95 0.001" condim="3"/>
     </default>
     <default class="player">
-      <geom type="capsule" size="0.012" rgba="0.15 0.35 0.85 1" friction="0.35 0.005 0.0002" contype="1" conaffinity="1" mass="0.032" solref="0.005 0.48" solimp="0.9 0.95 0.001" condim="3"/>
+      <geom type="capsule" size="0.012" rgba="0.15 0.35 0.85 1" friction="0.35 0.0008 0.0005" contype="1" conaffinity="1" mass="0.032" solref="-2.5e+06 -778.996" solimp="0.9 0.95 0.001" condim="3"/>
     </default>
     <default class="player_away">
-      <geom type="capsule" size="0.012" rgba="0.85 0.2 0.15 1" friction="0.35 0.005 0.0002" contype="1" conaffinity="1" mass="0.032" solref="0.005 0.48" solimp="0.9 0.95 0.001" condim="3"/>
+      <geom type="capsule" size="0.012" rgba="0.85 0.2 0.15 1" friction="0.35 0.0008 0.0005" contype="1" conaffinity="1" mass="0.032" solref="-2.5e+06 -778.996" solimp="0.9 0.95 0.001" condim="3"/>
     </default>
     <default class="foot">
-      <geom type="box" size="0.009 0.011 0.011" rgba="0.15 0.35 0.85 1" friction="0.35 0.005 0.0002" contype="1" conaffinity="1" mass="0.008" solref="0.005 0.48" solimp="0.9 0.95 0.001" condim="3"/>
+      <geom type="box" size="0.009 0.011 0.011" rgba="0.15 0.35 0.85 1" friction="0.35 0.0008 0.0005" contype="1" conaffinity="1" mass="0.008" solref="-2.5e+06 -778.996" solimp="0.9 0.95 0.001" condim="3"/>
     </default>
     <default class="foot_away">
-      <geom type="box" size="0.009 0.011 0.011" rgba="0.85 0.2 0.15 1" friction="0.35 0.005 0.0002" contype="1" conaffinity="1" mass="0.008" solref="0.005 0.48" solimp="0.9 0.95 0.001" condim="3"/>
+      <geom type="box" size="0.009 0.011 0.011" rgba="0.85 0.2 0.15 1" friction="0.35 0.0008 0.0005" contype="1" conaffinity="1" mass="0.008" solref="-2.5e+06 -778.996" solimp="0.9 0.95 0.001" condim="3"/>
     </default>
     <default class="rod">
       <geom type="cylinder" size="0.008" rgba="0.75 0.75 0.78 1" contype="0" conaffinity="0" mass="2"/>
@@ -49,25 +49,26 @@
     <camera name="top_angled" pos="0 -1.05 1.15" xyaxes="1 0 0 0 0.72 0.69"/>
 
     <!-- Playing surface; top at z=0. -->
-    <geom name="floor" type="box" size="0.6 0.34 0.02" pos="0 0 -0.02" material="field" friction="0.1 0.001 0.0001" solref="0.006 0.11" solimp="0.9 0.95 0.001" condim="3"/>
-    <geom name="goal_home_floor" type="box" size="0.05 0.1 0.01" pos="0.65 0 -0.01" material="field" friction="0.1 0.001 0.0001" solref="0.006 0.11" condim="3"/>
-    <geom name="goal_away_floor" type="box" size="0.05 0.1 0.01" pos="-0.65 0 -0.01" material="field" friction="0.1 0.001 0.0001" solref="0.006 0.11" condim="3"/>
+    <geom name="floor" type="box" size="0.6 0.34 0.02" pos="0 0 -0.02" material="field" friction="0.4 0.0004 0.0004" solref="-2.5e+06 -1276.65" solimp="0.9 0.95 0.001" condim="3"/>
+    <geom name="goal_home_floor" type="box" size="0.05 0.1 0.01" pos="0.65 0 -0.01" material="field" friction="0.4 0.0004 0.0004" solref="-2.5e+06 -1276.65" condim="3"/>
+    <geom name="goal_away_floor" type="box" size="0.05 0.1 0.01" pos="-0.65 0 -0.01" material="field" friction="0.4 0.0004 0.0004" solref="-2.5e+06 -1276.65" condim="3"/>
 
     <!-- Side and end cabinet walls. Inner faces at x=+/-0.60, y=+/-0.34. -->
-    <geom name="wall_pos_y" class="wall" size="0.65 0.025 0.11" pos="0 0.365 0.07"/>
-    <geom name="wall_neg_y" class="wall" size="0.65 0.025 0.11" pos="0 -0.365 0.07"/>
+    <geom name="wall_pos_y" class="wall" size="0.65 0.025 0.15" pos="0 0.365 0.11"/>
+    <geom name="wall_neg_y" class="wall" size="0.65 0.025 0.15" pos="0 -0.365 0.11"/>
     <geom name="end_pos_x_left" class="wall" size="0.025 0.12 0.095" pos="0.625 0.22 0.055"/>
     <geom name="end_pos_x_right" class="wall" size="0.025 0.12 0.095" pos="0.625 -0.22 0.055"/>
-    <geom name="end_pos_x_top" class="wall" size="0.025 0.34 0.015" pos="0.625 0 0.165"/>
+    <geom name="end_pos_x_top" class="wall" size="0.025 0.34 0.055" pos="0.625 0 0.205"/>
     <geom name="end_neg_x_left" class="wall" size="0.025 0.12 0.095" pos="-0.625 0.22 0.055"/>
     <geom name="end_neg_x_right" class="wall" size="0.025 0.12 0.095" pos="-0.625 -0.22 0.055"/>
-    <geom name="end_neg_x_top" class="wall" size="0.025 0.34 0.015" pos="-0.625 0 0.165"/>
+    <geom name="end_neg_x_top" class="wall" size="0.025 0.34 0.055" pos="-0.625 0 0.205"/>
+    <geom name="ceiling_lid" type="box" size="0.65 0.39 0.01" pos="0 0 0.27" rgba="0.8 0.9 1 0" friction="0.1 0.0001 0.0001" solref="-2.5e+06 -1276.65" solimp="0.9 0.95 0.001" condim="3"/>
 
     <!-- 7 deg tilted primitive box corner wedges (zero mesh dependencies, MJX-safe). -->
-    <geom name="ramp_nn" type="box" size="0.047000 0.085000 0.010000" pos="-0.555242 -0.295242 -0.004824" xyaxes="0.701836 0.701836 -0.121869 -0.707107 0.707107 0.000000" rgba="0.14 0.42 0.20 1" friction="0.1 0.001 0.0001" solref="0.006 0.12" solimp="0.9 0.95 0.001" condim="3"/>
-    <geom name="ramp_np" type="box" size="0.047000 0.085000 0.010000" pos="-0.555242 0.295242 -0.004824" xyaxes="0.701836 -0.701836 -0.121869 0.707107 0.707107 0.000000" rgba="0.14 0.42 0.20 1" friction="0.1 0.001 0.0001" solref="0.006 0.12" solimp="0.9 0.95 0.001" condim="3"/>
-    <geom name="ramp_pn" type="box" size="0.047000 0.085000 0.010000" pos="0.555242 -0.295242 -0.004824" xyaxes="-0.701836 0.701836 -0.121869 -0.707107 -0.707107 0.000000" rgba="0.14 0.42 0.20 1" friction="0.1 0.001 0.0001" solref="0.006 0.12" solimp="0.9 0.95 0.001" condim="3"/>
-    <geom name="ramp_pp" type="box" size="0.047000 0.085000 0.010000" pos="0.555242 0.295242 -0.004824" xyaxes="-0.701836 -0.701836 -0.121869 0.707107 -0.707107 0.000000" rgba="0.14 0.42 0.20 1" friction="0.1 0.001 0.0001" solref="0.006 0.12" solimp="0.9 0.95 0.001" condim="3"/>
+    <geom name="ramp_nn" type="box" size="0.047000 0.085000 0.010000" pos="-0.555242 -0.295242 -0.004824" xyaxes="0.701836 0.701836 -0.121869 -0.707107 0.707107 0.000000" rgba="0.14 0.42 0.20 1" friction="0.4 0.0004 0.0004" solref="-2.5e+06 -1276.65" solimp="0.9 0.95 0.001" condim="3"/>
+    <geom name="ramp_np" type="box" size="0.047000 0.085000 0.010000" pos="-0.555242 0.295242 -0.004824" xyaxes="0.701836 -0.701836 -0.121869 0.707107 0.707107 0.000000" rgba="0.14 0.42 0.20 1" friction="0.4 0.0004 0.0004" solref="-2.5e+06 -1276.65" solimp="0.9 0.95 0.001" condim="3"/>
+    <geom name="ramp_pn" type="box" size="0.047000 0.085000 0.010000" pos="0.555242 -0.295242 -0.004824" xyaxes="-0.701836 0.701836 -0.121869 -0.707107 -0.707107 0.000000" rgba="0.14 0.42 0.20 1" friction="0.4 0.0004 0.0004" solref="-2.5e+06 -1276.65" solimp="0.9 0.95 0.001" condim="3"/>
+    <geom name="ramp_pp" type="box" size="0.047000 0.085000 0.010000" pos="0.555242 0.295242 -0.004824" xyaxes="-0.701836 -0.701836 -0.121869 0.707107 -0.707107 0.000000" rgba="0.14 0.42 0.20 1" friction="0.4 0.0004 0.0004" solref="-2.5e+06 -1276.65" solimp="0.9 0.95 0.001" condim="3"/>
 
     <!-- Goal pocket enclosures and detection sites. -->
     <geom name="goal_home_back" class="wall" size="0.01 0.1 0.075" pos="0.71 0 0.075" rgba="0.2 0.2 0.25 0.4"/>
@@ -175,7 +176,7 @@
 
     <body name="ball" pos="0 0 0.018">
       <freejoint name="ball_free"/>
-      <geom name="ball_geom" type="sphere" size="0.018" mass="0.025" rgba="1 1 1 1" friction="0.12 0.002 0.0005" solref="0.006 0.1" solimp="0.9 0.95 0.001" condim="3"/>
+      <geom name="ball_geom" type="sphere" size="0.018" mass="0.025" rgba="1 1 1 1" friction="0.2 0.0003 0.0003" solref="-2.5e+06 -51.6241" solimp="0.9 0.95 0.001" condim="6"/>
       <site name="ball_site" pos="0 0 0" size="0.005" rgba="1 0 1 0.5"/>
     </body>
   </worldbody>
@@ -206,7 +207,7 @@
 
   <keyframe>
     <key name="kickoff"
-         qpos="0 0  0 0  0 0  0 0  0 0  0 0  0 0  0 0  0 0 0.35 1 0 0 0"
+         qpos="0 0  0 0  0 0  0 0  0 0  0 0  0 0  0 0  0 0 0.22 1 0 0 0"
          qvel="0 0  0 0  0 0  0 0  0 0  0 0  0 0  0 0  0 0.9 0  0 0 0"/>
   </keyframe>
 </mujoco>

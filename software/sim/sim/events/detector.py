@@ -27,6 +27,7 @@ class SimEvents:
     goal_home: bool = False
     goal_away: bool = False
     oob: bool = False
+    timeout: bool = False
     ball_stalled: bool = False
     spin_spam: bool = False
     touch_cooldown_active: bool = False
@@ -167,6 +168,7 @@ class EventDetector:
         home_goal: bool = False,
         away_goal: bool = False,
         oob: bool = False,
+        timeout: bool = False,
         controlled_rod_x: float | Sequence[float] | np.ndarray | None = None,
     ) -> SimEvents:
         """Process buffered contacts and kinematics for one control step."""
@@ -254,6 +256,7 @@ class EventDetector:
             goal_home=bool(home_goal),
             goal_away=bool(away_goal),
             oob=bool(oob),
+            timeout=bool(timeout),
             ball_stalled=ball_stalled,
             spin_spam=spin_spam,
             touch_cooldown_active=touch_cooldown_active,

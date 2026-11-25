@@ -91,7 +91,8 @@ class FoosballEnv(gym.Env):
         self,
         *,
         frame_skip: int = 20,
-        max_episode_steps: int = 1000,
+        max_episode_steps: int = 2000,
+        dead_ball_reserve_steps: int = 150,
         task: str = "B",
         constraint: str = "none",
         reset_mode: str = "random",
@@ -109,6 +110,7 @@ class FoosballEnv(gym.Env):
         touch: float | None = None,
         touch_forward: float | None = None,
         oob_penalty: float | None = None,
+        timeout_penalty: float | None = None,
         ball_progress: float | None = None,
         render_mode: str | None = None,
         model_path: str | Path | None = None,
@@ -117,6 +119,7 @@ class FoosballEnv(gym.Env):
         self.env_version = ENV_VERSION
         self.frame_skip = frame_skip
         self.max_episode_steps = max_episode_steps
+        self.dead_ball_reserve_steps = max(0, int(dead_ball_reserve_steps))
         task_norm = str(task).strip().upper()
         if task_norm not in ("A", "B", "C"):
             raise ValueError(f"task must be 'A', 'B', or 'C', got {task!r}")
@@ -255,6 +258,8 @@ class FoosballEnv(gym.Env):
                 v2_cfg.touch_forward = float(touch_forward)
             if oob_penalty is not None:
                 v2_cfg.oob_penalty = float(oob_penalty)
+            if timeout_penalty is not None:
+                v2_cfg.timeout_penalty = float(timeout_penalty)
             if ball_progress is not None:
                 v2_cfg.ball_progress = float(ball_progress)
             self.reward_engine: AnnealedRewardEngine | None = AnnealedRewardEngine(v2_cfg)
@@ -298,6 +303,8 @@ class FoosballEnv(gym.Env):
         self._away_policy = self._build_away_policy(self.away_policy_name)
         self._step_count = 0
         self._ep_touch_count = 0
+        self._dead_ball_steps = 0
+        self._ep_dead_reserves = 0
         self._viewer = None
         self._renderer: mujoco.Renderer | None = None
 
@@ -691,6 +698,8 @@ class FoosballEnv(gym.Env):
         mujoco.mj_forward(self.model, self.data)
         self._step_count = 0
         self._ep_touch_count = 0
+        self._dead_ball_steps = 0
+        self._ep_dead_reserves = 0
         self.constraint_tracker.reset()
         self.event_detector.reset()
         track_rod = self.control_rod or "fwd"
@@ -750,6 +759,41 @@ class FoosballEnv(gym.Env):
         away_goal = self._in_goal(ball, self._goal_away_pos, self._goal_away_size)
         oob = self._oob(ball)
 
+        if (
+            self.dead_ball_reserve_steps > 0
+            and self.control_rod is None
+            and not home_goal
+            and not away_goal
+            and not oob
+        ):
+            speed_xy = float(np.hypot(ball_vel[0], ball_vel[1]))
+            all_xs = [float(self.model.body_pos[bid][0]) for bid in self._rod_body_ids.values()]
+            min_dx = min((abs(float(ball[0]) - rx) for rx in all_xs), default=0.0)
+            if (speed_xy < 0.04 and min_dx > 0.045) or speed_xy < 0.02:
+                self._dead_ball_steps += 1
+            else:
+                self._dead_ball_steps = 0
+            if self._dead_ball_steps >= self.dead_ball_reserve_steps:
+                side = float(self.np_random.choice(np.array([-1.0, 1.0]))) if self.np_random is not None else 1.0
+                rx = self._uniform(-0.03, 0.03) if self.np_random is not None else 0.0
+                rvx = self._uniform(-0.15, 0.15) if self.np_random is not None else 0.0
+                rvy = self._uniform(0.7, 1.0) if self.np_random is not None else 0.85
+                ball_r = float(self.model.geom_size[self._ball_geom_id][0])
+                self.data.qpos[self._ball_qadr : self._ball_qadr + 3] = [rx, side * 0.26, ball_r]
+                self.data.qpos[self._ball_qadr + 3 : self._ball_qadr + 7] = [1.0, 0.0, 0.0, 0.0]
+                self.data.qvel[self._ball_vadr : self._ball_vadr + 6] = [rvx, -side * rvy, 0.0, 0.0, 0.0, 0.0]
+                mujoco.mj_forward(self.model, self.data)
+                ball = self._ball_pos()
+                ball_vel = self._ball_vel()
+                self._dead_ball_steps = 0
+                self._ep_dead_reserves += 1
+        else:
+            self._dead_ball_steps = 0
+
+        is_timeout = bool(
+            self._step_count >= self.max_episode_steps and not home_goal and not away_goal and not oob
+        )
+
         constraint_eval = (
             self.constraint_tracker.evaluate_home_goal()
             if home_goal
@@ -784,6 +828,7 @@ class FoosballEnv(gym.Env):
             home_goal=home_goal,
             away_goal=away_goal,
             oob=oob,
+            timeout=is_timeout,
             controlled_rod_x=controlled_rod_x,
         )
         anneal_scale = self.reward_engine.shaping_scale if self.reward_engine is not None else 1.0
@@ -798,6 +843,7 @@ class FoosballEnv(gym.Env):
             # Per-step contact flag for shaping / diagnose; cumulative for Monitor.
             "touched": float(self._ep_touch_count > 0),
             "touch_count": float(self._ep_touch_count),
+            "dead_ball_reserves": float(self._ep_dead_reserves),
             "anneal_scale": float(anneal_scale),
             "control_rod": self.control_rod,
             "obs_mode": self.obs_mode,

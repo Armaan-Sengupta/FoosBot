@@ -22,7 +22,7 @@ MODEL_PATHS: dict[str, Path] = {
     "v1": MODELS_DIR / "table_v1.xml",
     "single_rod": MODELS_DIR / "table_single_rod.xml",
 }
-DROP_Z = 0.35
+DROP_Z = 0.22
 KEY_ENTER = 257  # GLFW_KEY_ENTER (unbound in MuJoCo Simulate)
 KEY_KP_ENTER = 335  # GLFW_KEY_KP_ENTER
 KEY_SPACE = ord(" ")

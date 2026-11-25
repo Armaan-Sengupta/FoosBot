@@ -69,6 +69,14 @@ def run_tournament(n_episodes: int = 20, out_prefix: Path = SIM_ROOT / "runs" / 
         ("R2_Macro_med", "sb3", "runs/round2_cpu_macro/r2_macro_vs_med/best_model.zip", {"_mode": "macro", "decision_skip": 10}),
         ("R2_Macro_hard", "sb3", "runs/round2_cpu_macro/r2_macro_vs_hard/best_model.zip", {"_mode": "macro", "decision_skip": 10}),
         ("R2_Macro_hard_dr", "sb3", "runs/round2_cpu_macro/r2_macro_hard_dr/best_model.zip", {"_mode": "macro", "decision_skip": 10}),
+        ("R3_BC_v21_vel", "npz", "runs/round3_bc/bc_classical_hard_v21.npz", {"_mode": "vel"}),
+        ("R3_GPU0_bc_ppo", "npz", "runs/round3_gpu0/r3_vel_bc_ppo_vs_hard/best_policy.npz", {"_mode": "vel"}),
+        ("R3_GPU0_sp_dr", "npz", "runs/round3_gpu0/r3_vel_bc_selfplay_dr/best_policy.npz", {"_mode": "vel"}),
+        ("R3_GPU1_sp_direct", "npz", "runs/round3_gpu1/r3_vel_bc_selfplay_direct/best_policy.npz", {"_mode": "vel"}),
+        ("R3_GPU1_sp_dr2", "npz", "runs/round3_gpu1/r3_vel_bc_selfplay_dr2/best_policy.npz", {"_mode": "vel"}),
+        ("R3_Macro_med", "sb3", "runs/round3_cpu_macro/r3_macro_vs_med/best_model.zip", {"_mode": "macro", "decision_skip": 10}),
+        ("R3_Macro_hard", "sb3", "runs/round3_cpu_macro/r3_macro_vs_hard/best_model.zip", {"_mode": "macro", "decision_skip": 10}),
+        ("R3_Macro_hard_dr", "sb3", "runs/round3_cpu_macro/r3_macro_hard_dr/best_model.zip", {"_mode": "macro", "decision_skip": 10}),
     ]
 
     full_results: list[dict[str, Any]] = []

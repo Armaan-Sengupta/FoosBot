@@ -57,7 +57,8 @@ class MJXEnvConfig:
     action_mode: str = "pos_pd"  # "vel" | "pos_pd" | "hybrid"
     reset_mode: str = "random"  # "random" | "rod_targeted" | "goalie_shots"
     frame_skip: int = 20
-    max_episode_steps: int = 1000
+    max_episode_steps: int = 2000
+    dead_ball_reserve_steps: int = 150
     v_slide_max: float = 1.5
     w_spin_max: float = 40.0
     domain_rand: bool = False
@@ -88,6 +89,7 @@ class MJXEnvConfig:
     pass_completed: float = 0.05
     alive: float = -0.0001
     oob_penalty: float = 0.25
+    timeout_penalty: float = 0.25
     stall_penalty: float = 0.005
     spin_spam_penalty: float = 0.002
     own_goal_penalty: float = 0.30
@@ -143,6 +145,7 @@ class MJXEnvState(NamedTuple):
     away_strike_phase: jax.Array  # shape (4,)
     away_cock_steps: jax.Array  # shape (4,)
     ctrl_scale: jax.Array  # shape (2,) slide_scale, spin_scale
+    dead_ball_steps: jax.Array
 
 
 def wrap_pi_jax(x: jax.Array) -> jax.Array:
@@ -427,6 +430,13 @@ class MJXFoosballEnv:
         self._home_valid = jnp.asarray(home_valid, dtype=bool)
         self._home_slide_lims = jnp.asarray(home_slide_lims, dtype=jnp.float32)
         self._home_rod_xs = jnp.asarray(home_rod_xs, dtype=jnp.float32)
+        all_rod_xs_list: list[float] = []
+        for team in ("home", "away"):
+            for rod in ROD_NAMES:
+                bid = mujoco.mj_name2id(mj_model, mujoco.mjtObj.mjOBJ_BODY, f"{team}_{rod}_rod")
+                if bid >= 0:
+                    all_rod_xs_list.append(float(mj_model.body_pos[bid][0]))
+        self._all_rod_xs = jnp.asarray(all_rod_xs_list or list(DEFAULT_ROD_XS_ARR), dtype=jnp.float32)
 
         self._away_sq = jnp.asarray(away_sq, dtype=jnp.int32)
         self._away_rq = jnp.asarray(away_rq, dtype=jnp.int32)
@@ -679,6 +689,7 @@ class MJXFoosballEnv:
             away_strike_phase=jnp.zeros((4,), dtype=jnp.int32),
             away_cock_steps=jnp.zeros((4,), dtype=jnp.int32),
             ctrl_scale=ctrl_scale,
+            dead_ball_steps=jnp.int32(0),
         )
         obs = self.get_obs(data, k_obs)
         return state, obs
@@ -817,6 +828,41 @@ class MJXFoosballEnv:
             | (ball_p[2] > 0.35)
         )
 
+        # ITSF dead-ball auto-reserve when stranded in unreachable gaps
+        k_res, k_reset, k_obs, k_next = jax.random.split(state.rng, 4)
+        if self.cfg.dead_ball_reserve_steps > 0 and self.control_rod_idx < 0:
+            speed_xy = jnp.hypot(ball_v[0], ball_v[1])
+            min_dx = jnp.min(jnp.abs(ball_p[0] - self._all_rod_xs))
+            is_dead = (~home_goal) & (~away_goal) & (~oob) & (((speed_xy < 0.04) & (min_dx > 0.045)) | (speed_xy < 0.02))
+            dead_ball_steps = jnp.where(is_dead, state.dead_ball_steps + 1, 0)
+            do_reserve = dead_ball_steps >= self.cfg.dead_ball_reserve_steps
+
+            def _do_reserve(d: mjx.Data) -> mjx.Data:
+                k1, k2, k3, k4 = jax.random.split(k_res, 4)
+                side = jnp.where(jax.random.uniform(k1, ()) < 0.5, -1.0, 1.0)
+                rx = jax.random.uniform(k2, (), minval=-0.03, maxval=0.03)
+                rvx = jax.random.uniform(k3, (), minval=-0.15, maxval=0.15)
+                rvy = jax.random.uniform(k4, (), minval=0.7, maxval=1.0)
+                qp = d.qpos.at[self._ball_qadr : self._ball_qadr + 3].set(
+                    jnp.array([rx, side * 0.26, self._ball_r], dtype=jnp.float32)
+                )
+                qp = qp.at[self._ball_qadr + 3 : self._ball_qadr + 7].set(
+                    jnp.array([1.0, 0.0, 0.0, 0.0], dtype=jnp.float32)
+                )
+                qv = d.qvel.at[self._ball_vadr : self._ball_vadr + 6].set(
+                    jnp.array([rvx, -side * rvy, 0.0, 0.0, 0.0, 0.0], dtype=jnp.float32)
+                )
+                return mjx.forward(self.mjx_model, d.replace(qpos=qp, qvel=qv))
+
+            data_next = jax.lax.cond(do_reserve, _do_reserve, lambda d: d, data_next)
+            dead_ball_steps = jnp.where(do_reserve, jnp.int32(0), dead_ball_steps)
+            ball_p = data_next.xpos[self._ball_body_id]
+            ball_v = data_next.qvel[self._ball_vadr : self._ball_vadr + 3]
+        else:
+            dead_ball_steps = jnp.int32(0)
+
+        is_timeout = (step_count >= self.cfg.max_episode_steps) & (~home_goal) & (~away_goal) & (~oob)
+
         # EventDetector parity logic
         # Find touched rod (if any)
         any_rod_idx = jnp.argmax(rod_hits)
@@ -891,6 +937,7 @@ class MJXFoosballEnv:
         r_goal_h = jnp.where(home_goal, self.cfg.goal_home, 0.0)
         r_goal_a = jnp.where(away_goal, self.cfg.goal_away, 0.0)
         r_oob = jnp.where(oob, -abs(self.cfg.oob_penalty), 0.0)
+        r_timeout = jnp.where(is_timeout, -abs(self.cfg.timeout_penalty), 0.0)
         r_stall = jnp.where(ball_stalled, -abs(self.cfg.stall_penalty), 0.0)
         r_spam = jnp.where(spin_spam, -abs(self.cfg.spin_spam_penalty), 0.0)
         r_own = jnp.where(own_goal, -abs(self.cfg.own_goal_penalty), 0.0)
@@ -907,6 +954,7 @@ class MJXFoosballEnv:
             + r_goal_a
             + self.cfg.alive
             + r_oob
+            + r_timeout
             + r_stall
             + r_spam
             + r_own
@@ -925,8 +973,6 @@ class MJXFoosballEnv:
         ep_pass_completed = state.ep_pass_completed + jnp.int32(pass_completed)
         ep_own_goal = state.ep_own_goal + jnp.int32(own_goal)
         ep_spin_spam = state.ep_spin_spam + jnp.int32(spin_spam & (~state.prev_spin_spam))
-
-        k_reset, k_obs, k_next = jax.random.split(state.rng, 3)
 
         running_state = MJXEnvState(
             data=data_next,
@@ -959,6 +1005,7 @@ class MJXFoosballEnv:
                 state.away_cock_steps if new_away_cock_steps is None else new_away_cock_steps
             ),
             ctrl_scale=state.ctrl_scale,
+            dead_ball_steps=dead_ball_steps,
         )
 
         # Auto-reset branch for terminated/truncated environments

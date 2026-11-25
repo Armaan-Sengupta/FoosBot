@@ -3,6 +3,15 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import math
+
+
+def direct_solref(stiffness: float, restitution: float) -> tuple[float, float]:
+    """Return MuJoCo direct-parameter solref (-k, -b) for a target COR."""
+    e = min(max(float(restitution), 1e-4), 0.999)
+    zeta = -math.log(e) / math.sqrt(math.pi**2 + math.log(e) ** 2)
+    damping = 2.0 * zeta * math.sqrt(float(stiffness))
+    return (-float(stiffness), -float(damping))
 
 
 @dataclass(frozen=True)
@@ -55,7 +64,7 @@ class TableSpec:
 
     # Cabinet walls (inner faces remain at +/-half_x, +/-half_y)
     wall_thickness: float = 0.050
-    wall_height: float = 0.16
+    wall_height: float = 0.24
 
     # Goal pocket geometry
     goal_width: float = 0.20
@@ -167,35 +176,61 @@ class TableSpec:
 class PhysicsConfig:
     """MuJoCo solver, contact tuning, and Capstone actuator parameters."""
 
-    # Solver & integration (MJX-friendly pyramidal cone, condim=3)
+    # Solver & integration (MJX-friendly pyramidal cone, ball_condim=6 for rolling friction)
     timestep: float = 0.0005
     gravity: tuple[float, float, float] = (0.0, 0.0, -9.81)
     integrator: str = "implicitfast"
     cone: str = "pyramidal"
     ccd_iterations: int = 50
     condim: int = 3
-    # Mild air/surface viscous damping provides smooth rolling deceleration under condim=3
-    viscosity: float = 0.025
+    ball_condim: int = 6
+    viscosity: float = 0.0
 
-    # Contact impedance & solver reference (timeconst >= 8 * dt prevents energy injection)
-    default_friction: tuple[float, float, float] = (0.15, 0.002, 0.0001)
-    default_solref: tuple[float, float] = (0.006, 0.12)
+    # Calibrated direct solref (-stiffness, -damping)
+    contact_stiffness: float = 2.5e6
+    ball_restitution: float = 0.95
+    floor_restitution: float = 0.25
+    ramp_restitution: float = 0.25
+    wall_restitution: float = 0.65
+    player_restitution: float = 0.45
+
     default_solimp: tuple[float, float, float] = (0.9, 0.95, 0.001)
 
-    floor_friction: tuple[float, float, float] = (0.10, 0.001, 0.0001)
-    floor_solref: tuple[float, float] = (0.006, 0.11)
+    # Friction triplets (sliding, torsional, rolling)
+    default_friction: tuple[float, float, float] = (0.40, 0.0004, 0.0004)
+    floor_friction: tuple[float, float, float] = (0.40, 0.0004, 0.0004)
+    ramp_friction: tuple[float, float, float] = (0.40, 0.0004, 0.0004)
+    wall_friction: tuple[float, float, float] = (0.25, 0.0004, 0.0003)
+    player_friction: tuple[float, float, float] = (0.35, 0.0008, 0.0005)
+    ball_friction: tuple[float, float, float] = (0.20, 0.0003, 0.0003)
 
-    ramp_friction: tuple[float, float, float] = (0.10, 0.001, 0.0001)
-    ramp_solref: tuple[float, float] = (0.006, 0.12)
+    def solref_for(self, restitution: float) -> tuple[float, float]:
+        """Direct solref for ``restitution`` at this config's contact stiffness."""
+        return direct_solref(self.contact_stiffness, restitution)
 
-    wall_friction: tuple[float, float, float] = (0.10, 0.002, 0.0001)
-    wall_solref: tuple[float, float] = (0.006, 0.13)
+    @property
+    def default_solref(self) -> tuple[float, float]:
+        return self.solref_for(self.floor_restitution)
 
-    player_friction: tuple[float, float, float] = (0.35, 0.005, 0.0002)
-    player_solref: tuple[float, float] = (0.005, 0.48)
+    @property
+    def floor_solref(self) -> tuple[float, float]:
+        return self.solref_for(self.floor_restitution)
 
-    ball_friction: tuple[float, float, float] = (0.12, 0.002, 0.0005)
-    ball_solref: tuple[float, float, float] = (0.006, 0.10)
+    @property
+    def ramp_solref(self) -> tuple[float, float]:
+        return self.solref_for(self.ramp_restitution)
+
+    @property
+    def wall_solref(self) -> tuple[float, float]:
+        return self.solref_for(self.wall_restitution)
+
+    @property
+    def player_solref(self) -> tuple[float, float]:
+        return self.solref_for(self.player_restitution)
+
+    @property
+    def ball_solref(self) -> tuple[float, float]:
+        return self.solref_for(self.ball_restitution)
 
     # Joint dynamics
     joint_damping: float = 0.05
