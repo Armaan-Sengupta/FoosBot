@@ -27,3 +27,12 @@ checkpoints/
 *.mp4
 *.mov
 *.zip
+
+# SolidWorks lock files (written while a document is open, e.g. ~$Part.SLDPRT)
+# and backup / auto-recovery copies. Extensions are matched case-insensitively.
+~$*.[sS][lL][dD][pP][rR][tT]
+~$*.[sS][lL][dD][aA][sS][mM]
+~$*.[sS][lL][dD][dD][rR][wW]
+~$*.[sS][lL][dD]
+*.[bB][aA][kK]
+*.[sS][wW][bB][aA][kK]
