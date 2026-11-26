@@ -77,6 +77,10 @@ def run_tournament(n_episodes: int = 20, out_prefix: Path = SIM_ROOT / "runs" / 
         ("R3_Macro_med", "sb3", "runs/round3_cpu_macro/r3_macro_vs_med/best_model.zip", {"_mode": "macro", "decision_skip": 10}),
         ("R3_Macro_hard", "sb3", "runs/round3_cpu_macro/r3_macro_vs_hard/best_model.zip", {"_mode": "macro", "decision_skip": 10}),
         ("R3_Macro_hard_dr", "sb3", "runs/round3_cpu_macro/r3_macro_hard_dr/best_model.zip", {"_mode": "macro", "decision_skip": 10}),
+        ("R4_GPU0_vel_peak", "npz", "runs/round4_gpu0/r4_vel_sp_peak/best_policy.npz", {"_mode": "vel"}),
+        ("R4_GPU1_vel_dr", "npz", "runs/round4_gpu1/r4_vel_sp_gentle_dr/best_policy.npz", {"_mode": "vel"}),
+        ("R4_Macro_20hz", "sb3", "runs/round4_cpu_macro/r4_macro_20hz_mixed/best_model.zip", {"_mode": "macro", "decision_skip": 5, "skills": ["defend", "block_lane", "clear", "pass_to", "shoot", "shoot_soft", "catch", "lift"]}),
+        ("R4_Macro_20hz_dr", "sb3", "runs/round4_cpu_macro/r4_macro_20hz_mixed_dr/best_model.zip", {"_mode": "macro", "decision_skip": 5, "skills": ["defend", "block_lane", "clear", "pass_to", "shoot", "shoot_soft", "catch", "lift"]}),
     ]
 
     full_results: list[dict[str, Any]] = []
@@ -91,7 +95,15 @@ def run_tournament(n_episodes: int = 20, out_prefix: Path = SIM_ROOT / "runs" / 
                 adp,
                 oadp,
                 lambda m=mode, kw=akw: wrap_action_mode(
-                    FoosballEnv(task="B", obs_mode="full", reset_mode="random", away_policy="zero"),
+                    FoosballEnv(
+                        task="B",
+                        obs_mode="full",
+                        reset_mode="random",
+                        away_policy="zero",
+                        max_episode_steps=4000,
+                        dead_ball_reserve_steps=150,
+                        oob_fault_loss=True,
+                    ),
                     mode=m,
                     **kw,
                 ),
@@ -117,7 +129,9 @@ def run_tournament(n_episodes: int = 20, out_prefix: Path = SIM_ROOT / "runs" / 
         cols = [f"`{e['name']}`", f"`{e['mode']}`"]
         for k in ("scripted", "classical_easy", "classical_medium", "classical_hard"):
             m = e["matchups"][k]
-            cols.append(f"{m['home_goals']}-{m['away_goals']} ({m['draws']}D, {m['home_win_rate']:.0%})")
+            w = m.get("home_wins", m["home_goals"])
+            l = m.get("away_wins", m["away_goals"])
+            cols.append(f"{w}-{l} ({m['draws']}D, oobH={m.get('oob_home_faults',0)}, oobA={m.get('oob_away_faults',0)}, {m['home_win_rate']:.0%})")
         lines.append("| " + " | ".join(cols) + " |")
     md_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
     return {"full_table": full_results}

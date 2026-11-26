@@ -57,7 +57,7 @@ class MJXEnvConfig:
     action_mode: str = "pos_pd"  # "vel" | "pos_pd" | "hybrid"
     reset_mode: str = "random"  # "random" | "rod_targeted" | "goalie_shots"
     frame_skip: int = 20
-    max_episode_steps: int = 2000
+    max_episode_steps: int = 3000
     dead_ball_reserve_steps: int = 150
     v_slide_max: float = 1.5
     w_spin_max: float = 40.0
@@ -88,8 +88,9 @@ class MJXEnvConfig:
     save_block: float = 0.15
     pass_completed: float = 0.05
     alive: float = -0.0001
+    oob_fault_loss: bool = True
     oob_penalty: float = 0.25
-    timeout_penalty: float = 0.25
+    timeout_penalty: float = 0.50
     stall_penalty: float = 0.005
     spin_spam_penalty: float = 0.002
     own_goal_penalty: float = 0.30
@@ -934,9 +935,19 @@ class MJXFoosballEnv:
         r_save = jnp.where(save_block, scale * self.cfg.save_block, 0.0)
         r_pass = jnp.where(pass_completed, scale * self.cfg.pass_completed, 0.0)
 
+        oob_home_fault = oob & (new_last_team == 1)
+        oob_away_fault = oob & (new_last_team == 2)
+
         r_goal_h = jnp.where(home_goal, self.cfg.goal_home, 0.0)
         r_goal_a = jnp.where(away_goal, self.cfg.goal_away, 0.0)
-        r_oob = jnp.where(oob, -abs(self.cfg.oob_penalty), 0.0)
+        if self.cfg.oob_fault_loss:
+            r_oob = jnp.where(
+                oob_home_fault,
+                self.cfg.goal_away,
+                jnp.where(oob_away_fault, self.cfg.goal_home, jnp.where(oob, -abs(self.cfg.oob_penalty), 0.0)),
+            )
+        else:
+            r_oob = jnp.where(oob, -abs(self.cfg.oob_penalty), 0.0)
         r_timeout = jnp.where(is_timeout, -abs(self.cfg.timeout_penalty), 0.0)
         r_stall = jnp.where(ball_stalled, -abs(self.cfg.stall_penalty), 0.0)
         r_spam = jnp.where(spin_spam, -abs(self.cfg.spin_spam_penalty), 0.0)
@@ -960,8 +971,8 @@ class MJXFoosballEnv:
             + r_own
         ).astype(jnp.float32)
 
-        terminated = home_goal | away_goal
-        truncated = (step_count >= self.cfg.max_episode_steps) | oob
+        terminated = home_goal | away_goal | oob
+        truncated = (step_count >= self.cfg.max_episode_steps) & (~terminated)
         done = terminated | truncated
 
         ep_return = state.ep_return + reward
@@ -1020,6 +1031,8 @@ class MJXFoosballEnv:
             "home_goal": home_goal.astype(jnp.float32),
             "away_goal": away_goal.astype(jnp.float32),
             "oob": oob.astype(jnp.float32),
+            "oob_home_fault": oob_home_fault.astype(jnp.float32),
+            "oob_away_fault": oob_away_fault.astype(jnp.float32),
             "ep_return": ep_return,
             "ep_len": step_count.astype(jnp.float32),
             "touched": (ep_touch_count > 0).astype(jnp.float32),

@@ -27,6 +27,7 @@ class SimEvents:
     goal_home: bool = False
     goal_away: bool = False
     oob: bool = False
+    oob_fault_team: str | None = None
     timeout: bool = False
     ball_stalled: bool = False
     spin_spam: bool = False
@@ -227,6 +228,7 @@ class EventDetector:
             and self._is_save_block(vel)
         )
         own_goal = bool(away_goal and self._last_team_touch == "home")
+        oob_fault_team = self._last_team_touch if oob else None
 
         speed = float(np.linalg.norm(vel))
         if speed < self.stall_speed_threshold:
@@ -256,6 +258,7 @@ class EventDetector:
             goal_home=bool(home_goal),
             goal_away=bool(away_goal),
             oob=bool(oob),
+            oob_fault_team=oob_fault_team,
             timeout=bool(timeout),
             ball_stalled=ball_stalled,
             spin_spam=spin_spam,

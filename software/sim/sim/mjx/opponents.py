@@ -109,7 +109,7 @@ def classical_lite_opponent(
     elif diff in ("med", "medium"):
         kp_phys, kd_phys, power, max_bounces, use_lift = 9.6, 0.50, 0.55, 1, False
     elif diff == "hard":
-        kp_phys, kd_phys, power, max_bounces, use_lift = 13.5, 0.55, 0.68, 4, True
+        kp_phys, kd_phys, power, max_bounces, use_lift = 13.5, 0.55, 0.78, 4, True
     else:
         raise ValueError(f"Unknown classical_lite difficulty {difficulty!r}")
 
@@ -170,7 +170,18 @@ def classical_lite_opponent(
         in_strike_win = (rel_x >= -0.03) & (rel_x <= 0.06)
         approaching_front = (rel_x > 0.06) & (rel_x <= 0.20)
 
-        aim_off = jnp.where(r_idx >= 2, jnp.clip((by - open_goal_y) * 0.025, -0.008, 0.008), 0.0)
+        # GK/DEF overlap coverage in defensive third for hard tier
+        if r_idx == 1 and diff == "hard":
+            gk_s = slides[..., 0]
+            defend_y = jnp.where(
+                bx < -0.15,
+                jnp.clip(defend_y - 0.5 * gk_s, -0.322, 0.322),
+                defend_y,
+            )
+
+        aim_scale = 0.04 if diff == "hard" else 0.025
+        aim_cap = 0.014 if diff == "hard" else 0.008
+        aim_off = jnp.where(r_idx >= 2, jnp.clip((by - open_goal_y) * aim_scale, -aim_cap, aim_cap), 0.0)
         desired_y = jnp.where(
             in_strike_win | approaching_front,
             jnp.clip(by + aim_off, -0.322, 0.322),
@@ -186,7 +197,8 @@ def classical_lite_opponent(
 
         # Spin logic: never back-kick when rel_x < -0.03 or foot already swung ahead
         foot_ahead = (sp < -0.18)
-        whip_ready = in_strike_win & (lat_err <= 0.035) & (~foot_ahead)
+        lat_cap = 0.042 if diff == "hard" else 0.035
+        whip_ready = in_strike_win & (lat_err <= lat_cap) & (~foot_ahead)
         re_cock_sweep = in_strike_win & foot_ahead
         cock_cmd = _hold_spin_jax(jnp.where(in_strike_win, 0.65, 0.55), sp, wv, max_cmd=0.85)
         defend_spin_cmd = _hold_spin_jax(0.28, sp, wv, max_cmd=0.60)

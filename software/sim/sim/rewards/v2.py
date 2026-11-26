@@ -31,8 +31,9 @@ class AnnealedRewardConfig:
 
     # Unannealed regularization and anti-hack penalties
     alive: float = -0.0001
+    oob_fault_loss: bool = True
     oob_penalty: float = 0.25
-    timeout_penalty: float = 0.25
+    timeout_penalty: float = 0.50
     stall_penalty: float = 0.005
     spin_spam_penalty: float = 0.002
     own_goal_penalty: float = 0.30
@@ -153,10 +154,19 @@ class AnnealedRewardEngine:
             reward += cfg.alive
             components["alive"] = cfg.alive
 
-        if events.oob and cfg.oob_penalty != 0.0:
-            oob_r = -abs(cfg.oob_penalty)
-            reward += oob_r
-            components["oob_penalty"] = oob_r
+        if events.oob:
+            if cfg.oob_fault_loss and events.oob_fault_team == "home":
+                oob_r = float(cfg.goal_away)
+                reward += oob_r
+                components["oob_loss"] = oob_r
+            elif cfg.oob_fault_loss and events.oob_fault_team == "away":
+                oob_r = float(cfg.goal_home)
+                reward += oob_r
+                components["oob_win"] = oob_r
+            elif cfg.oob_penalty != 0.0:
+                oob_r = -abs(cfg.oob_penalty)
+                reward += oob_r
+                components["oob_penalty"] = oob_r
 
         if events.timeout and not events.goal_home and not events.goal_away and not events.oob and cfg.timeout_penalty != 0.0:
             to_r = -abs(cfg.timeout_penalty)

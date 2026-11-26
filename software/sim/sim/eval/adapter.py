@@ -256,6 +256,8 @@ def evaluate_matchup(
     home_goals = 0
     away_goals = 0
     oob_count = 0
+    oob_home_faults = 0
+    oob_away_faults = 0
     step_counts: list[int] = []
     episode_rewards: list[float] = []
 
@@ -281,22 +283,32 @@ def evaluate_matchup(
             h_goal = bool(last_info.get("home_goal", False))
             a_goal = bool(last_info.get("away_goal", False))
             ep_oob = bool(last_info.get("oob", False))
+            ep_oob_h = bool(last_info.get("oob_home_fault", False))
+            ep_oob_a = bool(last_info.get("oob_away_fault", False))
             home_goals += int(h_goal)
             away_goals += int(a_goal)
             oob_count += int(ep_oob)
+            oob_home_faults += int(ep_oob_h)
+            oob_away_faults += int(ep_oob_a)
             step_counts.append(steps)
             episode_rewards.append(ep_reward)
     finally:
         env.close()
 
-    draws = n_eps - home_goals - away_goals
+    home_wins = home_goals + oob_away_faults
+    away_wins = away_goals + oob_home_faults
+    draws = n_eps - home_wins - away_wins
     return {
         "n_episodes": n_eps,
         "home_goals": home_goals,
         "away_goals": away_goals,
+        "home_wins": home_wins,
+        "away_wins": away_wins,
         "draws": draws,
         "oob": oob_count,
+        "oob_home_faults": oob_home_faults,
+        "oob_away_faults": oob_away_faults,
         "mean_steps": float(np.mean(step_counts)),
         "mean_reward": float(np.mean(episode_rewards)),
-        "home_win_rate": float(home_goals / n_eps),
+        "home_win_rate": float(home_wins / n_eps),
     }

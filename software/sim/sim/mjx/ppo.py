@@ -282,6 +282,7 @@ def _run_cpu_eval(
                 reset_mode=reset_mode,
                 away_policy="zero",
                 domain_rand=False,
+                oob_fault_loss=env_cfg.oob_fault_loss,
             )
             return wrap_action_mode(base, mode=env_cfg.action_mode)
 
@@ -310,6 +311,9 @@ def _run_cpu_eval(
             reset_mode="random",
             away_policy="zero",
             domain_rand=False,
+            max_episode_steps=4000,
+            dead_ball_reserve_steps=env_cfg.dead_ball_reserve_steps,
+            oob_fault_loss=env_cfg.oob_fault_loss,
         )
         return wrap_action_mode(base, mode=env_cfg.action_mode)
 
@@ -324,15 +328,17 @@ def _run_cpu_eval(
     vs_med = evaluate_matchup(adapter, CallablePolicyAdapter(c_med), _make_full, n_episodes=n_episodes, base_seed=300)
     vs_hard = evaluate_matchup(adapter, CallablePolicyAdapter(c_hard), _make_full, n_episodes=n_episodes, base_seed=400)
 
-    gd_hard = (vs_hard["home_goals"] - vs_hard["away_goals"]) / max(1, vs_hard["n_episodes"])
-    gd_med = (vs_med["home_goals"] - vs_med["away_goals"]) / max(1, vs_med["n_episodes"])
+    gd_hard = (vs_hard["home_wins"] - vs_hard["away_wins"]) / max(1, vs_hard["n_episodes"])
+    gd_med = (vs_med["home_wins"] - vs_med["away_wins"]) / max(1, vs_med["n_episodes"])
+    gd_scr = (vs_scr["home_wins"] - vs_scr["away_wins"]) / max(1, vs_scr["n_episodes"])
     metrics = {
         "cpu_eval/vs_scripted_win_rate": float(vs_scr["home_win_rate"]),
-        "cpu_eval/vs_scripted_goal_diff": float((vs_scr["home_goals"] - vs_scr["away_goals"]) / max(1, vs_scr["n_episodes"])),
+        "cpu_eval/vs_scripted_goal_diff": float(gd_scr),
         "cpu_eval/vs_classical_med_win_rate": float(vs_med["home_win_rate"]),
         "cpu_eval/vs_classical_med_goal_diff": float(gd_med),
         "cpu_eval/vs_classical_hard_win_rate": float(vs_hard["home_win_rate"]),
         "cpu_eval/vs_classical_hard_goal_diff": float(gd_hard),
+        "cpu_eval/vs_classical_hard_oob_h": float(vs_hard["oob_home_faults"] / max(1, vs_hard["n_episodes"])),
     }
     score = 0.5 * float(vs_hard["home_win_rate"]) + 0.3 * float(vs_med["home_win_rate"]) + 0.2 * float(vs_scr["home_win_rate"]) + 0.1 * gd_hard
     return metrics, score
@@ -630,6 +636,8 @@ def train_mjx_ppo(
             "home_goal_rate": _ep_mean("home_goal"),
             "away_goal_rate": _ep_mean("away_goal"),
             "oob_rate": _ep_mean("oob"),
+            "oob_home_fault_rate": _ep_mean("oob_home_fault"),
+            "oob_away_fault_rate": _ep_mean("oob_away_fault"),
             "touched_rate": _ep_mean("touched"),
             "save_block_rate": _ep_mean("save_block"),
             "shot_on_target_rate": _ep_mean("shot_on_target"),
@@ -779,6 +787,8 @@ def train_mjx_ppo(
                         "home_goal_rate",
                         "away_goal_rate",
                         "oob_rate",
+                        "oob_home_fault_rate",
+                        "oob_away_fault_rate",
                         "touched_rate",
                         "save_block_rate",
                         "shot_on_target_rate",
@@ -802,7 +812,7 @@ def train_mjx_ppo(
                     f"[MJX] step={completed_steps:,}/{ppo_cfg.total_timesteps:,} "
                     f"| sps={sps:,.0f} | opp={opp_name_eff} | anneal={progress:.2f} "
                     f"| ret={s['ep_return']:+.3f} | gH={s['home_goal_rate']:.2f} "
-                    f"| gA={s['away_goal_rate']:.2f} | spam={s['spin_spam_rate']:.2f} "
+                    f"| gA={s['away_goal_rate']:.2f} | oobH={s['oob_home_fault_rate']:.2f} | spam={s['spin_spam_rate']:.2f} "
                     f"| kl={s['approx_kl']:.4f}",
                     flush=True,
                 )

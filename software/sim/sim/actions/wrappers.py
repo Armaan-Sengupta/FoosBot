@@ -46,6 +46,7 @@ _STRIKE_SKILL_PARAMS: dict[str, tuple[float, float]] = {
     "clear": (1.0, -0.7),
     "pass_to": (0.65, -0.5),
     "shoot": (1.0, -0.8),
+    "shoot_soft": (0.60, -0.45),
 }
 
 

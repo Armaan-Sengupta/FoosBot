@@ -78,6 +78,61 @@ def wrap_pi(x: float) -> float:
     return float((x + np.pi) % (2 * np.pi) - np.pi)
 
 
+class _MirroredNPZAwayPolicy:
+    """Pure-NumPy canonical away wrapper for .npz checkpoints (never imports JAX)."""
+
+    _ROD_OBS_FLIP = np.array([1.0, -1.0, 1.0, 1.0, -1.0], dtype=np.float32)
+    _ACT_FLIP = np.array([1.0, -1.0, 1.0, -1.0, 1.0, -1.0, 1.0, -1.0], dtype=np.float32)
+
+    def __init__(self, checkpoint_path: Path) -> None:
+        from sim.eval.adapter import NumpyMLPPolicyAdapter
+
+        self._adapter = NumpyMLPPolicyAdapter(checkpoint_path)
+
+    def reset(self, seed: int | None = None) -> None:
+        self._adapter.reset(seed)
+
+    def __call__(self, obs_50d: np.ndarray) -> np.ndarray:
+        obs = np.asarray(obs_50d, dtype=np.float32)
+        ball = obs[:6].copy()
+        ball[0] = -ball[0]
+        ball[3] = -ball[3]
+        home_r = (obs[26:46].reshape(4, 5) * self._ROD_OBS_FLIP).reshape(20)
+        away_r = (obs[6:26].reshape(4, 5) * self._ROD_OBS_FLIP).reshape(20)
+        g = obs[46:50]
+        goals = np.array([-g[2], g[3], -g[0], g[1]], dtype=np.float32)
+        m_obs = np.concatenate([ball, home_r, away_r, goals])
+        act = np.asarray(self._adapter.act(m_obs), dtype=np.float32)
+        return np.clip(act * self._ACT_FLIP, -1.0, 1.0)
+
+
+class _MixedAwayPolicy:
+    """Samples one away policy per episode from a weighted roster (pure NumPy)."""
+
+    def __init__(self, weighted_policies: list[tuple[float, Any]]) -> None:
+        total = sum(w for w, _ in weighted_policies)
+        self._probs = np.array([w / total for w, _ in weighted_policies], dtype=np.float64)
+        self._policies = [p for _, p in weighted_policies]
+        self._rng = np.random.default_rng()
+        self._seeded_once = False
+        self._active = self._policies[0]
+
+    def reset(self, seed: int | None = None) -> None:
+        if seed is not None and not self._seeded_once:
+            self._rng = np.random.default_rng(int(seed))
+            self._seeded_once = True
+        idx = int(self._rng.choice(len(self._policies), p=self._probs))
+        self._active = self._policies[idx]
+        if hasattr(self._active, "reset"):
+            try:
+                self._active.reset(seed)
+            except TypeError:
+                self._active.reset()
+
+    def __call__(self, obs: np.ndarray) -> np.ndarray:
+        return self._active(obs)
+
+
 class FoosballEnv(gym.Env):
     """Foosball-v2: home team controls 4 rods (slide + spin each).
 
@@ -91,8 +146,9 @@ class FoosballEnv(gym.Env):
         self,
         *,
         frame_skip: int = 20,
-        max_episode_steps: int = 2000,
+        max_episode_steps: int = 3000,
         dead_ball_reserve_steps: int = 150,
+        oob_fault_loss: bool = True,
         task: str = "B",
         constraint: str = "none",
         reset_mode: str = "random",
@@ -250,6 +306,7 @@ class FoosballEnv(gym.Env):
 
         if self.reward_mode == "v2":
             v2_cfg = AnnealedRewardConfig(task=self.task, progress_sign=progress_sign)
+            v2_cfg.oob_fault_loss = bool(oob_fault_loss)
             if ball_track is not None:
                 v2_cfg.ball_track = float(ball_track)
             if touch is not None:
@@ -345,9 +402,30 @@ class FoosballEnv(gym.Env):
             )
             pol.configure_from_model(self.model)
             return pol
+        if name == "mixed_r4":
+            hard = ClassicalFoosballPolicy(
+                team="away",
+                difficulty="hard",
+                v_slide_max=self.v_slide_max,
+                w_spin_max=self.w_spin_max,
+                obs_spin_encoding=self.obs_spin_encoding,
+            )
+            hard.configure_from_model(self.model)
+            med = ClassicalFoosballPolicy(
+                team="away",
+                difficulty="medium",
+                v_slide_max=self.v_slide_max,
+                w_spin_max=self.w_spin_max,
+                obs_spin_encoding=self.obs_spin_encoding,
+            )
+            med.configure_from_model(self.model)
+            npz_path = Path(__file__).resolve().parents[2] / "runs" / "round3_gpu1" / "r3_vel_bc_selfplay_direct" / "best_policy.npz"
+            if npz_path.exists():
+                return _MixedAwayPolicy([(0.50, hard), (0.20, med), (0.30, _MirroredNPZAwayPolicy(npz_path))])
+            return _MixedAwayPolicy([(0.75, hard), (0.25, med)])
         raise ValueError(
             f"Unknown away_policy {policy_name!r}; expected one of "
-            "('classical_easy', 'classical_medium', 'classical_hard', 'scripted', 'zero', 'none')."
+            "('classical_easy', 'classical_medium', 'classical_hard', 'scripted', 'mixed_r4', 'zero', 'none')."
         )
 
     def set_away_policy(self, policy: Any) -> None:
@@ -840,6 +918,9 @@ class FoosballEnv(gym.Env):
             "home_goal": float(home_goal),
             "away_goal": float(away_goal),
             "oob": float(oob),
+            "oob_fault_team": events.oob_fault_team,
+            "oob_home_fault": float(oob and events.oob_fault_team == "home"),
+            "oob_away_fault": float(oob and events.oob_fault_team == "away"),
             # Per-step contact flag for shaping / diagnose; cumulative for Monitor.
             "touched": float(self._ep_touch_count > 0),
             "touch_count": float(self._ep_touch_count),
@@ -885,8 +966,8 @@ class FoosballEnv(gym.Env):
                 oob=oob,
             )
 
-        terminated = bool(home_goal or away_goal)
-        truncated = bool(self._step_count >= self.max_episode_steps or oob)
+        terminated = bool(home_goal or away_goal or oob)
+        truncated = bool(self._step_count >= self.max_episode_steps and not terminated)
         obs = self._get_obs()
 
         if self.render_mode == "human":
