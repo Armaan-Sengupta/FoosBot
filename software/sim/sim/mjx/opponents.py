@@ -109,7 +109,7 @@ def classical_lite_opponent(
     elif diff in ("med", "medium"):
         kp_phys, kd_phys, power, max_bounces, use_lift = 9.6, 0.50, 0.55, 1, False
     elif diff == "hard":
-        kp_phys, kd_phys, power, max_bounces, use_lift = 13.5, 0.55, 0.78, 4, True
+        kp_phys, kd_phys, power, max_bounces, use_lift = 13.5, 0.55, 0.60, 4, True
     else:
         raise ValueError(f"Unknown classical_lite difficulty {difficulty!r}")
 
@@ -119,6 +119,7 @@ def classical_lite_opponent(
     m_obs = mirror_obs_for_away(obs_50d)
     bx = m_obs[..., 0]
     by = m_obs[..., 1]
+    bz = m_obs[..., 2]
     bvx = m_obs[..., 3]
     bvy = m_obs[..., 4]
     rods_5 = m_obs[..., 6:26].reshape(obs_50d.shape[:-1] + (4, 5))
@@ -164,11 +165,11 @@ def classical_lite_opponent(
         )
 
         # Should lift out of way if ball is coming fast from behind?
-        should_lift = use_lift & (r_idx >= 1) & (rel_x < -0.03) & (bvx > (0.35 + 0.08 * r_idx))
+        should_lift = use_lift & (r_idx >= 1) & (rel_x < -0.06) & (bvx > (0.35 + 0.08 * r_idx)) & (bz <= 0.045)
 
         # Strike / approach zone
-        in_strike_win = (rel_x >= -0.03) & (rel_x <= 0.06)
-        approaching_front = (rel_x > 0.06) & (rel_x <= 0.20)
+        in_strike_win = (rel_x >= -0.03) & (rel_x <= 0.045)
+        approaching_front = (rel_x > 0.045) & (rel_x <= 0.20)
 
         # GK/DEF overlap coverage in defensive third for hard tier
         if r_idx == 1 and diff == "hard":
@@ -195,15 +196,19 @@ def classical_lite_opponent(
         target_s = _best_slide_for_y_jax(r_idx, desired_y, s)
         s_cmd = jnp.clip(kp * (target_s - s) - kd * sv, -1.0, 1.0)
 
-        # Spin logic: never back-kick when rel_x < -0.03 or foot already swung ahead
-        foot_ahead = (sp < -0.18)
+        # Spin logic: never back-kick when rel_x < -0.03, follow-through past vertical, or airborne
+        rod_power = min(power, 0.54) if (diff == "hard" and r_idx <= 1) else power
+        low_bounce = (bz > 0.032) & (bz <= 0.055)
+        high_air = bz > 0.055
+        foot_ahead = (sp < -0.06)
         lat_cap = 0.042 if diff == "hard" else 0.035
-        whip_ready = in_strike_win & (lat_err <= lat_cap) & (~foot_ahead)
-        re_cock_sweep = in_strike_win & foot_ahead
+        whip_ready = in_strike_win & (lat_err <= lat_cap) & (~foot_ahead) & (bz <= 0.032)
+        follow_through_arrest = in_strike_win & foot_ahead
+        arrest_cmd = _hold_spin_jax(-0.22, sp, wv, max_cmd=0.35)
         cock_cmd = _hold_spin_jax(jnp.where(in_strike_win, 0.65, 0.55), sp, wv, max_cmd=0.85)
-        defend_spin_cmd = _hold_spin_jax(0.28, sp, wv, max_cmd=0.60)
+        defend_spin_cmd = _hold_spin_jax(0.22, sp, wv, max_cmd=0.45)
         lift_target = jnp.where(sp <= 0.1, -0.5 * jnp.pi, 0.5 * jnp.pi)
-        lift_cmd = jnp.clip(4.0 * wrap_pi_jax(lift_target - sp) - 0.15 * wv, -1.0, 1.0)
+        lift_cmd = jnp.clip(4.0 * wrap_pi_jax(lift_target - sp) - 0.15 * wv, -0.40, 0.40)
 
         w_cmd = jnp.where(
             should_lift,
@@ -213,14 +218,22 @@ def classical_lite_opponent(
                 jnp.where((rel_x > -0.10) & (bvx > 0.05), lift_cmd, _hold_spin_jax(0.55, sp, wv, 0.6)),
                 jnp.where(
                     whip_ready,
-                    -power,
+                    -rod_power,
                     jnp.where(
-                        re_cock_sweep,
-                        -0.8,
+                        follow_through_arrest,
+                        arrest_cmd,
                         jnp.where(in_strike_win | approaching_front, cock_cmd, defend_spin_cmd),
                     ),
                 ),
             ),
+        )
+        # Airborne ball guards to avoid swatting flying lobs out of bounds.
+        w_cmd = jnp.where(low_bounce, _hold_spin_jax(0.10, sp, wv, max_cmd=0.30), w_cmd)
+        w_cmd = jnp.where(high_air, jnp.clip(-0.08 * wv, -0.15, 0.15), w_cmd)
+        s_cmd = jnp.where(
+            high_air & (jnp.abs(rel_x) < 0.12),
+            jnp.clip(-0.25 * sv, -0.30, 0.30),
+            s_cmd,
         )
         actions.append(jnp.stack([s_cmd, w_cmd], axis=-1))
 
