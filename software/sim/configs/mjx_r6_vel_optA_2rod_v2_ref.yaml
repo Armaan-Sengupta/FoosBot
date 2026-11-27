@@ -1,0 +1,54 @@
+seed: 245
+model_variant: v2
+obs_mode: full
+task: B
+action_mode: vel
+reset_mode: random
+domain_rand: true
+obs_noise_ball_pos: 0.0015
+obs_noise_ball_vel: 0.02
+obs_noise_rod_slide: 0.001
+obs_noise_rod_vel: 0.02
+ctrl_scale_jitter: 0.05
+
+max_episode_steps: 3000
+dead_ball_reserve_steps: 150
+max_active_rods: 2
+move_slide_penalty: 0.00015
+move_spin_penalty: 0.000005
+
+oob_fault_loss: true
+oob_extra_penalty: 0.35
+airborne_penalty: 0.015
+timeout_penalty: 0.65
+
+n_envs: 1024
+unroll_length: 32
+total_timesteps: 180000000
+n_epochs: 4
+num_minibatches: 16
+learning_rate: 0.000035
+lr_end: 0.000005
+gamma: 0.996
+gae_lambda: 0.95
+clip_range: 0.15
+vf_coef: 0.5
+ent_coef: 0.0005
+min_shaping_scale: 0.05
+max_grad_norm: 0.5
+hidden_sizes: [512, 512, 256]
+activation: silu
+log_std_init: -1.95
+
+critic_warmup_updates: 60
+anneal_start: 0.65
+reset_log_std: true
+
+opponent: self_play
+pool_update_every_steps: 10000000
+pool_max_size: 10
+self_play_classical_prob: 0.60
+
+checkpoint_every_steps: 5000000
+eval_every_steps: 5000000
+eval_episodes: 24
