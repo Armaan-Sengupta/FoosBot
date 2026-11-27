@@ -1,0 +1,1089 @@
+"""Pure-JAX MuJoCo MJX Foosball environment with v2 parity."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, NamedTuple
+
+import jax
+import jax.numpy as jnp
+import mujoco
+from mujoco import mjx
+import numpy as np
+
+from sim.envs.env import AWAY_PLAYER_GEOMS, HOME_PLAYER_GEOMS, MODEL_VARIANTS, ROD_NAMES, WALL_PREFIXES
+
+DEFAULT_SLIDE_LIMITS_ARR = np.array(
+    [
+        [-0.11, 0.11],
+        [-0.185, 0.185],
+        [-0.08, 0.08],
+        [-0.12, 0.12],
+    ],
+    dtype=np.float32,
+)
+DEFAULT_ROD_XS_ARR = np.array([-0.525, -0.375, -0.075, 0.225], dtype=np.float32)
+DEFAULT_FIGURE_YS_PAD = np.array(
+    [
+        [0.0, 0.0, 0.0, 0.0, 0.0],
+        [-0.13, 0.13, 0.13, 0.13, 0.13],
+        [-0.24, -0.12, 0.0, 0.12, 0.24],
+        [-0.20, 0.0, 0.20, 0.20, 0.20],
+    ],
+    dtype=np.float32,
+)
+DEFAULT_FIGURE_COUNTS = np.array([1, 2, 5, 3], dtype=np.int32)
+# Masks of valid figure entries in DEFAULT_FIGURE_YS_PAD
+DEFAULT_FIGURE_VALID = np.array(
+    [
+        [True, False, False, False, False],
+        [True, True, False, False, False],
+        [True, True, True, True, True],
+        [True, True, True, False, False],
+    ],
+    dtype=bool,
+)
+
+
+@dataclass(frozen=True)
+class MJXEnvConfig:
+    """Configuration for GPU MuJoCo MJX Foosball environment."""
+
+    model_variant: str = "v2"  # "v2" | "single_rod"
+    control_rod: str | None = None  # None | "gk" | "def" | "mid" | "fwd"
+    obs_mode: str | None = None  # None -> "reduced" if control_rod else "full"
+    task: str = "B"  # "A" | "B" | "C"
+    action_mode: str = "pos_pd"  # "vel" | "pos_pd" | "hybrid"
+    reset_mode: str = "random"  # "random" | "rod_targeted" | "goalie_shots"
+    frame_skip: int = 20
+    max_episode_steps: int = 3000
+    dead_ball_reserve_steps: int = 150
+    v_slide_max: float = 1.5
+    w_spin_max: float = 40.0
+    max_active_rods: int = 0
+    domain_rand: bool = False
+
+    # MJX solver tuning (kept close to CPU implicitfast/pyramidal)
+    mjx_iterations: int = 4
+    mjx_ls_iterations: int = 4
+
+    # PD / Hybrid wrapper parameters matching sim/actions/wrappers.py
+    kp_slide: float = 10.0
+    kd_slide: float = 0.1
+    kp_spin: float = 30.0
+    kd_spin: float = 0.1
+    kick_threshold: float = 0.3
+    tilt_threshold: float = -0.3
+    cock_angle: float = -0.75
+    max_cock_steps: int = 5
+
+    # Reward parameters matching AnnealedRewardConfig
+    goal_home: float = 1.0
+    goal_away: float = -1.0
+    ball_progress: float = 0.02
+    ball_track: float = 0.08
+    touch: float = 0.02
+    touch_forward: float = 0.05
+    shot_on_target: float = 0.08
+    save_block: float = 0.15
+    pass_completed: float = 0.05
+    alive: float = -0.0001
+    oob_fault_loss: bool = True
+    oob_penalty: float = 0.25
+    timeout_penalty: float = 0.50
+    stall_penalty: float = 0.005
+    spin_spam_penalty: float = 0.002
+    own_goal_penalty: float = 0.30
+    oob_extra_penalty: float = 0.0
+    airborne_penalty: float = 0.0
+    move_slide_penalty: float = 0.0
+    move_spin_penalty: float = 0.0
+    min_shaping_scale: float = 0.05
+
+    # EventDetector thresholds matching sim/events/detector.py
+    stall_speed_threshold: float = 0.03
+    stall_threshold_steps: int = 50
+    spin_spam_threshold: float = 0.75
+    spin_spam_steps: int = 15
+    spin_spam_ball_dist: float = 0.15
+    cooldown_steps: int = 5
+    shot_target_y: float = 0.12
+    shot_min_vx: float = 0.6
+    save_target_y: float = 0.14
+    save_max_prev_vx: float = -0.4
+    save_min_post_vx: float = -0.1
+
+    # Domain randomization amplitudes when domain_rand=True
+    obs_noise_ball_pos: float = 0.003
+    obs_noise_ball_vel: float = 0.04
+    obs_noise_rod_slide: float = 0.002
+    obs_noise_rod_vel: float = 0.04
+    ctrl_scale_jitter: float = 0.10
+
+
+class MJXEnvState(NamedTuple):
+    """Immutable JAX PyTree state for MJXFoosballEnv."""
+
+    data: mjx.Data
+    rng: jax.Array
+    step_count: jax.Array
+    ep_return: jax.Array
+    ep_touch_count: jax.Array
+    last_team_touch: jax.Array  # 0=none, 1=home, 2=away
+    last_home_rod: jax.Array  # -1 or 0..3
+    last_uncooled_rod_step: jax.Array  # shape (4,)
+    prev_ball_pos: jax.Array  # shape (3,)
+    prev_ball_vel: jax.Array  # shape (3,)
+    prev_ball_x: jax.Array
+    prev_track_error: jax.Array
+    stall_steps: jax.Array
+    spin_spam_steps: jax.Array
+    prev_stalled: jax.Array
+    prev_spin_spam: jax.Array
+    ep_save_block: jax.Array
+    ep_shot_on_target: jax.Array
+    ep_pass_completed: jax.Array
+    ep_own_goal: jax.Array
+    ep_spin_spam: jax.Array
+    home_strike_phase: jax.Array  # shape (4,) 0=idle, 1=cocking, 2=whipping
+    home_cock_steps: jax.Array  # shape (4,)
+    away_strike_phase: jax.Array  # shape (4,)
+    away_cock_steps: jax.Array  # shape (4,)
+    ctrl_scale: jax.Array  # shape (2,) slide_scale, spin_scale
+    dead_ball_steps: jax.Array
+    ep_slide_m: jax.Array
+    ep_spin_rad: jax.Array
+
+
+def wrap_pi_jax(x: jax.Array) -> jax.Array:
+    return (x + jnp.pi) % (2.0 * jnp.pi) - jnp.pi
+
+
+def mirror_obs_for_away(obs_50d: jax.Array) -> jax.Array:
+    """Mirror 50-D full v2 obs from world frame to away team's canonical home frame.
+
+    Supports both shape (50,) and batched (..., 50).
+    """
+    ball = obs_50d[..., :6]
+    home_rods = obs_50d[..., 6:26].reshape(obs_50d.shape[:-1] + (4, 5))
+    away_rods = obs_50d[..., 26:46].reshape(obs_50d.shape[:-1] + (4, 5))
+    goals = obs_50d[..., 46:50]
+
+    # Mirror ball x and vx (y and z unchanged)
+    ball_m = ball.at[..., 0].set(-ball[..., 0]).at[..., 3].set(-ball[..., 3])
+
+    # Swap home<->away rod blocks and negate sin(spin) [idx 1] and spin_v [idx 4]
+    rod_flip = jnp.array([1.0, -1.0, 1.0, 1.0, -1.0], dtype=obs_50d.dtype)
+    new_home = (away_rods * rod_flip).reshape(obs_50d.shape[:-1] + (20,))
+    new_away = (home_rods * rod_flip).reshape(obs_50d.shape[:-1] + (20,))
+
+    # Swap goal_home_xy <-> goal_away_xy and negate dx
+    new_goals = jnp.stack(
+        [-goals[..., 2], goals[..., 3], -goals[..., 0], goals[..., 1]],
+        axis=-1,
+    )
+    return jnp.concatenate([ball_m, new_home, new_away, new_goals], axis=-1)
+
+
+def mirror_action_from_away(vel_action_8d: jax.Array) -> jax.Array:
+    """Convert canonical home-frame 8-D velocity commands back to world away-team frame."""
+    flip = jnp.array([1.0, -1.0, 1.0, -1.0, 1.0, -1.0, 1.0, -1.0], dtype=vel_action_8d.dtype)
+    return jnp.clip(vel_action_8d * flip, -1.0, 1.0)
+
+
+def apply_action_mode_to_vel(
+    action: jax.Array,
+    rod_states: jax.Array,  # shape (..., n_rods, 4): (slide, wrapped_spin, slide_v, spin_v)
+    slide_limits: jax.Array,  # shape (n_rods, 2)
+    v_slide_max: float,
+    w_spin_max: float,
+    action_mode: str,
+    strike_phase: jax.Array,  # shape (..., n_rods) int32
+    cock_steps: jax.Array,  # shape (..., n_rods) int32
+    *,
+    kp_slide: float = 10.0,
+    kd_slide: float = 0.1,
+    kp_spin: float = 30.0,
+    kd_spin: float = 0.1,
+    kick_threshold: float = 0.3,
+    tilt_threshold: float = -0.3,
+    cock_angle: float = -0.75,
+    max_cock_steps: int = 5,
+) -> tuple[jax.Array, jax.Array, jax.Array]:
+    """Convert policy actions (vel|pos_pd|hybrid) into normalized [-1, 1] velocity commands."""
+    mode = str(action_mode).strip().lower()
+    batch_shape = rod_states.shape[:-2]
+    n_rods = rod_states.shape[-2]
+    cmds = jnp.clip(action.reshape(batch_shape + (n_rods, 2)), -1.0, 1.0)
+
+    if mode == "vel":
+        return cmds.reshape(batch_shape + (n_rods * 2,)), strike_phase, cock_steps
+
+    slide = rod_states[..., 0]
+    angle = rod_states[..., 1]
+    slide_v = rod_states[..., 2]
+    spin_v = rod_states[..., 3]
+
+    lo = slide_limits[..., 0]
+    hi = slide_limits[..., 1]
+    mid = 0.5 * (lo + hi)
+    half = 0.5 * (hi - lo)
+    target_slide = mid + cmds[..., 0] * half
+    v_des = kp_slide * (target_slide - slide) - kd_slide * slide_v
+    slide_vel_cmd = jnp.clip(v_des / max(v_slide_max, 1e-6), -1.0, 1.0)
+
+    if mode == "pos_pd":
+        target_angle = cmds[..., 1] * jnp.pi
+        err = wrap_pi_jax(target_angle - angle)
+        w_des = kp_spin * err - kd_spin * spin_v
+        spin_vel_cmd = jnp.clip(w_des / max(w_spin_max, 1e-6), -1.0, 1.0)
+        out = jnp.stack([slide_vel_cmd, spin_vel_cmd], axis=-1)
+        return out.reshape(batch_shape + (n_rods * 2,)), strike_phase, cock_steps
+
+    if mode == "hybrid":
+        spin_in = cmds[..., 1]
+        is_kick = spin_in > kick_threshold
+        is_tilt = spin_in < tilt_threshold
+
+        # Kick state machine (dir = +1.0 in canonical frame)
+        strength = jnp.clip((spin_in - kick_threshold) / max(1.0 - kick_threshold, 1e-6), 0.1, 1.0)
+        phase_was_idle = strike_phase == 0
+        need_cock = angle > (0.6 * cock_angle)
+        phase_kick_init = jnp.where(
+            phase_was_idle,
+            jnp.where(need_cock, 1, 2),
+            strike_phase,
+        )
+        steps_kick_init = jnp.where(phase_was_idle & need_cock, 0, cock_steps)
+
+        is_cocking = phase_kick_init == 1
+        steps_next = jnp.where(is_cocking, steps_kick_init + 1, steps_kick_init)
+        reached_cock = angle <= (cock_angle * 0.75)
+        done_cocking = is_cocking & (reached_cock | (steps_next >= max_cock_steps))
+        phase_after_cock = jnp.where(done_cocking, 2, phase_kick_init)
+
+        cock_err = wrap_pi_jax(cock_angle - angle)
+        cock_cmd = jnp.clip((kp_spin * cock_err - kd_spin * spin_v) / max(w_spin_max, 1e-6), -1.0, 1.0)
+
+        finished_whip = (phase_after_cock == 2) & (angle >= 0.85)
+        phase_kick_final = jnp.where(finished_whip, 0, phase_after_cock)
+        kick_spin_cmd = jnp.where(phase_after_cock == 1, cock_cmd, strength)
+
+        # Tilt or ready hold
+        tilt_target = jnp.where(angle >= 0.0, 0.5 * jnp.pi, -0.5 * jnp.pi)
+        hold_target = jnp.where(is_tilt, tilt_target, 0.0)
+        hold_err = wrap_pi_jax(hold_target - angle)
+        hold_cmd = jnp.clip((kp_spin * hold_err - kd_spin * spin_v) / max(w_spin_max, 1e-6), -1.0, 1.0)
+
+        spin_vel_cmd = jnp.where(is_kick, kick_spin_cmd, hold_cmd)
+        new_phase = jnp.where(is_kick, phase_kick_final, 0)
+        new_steps = jnp.where(is_kick, steps_next, 0)
+        out = jnp.stack([slide_vel_cmd, spin_vel_cmd], axis=-1)
+        return out.reshape(batch_shape + (n_rods * 2,)), new_phase, new_steps
+
+    raise ValueError(f"Unsupported MJX action_mode {action_mode!r}; expected vel|pos_pd|hybrid.")
+
+
+class MJXFoosballEnv:
+    """Vectorizable pure-JAX MuJoCo MJX foosball environment."""
+
+    def __init__(self, config: MJXEnvConfig | None = None) -> None:
+        self.cfg = config or MJXEnvConfig()
+        var = str(self.cfg.model_variant).strip().lower()
+        if var not in ("v2", "single_rod"):
+            raise ValueError(f"MJX supports 'v2' or 'single_rod' XML (primitive geometry), got {var!r}")
+        if self.cfg.control_rod is not None:
+            rod = str(self.cfg.control_rod).strip().lower()
+            if rod not in ROD_NAMES:
+                raise ValueError(f"control_rod must be one of {ROD_NAMES}, got {self.cfg.control_rod!r}")
+            self.control_rod: str | None = rod
+            self.control_rod_idx = ROD_NAMES.index(rod)
+        else:
+            self.control_rod = None
+            self.control_rod_idx = -1
+
+        if var == "single_rod" and self.control_rod not in (None, "gk"):
+            raise ValueError(f"model_variant='single_rod' only supports control_rod='gk', got {self.control_rod!r}")
+
+        obs_mode = self.cfg.obs_mode
+        if obs_mode is None:
+            obs_mode = "reduced" if self.control_rod is not None else "full"
+        if obs_mode not in ("full", "reduced"):
+            raise ValueError(f"obs_mode must be 'full' or 'reduced', got {obs_mode!r}")
+        if obs_mode == "reduced" and self.control_rod is None:
+            raise ValueError("obs_mode='reduced' requires control_rod to be set")
+        self.obs_mode = obs_mode
+
+        self.obs_dim = 15 if self.obs_mode == "reduced" else 50
+        self.action_dim = 2 if self.control_rod is not None else 8
+        self.task = str(self.cfg.task).strip().upper()
+        self.action_mode = str(self.cfg.action_mode).strip().lower()
+        self.reset_mode = str(self.cfg.reset_mode).strip().lower()
+
+        self.model_path: Path = MODEL_VARIANTS[var]
+        mj_model = mujoco.MjModel.from_xml_path(str(self.model_path))
+
+        # Tune MJX solver iterations and prune non-ball collision pairs via bitmasking.
+        mj_model.opt.iterations = int(self.cfg.mjx_iterations)
+        mj_model.opt.ls_iterations = int(self.cfg.mjx_ls_iterations)
+        # MJX implicitfast does not support global fluid viscosity; replace with equivalent Stokes damping on ball DOFs.
+        visc = float(mj_model.opt.viscosity)
+        if visc > 0.0:
+            mj_model.opt.viscosity = 0.0
+            ball_jnt_tmp = int(mujoco.mj_name2id(mj_model, mujoco.mjtObj.mjOBJ_JOINT, "ball_free"))
+            ball_vadr_tmp = int(mj_model.jnt_dofadr[ball_jnt_tmp])
+            ball_geom_tmp = int(mujoco.mj_name2id(mj_model, mujoco.mjtObj.mjOBJ_GEOM, "ball_geom"))
+            ball_r_tmp = float(mj_model.geom_size[ball_geom_tmp][0])
+            mj_model.dof_damping[ball_vadr_tmp : ball_vadr_tmp + 3] += 6.0 * np.pi * visc * ball_r_tmp
+            mj_model.dof_damping[ball_vadr_tmp + 3 : ball_vadr_tmp + 6] += 8.0 * np.pi * visc * (ball_r_tmp ** 3)
+
+        ball_geom_id = int(mujoco.mj_name2id(mj_model, mujoco.mjtObj.mjOBJ_GEOM, "ball_geom"))
+        for gid in range(mj_model.ngeom):
+            if gid == ball_geom_id:
+                mj_model.geom_contype[gid] = 1
+                mj_model.geom_conaffinity[gid] = 2
+            elif mj_model.geom_contype[gid] != 0 or mj_model.geom_conaffinity[gid] != 0:
+                mj_model.geom_contype[gid] = 2
+                mj_model.geom_conaffinity[gid] = 1
+
+        self.mj_model = mj_model
+        self.mjx_model = mjx.put_model(mj_model)
+        self._init_data = mjx.make_data(self.mjx_model)
+
+        # Static index extraction
+        self._ball_body_id = int(mujoco.mj_name2id(mj_model, mujoco.mjtObj.mjOBJ_BODY, "ball"))
+        self._ball_geom_id = ball_geom_id
+        ball_jnt = int(mujoco.mj_name2id(mj_model, mujoco.mjtObj.mjOBJ_JOINT, "ball_free"))
+        self._ball_qadr = int(mj_model.jnt_qposadr[ball_jnt])
+        self._ball_vadr = int(mj_model.jnt_dofadr[ball_jnt])
+        self._ball_r = float(mj_model.geom_size[ball_geom_id][0])
+
+        goal_home_id = int(mujoco.mj_name2id(mj_model, mujoco.mjtObj.mjOBJ_SITE, "goal_home"))
+        goal_away_id = int(mujoco.mj_name2id(mj_model, mujoco.mjtObj.mjOBJ_SITE, "goal_away"))
+        self._goal_home_pos = jnp.asarray(mj_model.site_pos[goal_home_id], dtype=jnp.float32)
+        self._goal_home_size = jnp.asarray(mj_model.site_size[goal_home_id], dtype=jnp.float32)
+        self._goal_away_pos = jnp.asarray(mj_model.site_pos[goal_away_id], dtype=jnp.float32)
+        self._goal_away_size = jnp.asarray(mj_model.site_size[goal_away_id], dtype=jnp.float32)
+
+        floor_id = int(mujoco.mj_name2id(mj_model, mujoco.mjtObj.mjOBJ_GEOM, "floor"))
+        self._floor_half = np.array(mj_model.geom_size[floor_id], dtype=np.float32)
+
+        # Rod joint/actuator mappings (padded for single_rod using valid masks)
+        home_sq, home_rq, home_sv, home_rv = [], [], [], []
+        home_sact, home_ract = [], []
+        home_valid = []
+        away_sq, away_rq, away_sv, away_rv = [], [], [], []
+        away_sact, away_ract = [], []
+        away_valid = []
+        home_slide_lims = []
+        home_rod_xs = []
+
+        for idx, rod in enumerate(ROD_NAMES):
+            # Home
+            sj = mujoco.mj_name2id(mj_model, mujoco.mjtObj.mjOBJ_JOINT, f"home_{rod}_slide")
+            rj = mujoco.mj_name2id(mj_model, mujoco.mjtObj.mjOBJ_JOINT, f"home_{rod}_spin")
+            sa = mujoco.mj_name2id(mj_model, mujoco.mjtObj.mjOBJ_ACTUATOR, f"home_{rod}_slide_act")
+            ra = mujoco.mj_name2id(mj_model, mujoco.mjtObj.mjOBJ_ACTUATOR, f"home_{rod}_spin_act")
+            bid = mujoco.mj_name2id(mj_model, mujoco.mjtObj.mjOBJ_BODY, f"home_{rod}_rod")
+            if sj >= 0 and rj >= 0:
+                home_sq.append(int(mj_model.jnt_qposadr[sj]))
+                home_rq.append(int(mj_model.jnt_qposadr[rj]))
+                home_sv.append(int(mj_model.jnt_dofadr[sj]))
+                home_rv.append(int(mj_model.jnt_dofadr[rj]))
+                home_sact.append(int(sa))
+                home_ract.append(int(ra))
+                home_valid.append(True)
+                home_slide_lims.append(list(mj_model.jnt_range[sj]))
+                home_rod_xs.append(float(mj_model.body_pos[bid][0]))
+            else:
+                home_sq.append(0)
+                home_rq.append(0)
+                home_sv.append(0)
+                home_rv.append(0)
+                home_sact.append(0)
+                home_ract.append(0)
+                home_valid.append(False)
+                home_slide_lims.append(list(DEFAULT_SLIDE_LIMITS_ARR[idx]))
+                home_rod_xs.append(float(DEFAULT_ROD_XS_ARR[idx]))
+
+            # Away
+            asj = mujoco.mj_name2id(mj_model, mujoco.mjtObj.mjOBJ_JOINT, f"away_{rod}_slide")
+            arj = mujoco.mj_name2id(mj_model, mujoco.mjtObj.mjOBJ_JOINT, f"away_{rod}_spin")
+            asa = mujoco.mj_name2id(mj_model, mujoco.mjtObj.mjOBJ_ACTUATOR, f"away_{rod}_slide_act")
+            ara = mujoco.mj_name2id(mj_model, mujoco.mjtObj.mjOBJ_ACTUATOR, f"away_{rod}_spin_act")
+            if asj >= 0 and arj >= 0:
+                away_sq.append(int(mj_model.jnt_qposadr[asj]))
+                away_rq.append(int(mj_model.jnt_qposadr[arj]))
+                away_sv.append(int(mj_model.jnt_dofadr[asj]))
+                away_rv.append(int(mj_model.jnt_dofadr[arj]))
+                away_sact.append(int(asa))
+                away_ract.append(int(ara))
+                away_valid.append(True)
+            else:
+                away_sq.append(0)
+                away_rq.append(0)
+                away_sv.append(0)
+                away_rv.append(0)
+                away_sact.append(0)
+                away_ract.append(0)
+                away_valid.append(False)
+
+        self._home_sq = jnp.asarray(home_sq, dtype=jnp.int32)
+        self._home_rq = jnp.asarray(home_rq, dtype=jnp.int32)
+        self._home_sv = jnp.asarray(home_sv, dtype=jnp.int32)
+        self._home_rv = jnp.asarray(home_rv, dtype=jnp.int32)
+        self._home_sact = jnp.asarray(home_sact, dtype=jnp.int32)
+        self._home_ract = jnp.asarray(home_ract, dtype=jnp.int32)
+        self._home_valid = jnp.asarray(home_valid, dtype=bool)
+        self._home_slide_lims = jnp.asarray(home_slide_lims, dtype=jnp.float32)
+        self._home_rod_xs = jnp.asarray(home_rod_xs, dtype=jnp.float32)
+        all_rod_xs_list: list[float] = []
+        for team in ("home", "away"):
+            for rod in ROD_NAMES:
+                bid = mujoco.mj_name2id(mj_model, mujoco.mjtObj.mjOBJ_BODY, f"{team}_{rod}_rod")
+                if bid >= 0:
+                    all_rod_xs_list.append(float(mj_model.body_pos[bid][0]))
+        self._all_rod_xs = jnp.asarray(all_rod_xs_list or list(DEFAULT_ROD_XS_ARR), dtype=jnp.float32)
+
+        self._away_sq = jnp.asarray(away_sq, dtype=jnp.int32)
+        self._away_rq = jnp.asarray(away_rq, dtype=jnp.int32)
+        self._away_sv = jnp.asarray(away_sv, dtype=jnp.int32)
+        self._away_rv = jnp.asarray(away_rv, dtype=jnp.int32)
+        self._away_sact = jnp.asarray(away_sact, dtype=jnp.int32)
+        self._away_ract = jnp.asarray(away_ract, dtype=jnp.int32)
+        self._away_valid = jnp.asarray(away_valid, dtype=bool)
+        self._has_away_rods = bool(any(away_valid))
+
+        self._all_slide_qadrs = jnp.asarray(
+            [home_sq[i] for i in range(4) if home_valid[i]]
+            + [away_sq[i] for i in range(4) if away_valid[i]],
+            dtype=jnp.int32,
+        )
+        self._all_slide_spans = jnp.asarray(
+            [0.3 * (mj_model.jnt_range[mujoco.mj_name2id(mj_model, mujoco.mjtObj.mjOBJ_JOINT, f"home_{ROD_NAMES[i]}_slide")][1] - mj_model.jnt_range[mujoco.mj_name2id(mj_model, mujoco.mjtObj.mjOBJ_JOINT, f"home_{ROD_NAMES[i]}_slide")][0]) for i in range(4) if home_valid[i]]
+            + [0.3 * (mj_model.jnt_range[mujoco.mj_name2id(mj_model, mujoco.mjtObj.mjOBJ_JOINT, f"away_{ROD_NAMES[i]}_slide")][1] - mj_model.jnt_range[mujoco.mj_name2id(mj_model, mujoco.mjtObj.mjOBJ_JOINT, f"away_{ROD_NAMES[i]}_slide")][0]) for i in range(4) if away_valid[i]],
+            dtype=jnp.float32,
+        )
+
+        # Contact geom lookup tables: team (0=other, 1=home, 2=away, 3=wall_not_floor) & rod (0..3, -1)
+        geom_team = np.zeros(mj_model.ngeom, dtype=np.int32)
+        geom_rod = np.full(mj_model.ngeom, -1, dtype=np.int32)
+        for gid in range(mj_model.ngeom):
+            gname = mujoco.mj_id2name(mj_model, mujoco.mjtObj.mjOBJ_GEOM, gid) or ""
+            if gname in HOME_PLAYER_GEOMS:
+                geom_team[gid] = 1
+                geom_rod[gid] = ROD_NAMES.index(HOME_PLAYER_GEOMS[gname])
+            elif gname in AWAY_PLAYER_GEOMS:
+                geom_team[gid] = 2
+                geom_rod[gid] = ROD_NAMES.index(AWAY_PLAYER_GEOMS[gname])
+            elif (gname.startswith(WALL_PREFIXES) or gname.startswith("ramp_")) and "floor" not in gname and not gname.startswith("goal_"):
+                geom_team[gid] = 3
+        self._geom_team = jnp.asarray(geom_team, dtype=jnp.int32)
+        self._geom_rod = jnp.asarray(geom_rod, dtype=jnp.int32)
+
+        self._fig_ys_pad = jnp.asarray(DEFAULT_FIGURE_YS_PAD, dtype=jnp.float32)
+        self._fig_valid = jnp.asarray(DEFAULT_FIGURE_VALID, dtype=bool)
+        self._fig_counts = jnp.asarray(DEFAULT_FIGURE_COUNTS, dtype=jnp.int32)
+
+    def _read_rod_states(self, data: mjx.Data, team: str) -> jax.Array:
+        """Return (4, 4) float32: [slide, wrapped_spin, slide_v, spin_v]."""
+        if team == "home":
+            sq, rq, sv, rv, valid = self._home_sq, self._home_rq, self._home_sv, self._home_rv, self._home_valid
+        else:
+            sq, rq, sv, rv, valid = self._away_sq, self._away_rq, self._away_sv, self._away_rv, self._away_valid
+
+        slide = jnp.where(valid, data.qpos[sq], 0.0)
+        spin = jnp.where(valid, wrap_pi_jax(data.qpos[rq]), 0.0)
+        slide_v = jnp.where(valid, data.qvel[sv], 0.0)
+        spin_v = jnp.where(valid, data.qvel[rv], 0.0)
+        return jnp.stack([slide, spin, slide_v, spin_v], axis=-1)
+
+    def _encode_rods_5d(self, data: mjx.Data, team: str) -> jax.Array:
+        """Return (4, 5) float32: [slide, sin(spin), cos(spin), slide_v, spin_v]."""
+        st = self._read_rod_states(data, team)
+        slide = st[:, 0]
+        spin = st[:, 1]
+        slide_v = st[:, 2]
+        spin_v = st[:, 3]
+        return jnp.stack([slide, jnp.sin(spin), jnp.cos(spin), slide_v, spin_v], axis=-1)
+
+    def get_obs_full(self, data: mjx.Data) -> jax.Array:
+        """Return 50-D full v2 kinematic observation."""
+        ball_p = data.xpos[self._ball_body_id]
+        ball_v = data.qvel[self._ball_vadr : self._ball_vadr + 3]
+        home_enc = self._encode_rods_5d(data, "home").reshape(-1)
+        away_enc = self._encode_rods_5d(data, "away").reshape(-1)
+        home_goal_xy = self._goal_home_pos[:2] - ball_p[:2]
+        away_goal_xy = self._goal_away_pos[:2] - ball_p[:2]
+        return jnp.concatenate([ball_p, ball_v, home_enc, away_enc, home_goal_xy, away_goal_xy]).astype(jnp.float32)
+
+    def get_obs(self, data: mjx.Data, rng: jax.Array | None = None) -> jax.Array:
+        """Return policy observation (50-D full or 15-D reduced) with optional sensor noise."""
+        if self.obs_mode == "full":
+            obs = self.get_obs_full(data)
+            if self.cfg.domain_rand and rng is not None:
+                k1, k2, k3 = jax.random.split(rng, 3)
+                obs = obs.at[:3].add(self.cfg.obs_noise_ball_pos * jax.random.normal(k1, (3,)))
+                obs = obs.at[3:6].add(self.cfg.obs_noise_ball_vel * jax.random.normal(k2, (3,)))
+                rod_noise = jax.random.normal(k3, (8, 5)) * jnp.array(
+                    [self.cfg.obs_noise_rod_slide, 0.01, 0.01, self.cfg.obs_noise_rod_vel, self.cfg.obs_noise_rod_vel * 5.0],
+                    dtype=jnp.float32,
+                )
+                obs = obs.at[6:46].add(rod_noise.reshape(-1))
+            return obs
+
+        ball_p = data.xpos[self._ball_body_id]
+        ball_v = data.qvel[self._ball_vadr : self._ball_vadr + 3]
+        rod_5d = self._encode_rods_5d(data, "home")[self.control_rod_idx]
+        home_goal_xy = self._goal_home_pos[:2] - ball_p[:2]
+        away_goal_xy = self._goal_away_pos[:2] - ball_p[:2]
+        obs = jnp.concatenate([ball_p, ball_v, rod_5d, home_goal_xy, away_goal_xy]).astype(jnp.float32)
+        if self.cfg.domain_rand and rng is not None:
+            k1, k2, k3 = jax.random.split(rng, 3)
+            obs = obs.at[:3].add(self.cfg.obs_noise_ball_pos * jax.random.normal(k1, (3,)))
+            obs = obs.at[3:6].add(self.cfg.obs_noise_ball_vel * jax.random.normal(k2, (3,)))
+            rod_noise = jax.random.normal(k3, (5,)) * jnp.array(
+                [self.cfg.obs_noise_rod_slide, 0.01, 0.01, self.cfg.obs_noise_rod_vel, self.cfg.obs_noise_rod_vel * 5.0],
+                dtype=jnp.float32,
+            )
+            obs = obs.at[6:11].add(rod_noise)
+        return obs
+
+    def _track_error(self, data: mjx.Data, rod_idx: int) -> jax.Array:
+        ball_y = data.xpos[self._ball_body_id][1]
+        slide = data.qpos[self._home_sq[rod_idx]]
+        fig_ys = self._fig_ys_pad[rod_idx] + slide
+        dists = jnp.where(self._fig_valid[rod_idx], jnp.abs(ball_y - fig_ys), 1e9)
+        return jnp.min(dists)
+
+    def _sample_ball(self, rng: jax.Array) -> tuple[jax.Array, jax.Array, jax.Array]:
+        """Return (ball_xy(2,), ball_vel(6,), slide_jitter(n_valid,))."""
+        k1, k2, k3, k4, k5, k6 = jax.random.split(rng, 6)
+        n_slides = int(self._all_slide_qadrs.shape[0])
+
+        if self.reset_mode == "goalie_shots":
+            # Direct, angled, or method-of-images side-wall bank shot toward home goal (-x)
+            x_lo, x_hi = -0.35, 0.15
+            cand_xs = jax.random.uniform(k1, (8,), minval=x_lo, maxval=x_hi)
+            # Filter away from other rods [-0.375, -0.225, -0.075, 0.075, 0.225]
+            other_xs = jnp.array([-0.375, -0.225, -0.075, 0.075, 0.225], dtype=jnp.float32)
+            clear = jnp.all(jnp.abs(cand_xs[:, None] - other_xs[None, :]) >= 0.045, axis=1)
+            best_i = jnp.argmax(clear)
+            ball_x = cand_xs[best_i]
+
+            y_lim = 0.28
+            goal_half = 0.085
+            y_target = jax.random.uniform(k2, (), minval=-goal_half, maxval=goal_half)
+            x_goal = -float(self._floor_half[0]) + 0.02
+
+            is_bank = jax.random.uniform(k3, ()) < 0.35
+            wall_sign = jnp.where(jax.random.uniform(k4, ()) < 0.5, -1.0, 1.0)
+            y_wall = wall_sign * (float(self._floor_half[1]) - self._ball_r)
+            ball_y_bank_raw = jax.random.uniform(k5, (), minval=-0.24, maxval=0.24)
+            ball_y_bank = jnp.where(
+                jnp.abs(y_wall - ball_y_bank_raw) < 0.08,
+                jnp.clip(ball_y_bank_raw - wall_sign * 0.12, -y_lim, y_lim),
+                ball_y_bank_raw,
+            )
+            d1 = jnp.abs(y_wall - ball_y_bank)
+            d2 = jnp.abs(y_wall - y_target) / 0.80
+            x_bounce = ball_x + (x_goal - ball_x) * (d1 / jnp.maximum(d1 + d2, 1e-6))
+            aim_bank = jnp.array([x_bounce - ball_x, y_wall - ball_y_bank], dtype=jnp.float32)
+
+            k5a, k5b = jax.random.split(k5)
+            is_direct = jax.random.uniform(k5a, ()) < 0.5
+            ball_y_direct = jnp.clip(y_target + jax.random.uniform(k5b, (), minval=-0.04, maxval=0.04), -y_lim, y_lim)
+            ball_y_diag = jax.random.uniform(k5b, (), minval=-y_lim, maxval=y_lim)
+            ball_y_str = jnp.where(is_direct, ball_y_direct, ball_y_diag)
+            aim_str = jnp.array([x_goal - ball_x, y_target - ball_y_str], dtype=jnp.float32)
+
+            ball_y = jnp.where(is_bank, ball_y_bank, ball_y_str)
+            aim = jnp.where(is_bank, aim_bank, aim_str)
+            direction = aim / jnp.maximum(jnp.linalg.norm(aim), 1e-8)
+            speed = jax.random.uniform(k6, (), minval=1.5, maxval=4.0)
+            ball_v = jnp.array([direction[0] * speed, direction[1] * speed, 0.0, 0.0, 0.0, 0.0], dtype=jnp.float32)
+            return jnp.array([ball_x, ball_y], dtype=jnp.float32), ball_v, jnp.zeros(n_slides, dtype=jnp.float32)
+
+        if self.reset_mode == "rod_targeted":
+            rod_idx = self.control_rod_idx if self.control_rod_idx >= 0 else 3
+            rod_x = self._home_rod_xs[rod_idx]
+            n_figs = int(DEFAULT_FIGURE_COUNTS[rod_idx])
+            fig_i = jax.random.randint(k1, (), 0, n_figs)
+            fig_y = self._fig_ys_pad[rod_idx, fig_i]
+            ball_y = jnp.clip(fig_y + jax.random.uniform(k2, (), minval=-0.04, maxval=0.04), -0.28, 0.28)
+            offset = jax.random.uniform(k3, (), minval=0.055, maxval=0.09)
+            ball_x = rod_x + offset
+            aim = jnp.array([rod_x - ball_x, fig_y - ball_y], dtype=jnp.float32)
+            direction = aim / jnp.maximum(jnp.linalg.norm(aim), 1e-8)
+            speed = jax.random.uniform(k4, (), minval=0.5, maxval=2.0)
+            ball_v = jnp.array([direction[0] * speed, direction[1] * speed, 0.0, 0.0, 0.0, 0.0], dtype=jnp.float32)
+            return jnp.array([ball_x, ball_y], dtype=jnp.float32), ball_v, jnp.zeros(n_slides, dtype=jnp.float32)
+
+        # Default: random center spawn
+        ball_x = jax.random.uniform(k1, (), minval=-0.04, maxval=0.04)
+        ball_y = jax.random.uniform(k2, (), minval=-0.10, maxval=0.10)
+        vx = jax.random.uniform(k3, (), minval=-0.3, maxval=0.3)
+        vy = jax.random.uniform(k4, (), minval=-0.3, maxval=0.3)
+        slide_jitter = jax.random.uniform(k5, (n_slides,), minval=-1.0, maxval=1.0) * self._all_slide_spans
+        ball_v = jnp.array([vx, vy, 0.0, 0.0, 0.0, 0.0], dtype=jnp.float32)
+        return jnp.array([ball_x, ball_y], dtype=jnp.float32), ball_v, slide_jitter
+
+    def reset(self, rng: jax.Array) -> tuple[MJXEnvState, jax.Array]:
+        """Reset one environment instance."""
+        k_ball, k_dr, k_obs, k_next = jax.random.split(rng, 4)
+        ball_xy, ball_v, slide_jitter = self._sample_ball(k_ball)
+
+        qpos = jnp.zeros_like(self._init_data.qpos)
+        qvel = jnp.zeros_like(self._init_data.qvel)
+        qpos = qpos.at[self._all_slide_qadrs].set(slide_jitter)
+        qpos = qpos.at[self._ball_qadr : self._ball_qadr + 3].set(
+            jnp.array([ball_xy[0], ball_xy[1], self._ball_r], dtype=jnp.float32)
+        )
+        qpos = qpos.at[self._ball_qadr + 3 : self._ball_qadr + 7].set(
+            jnp.array([1.0, 0.0, 0.0, 0.0], dtype=jnp.float32)
+        )
+        qvel = qvel.at[self._ball_vadr : self._ball_vadr + 6].set(ball_v)
+
+        data = self._init_data.replace(
+            qpos=qpos,
+            qvel=qvel,
+            ctrl=jnp.zeros_like(self._init_data.ctrl),
+        )
+        data = mjx.forward(self.mjx_model, data)
+
+        track_rod = self.control_rod_idx if self.control_rod_idx >= 0 else 3
+        init_ball_p = data.xpos[self._ball_body_id]
+        init_ball_v = data.qvel[self._ball_vadr : self._ball_vadr + 3]
+        init_track_err = self._track_error(data, track_rod)
+
+        if self.cfg.domain_rand:
+            ks, kr = jax.random.split(k_dr)
+            j = self.cfg.ctrl_scale_jitter
+            ctrl_scale = jnp.array(
+                [
+                    jax.random.uniform(ks, (), minval=1.0 - j, maxval=1.0 + j),
+                    jax.random.uniform(kr, (), minval=1.0 - j, maxval=1.0 + j),
+                ],
+                dtype=jnp.float32,
+            )
+        else:
+            ctrl_scale = jnp.ones(2, dtype=jnp.float32)
+
+        state = MJXEnvState(
+            data=data,
+            rng=k_next,
+            step_count=jnp.int32(0),
+            ep_return=jnp.float32(0.0),
+            ep_touch_count=jnp.int32(0),
+            last_team_touch=jnp.int32(0),
+            last_home_rod=jnp.int32(-1),
+            last_uncooled_rod_step=jnp.full((4,), -1000, dtype=jnp.int32),
+            prev_ball_pos=init_ball_p,
+            prev_ball_vel=init_ball_v,
+            prev_ball_x=init_ball_p[0],
+            prev_track_error=init_track_err,
+            stall_steps=jnp.int32(0),
+            spin_spam_steps=jnp.int32(0),
+            prev_stalled=jnp.bool_(False),
+            prev_spin_spam=jnp.bool_(False),
+            ep_save_block=jnp.int32(0),
+            ep_shot_on_target=jnp.int32(0),
+            ep_pass_completed=jnp.int32(0),
+            ep_own_goal=jnp.int32(0),
+            ep_spin_spam=jnp.int32(0),
+            home_strike_phase=jnp.zeros((4,), dtype=jnp.int32),
+            home_cock_steps=jnp.zeros((4,), dtype=jnp.int32),
+            away_strike_phase=jnp.zeros((4,), dtype=jnp.int32),
+            away_cock_steps=jnp.zeros((4,), dtype=jnp.int32),
+            ctrl_scale=ctrl_scale,
+            dead_ball_steps=jnp.int32(0),
+            ep_slide_m=jnp.float32(0.0),
+            ep_spin_rad=jnp.float32(0.0),
+        )
+        obs = self.get_obs(data, k_obs)
+        return state, obs
+
+    def _expand_home_action(self, home_action: jax.Array) -> jax.Array:
+        if self.control_rod_idx < 0:
+            return home_action.reshape(8)
+        full = jnp.zeros((4, 2), dtype=jnp.float32)
+        full = full.at[self.control_rod_idx].set(home_action.reshape(2))
+        return full.reshape(8)
+
+    def _set_ctrl_data(self, data: mjx.Data, home_vel: jax.Array, away_vel: jax.Array, ctrl_scale: jax.Array) -> mjx.Data:
+        ctrl = data.ctrl
+        hv = home_vel.reshape(4, 2)
+        av = away_vel.reshape(4, 2)
+        slide_vmax = self.cfg.v_slide_max * ctrl_scale[0]
+        spin_wmax = self.cfg.w_spin_max * ctrl_scale[1]
+
+        # Apply home actuators (masked by _home_valid for single_rod)
+        h_s_vals = jnp.where(self._home_valid, hv[:, 0] * slide_vmax, ctrl[self._home_sact])
+        h_r_vals = jnp.where(self._home_valid, hv[:, 1] * spin_wmax, ctrl[self._home_ract])
+        ctrl = ctrl.at[self._home_sact].set(h_s_vals)
+        ctrl = ctrl.at[self._home_ract].set(h_r_vals)
+
+        # Apply away actuators if present (single_rod has _has_away_rods == False)
+        if self._has_away_rods:
+            a_s_vals = jnp.where(self._away_valid, av[:, 0] * self.cfg.v_slide_max, ctrl[self._away_sact])
+            a_r_vals = jnp.where(self._away_valid, av[:, 1] * self.cfg.w_spin_max, ctrl[self._away_ract])
+            ctrl = ctrl.at[self._away_sact].set(a_s_vals)
+            ctrl = ctrl.at[self._away_ract].set(a_r_vals)
+
+        return data.replace(ctrl=ctrl)
+
+    def _extract_contacts(self, d: mjx.Data) -> tuple[jax.Array, jax.Array, jax.Array, jax.Array]:
+        g0 = d.contact.geom[:, 0]
+        g1 = d.contact.geom[:, 1]
+        active = (d.contact.dist <= 1e-4) & (g0 >= 0) & (g1 >= 0)
+        b0 = (g0 == self._ball_geom_id) & active
+        b1 = (g1 == self._ball_geom_id) & active
+        hit = b0 | b1
+        other = jnp.where(b0, g1, jnp.where(b1, g0, 0))
+        teams = jnp.where(hit, self._geom_team[other], 0)
+        rods = jnp.where(hit, self._geom_rod[other], -1)
+        h_touch = jnp.any(teams == 1)
+        a_touch = jnp.any(teams == 2)
+        w_bank = jnp.any(teams == 3)
+        rod_hits = jnp.array([jnp.any((teams == 1) & (rods == r)) for r in range(4)], dtype=bool)
+        return h_touch, a_touch, w_bank, rod_hits
+
+    def step(
+        self,
+        state: MJXEnvState,
+        home_action: jax.Array,
+        away_vel_action: jax.Array,
+        anneal_progress: jax.Array | float = 0.0,
+        new_away_strike_phase: jax.Array | None = None,
+        new_away_cock_steps: jax.Array | None = None,
+    ) -> tuple[MJXEnvState, jax.Array, jax.Array, jax.Array, dict[str, jax.Array]]:
+        """Advance environment by frame_skip physics steps and auto-reset on done."""
+        home_raw = jnp.clip(home_action, -1.0, 1.0).astype(jnp.float32)
+        home_rod_states = self._read_rod_states(state.data, "home")
+
+        if self.control_rod_idx >= 0:
+            r_idx = self.control_rod_idx
+            vel_2d, phase_1, csteps_1 = apply_action_mode_to_vel(
+                home_raw,
+                home_rod_states[r_idx : r_idx + 1],
+                self._home_slide_lims[r_idx : r_idx + 1],
+                self.cfg.v_slide_max,
+                self.cfg.w_spin_max,
+                self.action_mode,
+                state.home_strike_phase[r_idx : r_idx + 1],
+                state.home_cock_steps[r_idx : r_idx + 1],
+                kp_slide=self.cfg.kp_slide,
+                kd_slide=self.cfg.kd_slide,
+                kp_spin=self.cfg.kp_spin,
+                kd_spin=self.cfg.kd_spin,
+                kick_threshold=self.cfg.kick_threshold,
+                tilt_threshold=self.cfg.tilt_threshold,
+                cock_angle=self.cfg.cock_angle,
+                max_cock_steps=self.cfg.max_cock_steps,
+            )
+            home_vel_8d = self._expand_home_action(vel_2d)
+            new_h_phase = state.home_strike_phase.at[r_idx].set(phase_1[0])
+            new_h_csteps = state.home_cock_steps.at[r_idx].set(csteps_1[0])
+        else:
+            home_vel_8d, new_h_phase, new_h_csteps = apply_action_mode_to_vel(
+                home_raw,
+                home_rod_states,
+                self._home_slide_lims,
+                self.cfg.v_slide_max,
+                self.cfg.w_spin_max,
+                self.action_mode,
+                state.home_strike_phase,
+                state.home_cock_steps,
+                kp_slide=self.cfg.kp_slide,
+                kd_slide=self.cfg.kd_slide,
+                kp_spin=self.cfg.kp_spin,
+                kd_spin=self.cfg.kd_spin,
+                kick_threshold=self.cfg.kick_threshold,
+                tilt_threshold=self.cfg.tilt_threshold,
+                cock_angle=self.cfg.cock_angle,
+                max_cock_steps=self.cfg.max_cock_steps,
+            )
+
+        max_active = int(self.cfg.max_active_rods)
+        if max_active > 0 and max_active < 4 and self.control_rod_idx < 0:
+            hv = home_vel_8d.reshape(4, 2)
+            tie_eps = jnp.array([0.0, 1e-7, 2e-7, 3e-7], dtype=jnp.float32)
+            scores = jnp.hypot(hv[:, 0], hv[:, 1]) + tie_eps
+            kth = jnp.sort(scores)[4 - max_active]
+            active_mask = scores >= kth
+            home_vel_8d = jnp.where(active_mask[:, None], hv, 0.0).reshape(8)
+
+        away_vel_8d = jnp.clip(away_vel_action.reshape(8), -1.0, 1.0).astype(jnp.float32)
+        data_ctrl = self._set_ctrl_data(state.data, home_vel_8d, away_vel_8d, state.ctrl_scale)
+
+        def _substep(carry, _):
+            d, ht, at, wb, r_hits = carry
+            d_next = mjx.step(self.mjx_model, d)
+            ht_s, at_s, wb_s, rh_s = self._extract_contacts(d_next)
+            return (d_next, ht | ht_s, at | at_s, wb | wb_s, r_hits | rh_s), None
+
+        init_carry = (
+            data_ctrl,
+            jnp.bool_(False),
+            jnp.bool_(False),
+            jnp.bool_(False),
+            jnp.zeros((4,), dtype=bool),
+        )
+        (data_next, h_touch, a_touch, wall_bank, rod_hits), _ = jax.lax.scan(
+            _substep, init_carry, None, length=int(self.cfg.frame_skip)
+        )
+
+        step_count = state.step_count + 1
+        ball_p = data_next.xpos[self._ball_body_id]
+        ball_v = data_next.qvel[self._ball_vadr : self._ball_vadr + 3]
+
+        home_goal = jnp.all(jnp.abs(ball_p - self._goal_home_pos) <= (self._goal_home_size + 1e-4))
+        away_goal = jnp.all(jnp.abs(ball_p - self._goal_away_pos) <= (self._goal_away_size + 1e-4))
+        oob = (
+            (jnp.abs(ball_p[0]) > 0.90)
+            | (jnp.abs(ball_p[1]) > 0.50)
+            | (ball_p[2] < -0.05)
+            | (ball_p[2] > 0.35)
+        )
+
+        # ITSF dead-ball auto-reserve when stranded in unreachable gaps
+        k_res, k_reset, k_obs, k_next = jax.random.split(state.rng, 4)
+        if self.cfg.dead_ball_reserve_steps > 0 and self.control_rod_idx < 0:
+            speed_xy = jnp.hypot(ball_v[0], ball_v[1])
+            min_dx = jnp.min(jnp.abs(ball_p[0] - self._all_rod_xs))
+            is_dead = (~home_goal) & (~away_goal) & (~oob) & (((speed_xy < 0.04) & (min_dx > 0.045)) | (speed_xy < 0.02))
+            dead_ball_steps = jnp.where(is_dead, state.dead_ball_steps + 1, 0)
+            do_reserve = dead_ball_steps >= self.cfg.dead_ball_reserve_steps
+
+            def _do_reserve(d: mjx.Data) -> mjx.Data:
+                k1, k2, k3, k4 = jax.random.split(k_res, 4)
+                side = jnp.where(jax.random.uniform(k1, ()) < 0.5, -1.0, 1.0)
+                rx = jax.random.uniform(k2, (), minval=-0.03, maxval=0.03)
+                rvx = jax.random.uniform(k3, (), minval=-0.15, maxval=0.15)
+                rvy = jax.random.uniform(k4, (), minval=0.7, maxval=1.0)
+                qp = d.qpos.at[self._ball_qadr : self._ball_qadr + 3].set(
+                    jnp.array([rx, side * 0.26, self._ball_r], dtype=jnp.float32)
+                )
+                qp = qp.at[self._ball_qadr + 3 : self._ball_qadr + 7].set(
+                    jnp.array([1.0, 0.0, 0.0, 0.0], dtype=jnp.float32)
+                )
+                qv = d.qvel.at[self._ball_vadr : self._ball_vadr + 6].set(
+                    jnp.array([rvx, -side * rvy, 0.0, 0.0, 0.0, 0.0], dtype=jnp.float32)
+                )
+                return mjx.forward(self.mjx_model, d.replace(qpos=qp, qvel=qv))
+
+            data_next = jax.lax.cond(do_reserve, _do_reserve, lambda d: d, data_next)
+            dead_ball_steps = jnp.where(do_reserve, jnp.int32(0), dead_ball_steps)
+            ball_p = data_next.xpos[self._ball_body_id]
+            ball_v = data_next.qvel[self._ball_vadr : self._ball_vadr + 3]
+        else:
+            dead_ball_steps = jnp.int32(0)
+
+        is_timeout = (step_count >= self.cfg.max_episode_steps) & (~home_goal) & (~away_goal) & (~oob)
+
+        # EventDetector parity logic
+        # Find touched rod (if any)
+        any_rod_idx = jnp.argmax(rod_hits)
+        pass_completed = h_touch & (state.last_home_rod >= 0) & jnp.any(rod_hits & (jnp.arange(4) != state.last_home_rod))
+
+        new_last_team = jnp.where(h_touch, 1, jnp.where(a_touch, 2, state.last_team_touch))
+        new_last_home_rod = jnp.where(h_touch, any_rod_idx, jnp.where(a_touch, -1, state.last_home_rod))
+
+        # Touch cooldown per rod
+        uncooled_mask = rod_hits & ((step_count - state.last_uncooled_rod_step) >= self.cfg.cooldown_steps)
+        uncooled_hit = jnp.any(uncooled_mask)
+        new_last_uncooled = jnp.where(uncooled_mask, step_count, state.last_uncooled_rod_step)
+        touch_cooldown_active = h_touch & (~uncooled_hit)
+
+        # Shot on target
+        vx = ball_v[0]
+        x = ball_p[0]
+        dt_shot = (0.60 - x) / jnp.maximum(vx, 1e-6)
+        y_shot = ball_p[1] + ball_v[1] * dt_shot
+        shot_on_target = h_touch & (vx >= self.cfg.shot_min_vx) & (x <= 0.60) & (jnp.abs(y_shot) <= self.cfg.shot_target_y)
+
+        # Save block
+        pvx = state.prev_ball_vel[0]
+        px = state.prev_ball_pos[0]
+        dt_save = (-0.60 - px) / jnp.minimum(pvx, -1e-6)
+        y_save = state.prev_ball_pos[1] + state.prev_ball_vel[1] * dt_save
+        save_block = (
+            h_touch
+            & (rod_hits[0] | rod_hits[1])
+            & (pvx <= self.cfg.save_max_prev_vx)
+            & (px >= -0.60)
+            & (dt_save >= 0.0)
+            & (jnp.abs(y_save) <= self.cfg.save_target_y)
+            & (vx > self.cfg.save_min_post_vx)
+        )
+
+        own_goal = away_goal & (new_last_team == 1)
+
+        speed = jnp.linalg.norm(ball_v)
+        stall_steps = jnp.where(speed < self.cfg.stall_speed_threshold, state.stall_steps + 1, 0)
+        ball_stalled = stall_steps >= self.cfg.stall_threshold_steps
+
+        spin_cmds = home_vel_8d[1::2] if self.control_rod_idx < 0 else home_vel_8d[2 * self.control_rod_idx + 1 : 2 * self.control_rod_idx + 2]
+        mean_spin = jnp.mean(jnp.abs(spin_cmds))
+        if self.control_rod_idx >= 0:
+            rod_dist = jnp.abs(ball_p[0] - self._home_rod_xs[self.control_rod_idx])
+        else:
+            rod_dist = jnp.min(jnp.abs(ball_p[0] - self._home_rod_xs))
+        spin_spam_steps = jnp.where(
+            (mean_spin > self.cfg.spin_spam_threshold) & (rod_dist > self.cfg.spin_spam_ball_dist),
+            state.spin_spam_steps + 1,
+            0,
+        )
+        spin_spam = spin_spam_steps >= self.cfg.spin_spam_steps
+
+        # AnnealedRewardEngine parity
+        ap = jnp.clip(jnp.asarray(anneal_progress, dtype=jnp.float32), 0.0, 1.0)
+        scale = 1.0 - ap * (1.0 - self.cfg.min_shaping_scale)
+        progress_sign = -1.0 if (self.task == "C" and self.control_rod_idx < 0) else 1.0
+
+        track_rod = self.control_rod_idx if self.control_rod_idx >= 0 else 3
+        track_error = self._track_error(data_next, track_rod)
+
+        r_progress = scale * progress_sign * self.cfg.ball_progress * (ball_p[0] - state.prev_ball_x)
+        r_track = scale * self.cfg.ball_track * (state.prev_track_error - track_error)
+        r_touch = jnp.where(h_touch & (~touch_cooldown_active), scale * self.cfg.touch, 0.0)
+        r_touch_fwd = jnp.where(h_touch, scale * self.cfg.touch_forward * jnp.maximum(0.0, vx), 0.0)
+        r_shot = jnp.where(shot_on_target, scale * self.cfg.shot_on_target, 0.0)
+        r_save = jnp.where(save_block, scale * self.cfg.save_block, 0.0)
+        r_pass = jnp.where(pass_completed, scale * self.cfg.pass_completed, 0.0)
+
+        oob_home_fault = oob & (new_last_team == 1)
+        oob_away_fault = oob & (new_last_team == 2)
+
+        r_goal_h = jnp.where(home_goal, self.cfg.goal_home, 0.0)
+        r_goal_a = jnp.where(away_goal, self.cfg.goal_away, 0.0)
+        if self.cfg.oob_fault_loss:
+            r_oob = jnp.where(
+                oob_home_fault,
+                self.cfg.goal_away - abs(self.cfg.oob_extra_penalty),
+                jnp.where(oob_away_fault, self.cfg.goal_home, jnp.where(oob, -abs(self.cfg.oob_penalty), 0.0)),
+            )
+        else:
+            r_oob = jnp.where(oob, -abs(self.cfg.oob_penalty), 0.0)
+        r_timeout = jnp.where(is_timeout, -abs(self.cfg.timeout_penalty), 0.0)
+        r_stall = jnp.where(ball_stalled, -abs(self.cfg.stall_penalty), 0.0)
+        r_spam = jnp.where(spin_spam, -abs(self.cfg.spin_spam_penalty), 0.0)
+        r_own = jnp.where(own_goal, -abs(self.cfg.own_goal_penalty), 0.0)
+        r_airborne = jnp.where(
+            (new_last_team == 1) & (ball_p[2] > 0.08),
+            -abs(self.cfg.airborne_penalty),
+            0.0,
+        )
+
+        dt_ctrl = jnp.float32(float(self.cfg.frame_skip) * float(self.mj_model.opt.timestep))
+        home_rods_next = self._read_rod_states(data_next, "home")
+        if self.control_rod_idx >= 0:
+            r_sv = jnp.abs(home_rods_next[self.control_rod_idx, 2])
+            r_wv = jnp.abs(home_rods_next[self.control_rod_idx, 3])
+        else:
+            r_sv = jnp.sum(jnp.abs(home_rods_next[:, 2]))
+            r_wv = jnp.sum(jnp.abs(home_rods_next[:, 3]))
+        delta_slide = r_sv * dt_ctrl
+        delta_spin = r_wv * dt_ctrl
+        r_move = -(
+            jnp.float32(abs(self.cfg.move_slide_penalty)) * delta_slide
+            + jnp.float32(abs(self.cfg.move_spin_penalty)) * delta_spin
+        )
+
+        reward = (
+            r_progress
+            + r_track
+            + r_touch
+            + r_touch_fwd
+            + r_shot
+            + r_save
+            + r_pass
+            + r_goal_h
+            + r_goal_a
+            + self.cfg.alive
+            + r_oob
+            + r_timeout
+            + r_stall
+            + r_spam
+            + r_own
+            + r_airborne
+            + r_move
+        ).astype(jnp.float32)
+
+        terminated = home_goal | away_goal | oob
+        truncated = (step_count >= self.cfg.max_episode_steps) & (~terminated)
+        done = terminated | truncated
+
+        ep_return = state.ep_return + reward
+        ep_touch_count = state.ep_touch_count + jnp.where(
+            rod_hits[self.control_rod_idx] if self.control_rod_idx >= 0 else h_touch, 1, 0
+        )
+        ep_save_block = state.ep_save_block + jnp.int32(save_block)
+        ep_shot_on_target = state.ep_shot_on_target + jnp.int32(shot_on_target)
+        ep_pass_completed = state.ep_pass_completed + jnp.int32(pass_completed)
+        ep_own_goal = state.ep_own_goal + jnp.int32(own_goal)
+        ep_spin_spam = state.ep_spin_spam + jnp.int32(spin_spam & (~state.prev_spin_spam))
+
+        running_state = MJXEnvState(
+            data=data_next,
+            rng=k_next,
+            step_count=step_count,
+            ep_return=ep_return,
+            ep_touch_count=ep_touch_count,
+            last_team_touch=new_last_team,
+            last_home_rod=new_last_home_rod,
+            last_uncooled_rod_step=new_last_uncooled,
+            prev_ball_pos=ball_p,
+            prev_ball_vel=ball_v,
+            prev_ball_x=ball_p[0],
+            prev_track_error=track_error,
+            stall_steps=stall_steps,
+            spin_spam_steps=spin_spam_steps,
+            prev_stalled=ball_stalled,
+            prev_spin_spam=spin_spam,
+            ep_save_block=ep_save_block,
+            ep_shot_on_target=ep_shot_on_target,
+            ep_pass_completed=ep_pass_completed,
+            ep_own_goal=ep_own_goal,
+            ep_spin_spam=ep_spin_spam,
+            home_strike_phase=new_h_phase,
+            home_cock_steps=new_h_csteps,
+            away_strike_phase=(
+                state.away_strike_phase if new_away_strike_phase is None else new_away_strike_phase
+            ),
+            away_cock_steps=(
+                state.away_cock_steps if new_away_cock_steps is None else new_away_cock_steps
+            ),
+            ctrl_scale=state.ctrl_scale,
+            dead_ball_steps=dead_ball_steps,
+            ep_slide_m=state.ep_slide_m + delta_slide,
+            ep_spin_rad=state.ep_spin_rad + delta_spin,
+        )
+
+        # Auto-reset branch for terminated/truncated environments
+        reset_state, reset_obs = self.reset(k_reset)
+        obs_running = self.get_obs(data_next, k_obs)
+
+        next_state = jax.tree.map(lambda r_s, c_s: jnp.where(done, r_s, c_s), reset_state, running_state)
+        next_obs = jnp.where(done, reset_obs, obs_running)
+
+        metrics = {
+            "done": done.astype(jnp.float32),
+            "home_goal": home_goal.astype(jnp.float32),
+            "away_goal": away_goal.astype(jnp.float32),
+            "oob": oob.astype(jnp.float32),
+            "oob_home_fault": oob_home_fault.astype(jnp.float32),
+            "oob_away_fault": oob_away_fault.astype(jnp.float32),
+            "ep_return": ep_return,
+            "ep_len": step_count.astype(jnp.float32),
+            "touched": (ep_touch_count > 0).astype(jnp.float32),
+            "save_block": (ep_save_block > 0).astype(jnp.float32),
+            "shot_on_target": (ep_shot_on_target > 0).astype(jnp.float32),
+            "pass_completed": (ep_pass_completed > 0).astype(jnp.float32),
+            "own_goal": (ep_own_goal > 0).astype(jnp.float32),
+            "spin_spam": (ep_spin_spam > 0).astype(jnp.float32),
+            "ep_slide_m": state.ep_slide_m + delta_slide,
+            "ep_spin_rad": state.ep_spin_rad + delta_spin,
+        }
+        return next_state, next_obs, reward, done, metrics
