@@ -81,6 +81,8 @@ def run_tournament(n_episodes: int = 20, out_prefix: Path = SIM_ROOT / "runs" / 
         ("R4_GPU1_vel_dr", "npz", "runs/round4_gpu1/r4_vel_sp_gentle_dr/best_policy.npz", {"_mode": "vel"}),
         ("R4_Macro_20hz", "sb3", "runs/round4_cpu_macro/r4_macro_20hz_mixed/best_model.zip", {"_mode": "macro", "decision_skip": 5, "skills": ["defend", "block_lane", "clear", "pass_to", "shoot", "shoot_soft", "catch", "lift"]}),
         ("R4_Macro_20hz_dr", "sb3", "runs/round4_cpu_macro/r4_macro_20hz_mixed_dr/best_model.zip", {"_mode": "macro", "decision_skip": 5, "skills": ["defend", "block_lane", "clear", "pass_to", "shoot", "shoot_soft", "catch", "lift"]}),
+        ("R5_Macro_20hz", "sb3", "runs/round5_cpu_macro/r5_macro_20hz_mixed/best_model.zip", {"_mode": "macro", "decision_skip": 5, "skills": ["defend", "block_lane", "clear", "clear_soft", "pass_to", "shoot", "shoot_soft", "catch", "lift"]}),
+        ("R5_Macro_20hz_dr", "sb3", "runs/round5_cpu_macro/r5_macro_20hz_mixed_dr/best_model.zip", {"_mode": "macro", "decision_skip": 5, "skills": ["defend", "block_lane", "clear", "clear_soft", "pass_to", "shoot", "shoot_soft", "catch", "lift"]}),
     ]
 
     full_results: list[dict[str, Any]] = []

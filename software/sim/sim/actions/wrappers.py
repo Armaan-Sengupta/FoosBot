@@ -43,10 +43,11 @@ DEFAULT_FIGURE_YS: dict[str, np.ndarray] = {
     "fwd": np.array([-0.20, 0.0, 0.20]),
 }
 _STRIKE_SKILL_PARAMS: dict[str, tuple[float, float]] = {
-    "clear": (1.0, -0.7),
-    "pass_to": (0.65, -0.5),
-    "shoot": (1.0, -0.8),
-    "shoot_soft": (0.60, -0.45),
+    "clear": (1.0, 0.70),
+    "clear_soft": (0.60, 0.55),
+    "pass_to": (0.65, 0.55),
+    "shoot": (1.0, 0.80),
+    "shoot_soft": (0.58, 0.55),
 }
 
 
@@ -443,7 +444,7 @@ class MacroActionWrapper(_BaseFoosballActionWrapper):
         if skill in _STRIKE_SKILL_PARAMS:
             whip_power, cock_angle = _STRIKE_SKILL_PARAMS[skill]
             if in_strike_zone:
-                spin_cmd = float(whip_power * self._kick_dir)
+                spin_cmd = float(-whip_power * self._kick_dir)
             else:
                 spin_cmd = self._pd_spin_cmd(
                     cock_angle * self._kick_dir, angle, spin_v, self.kp_spin, self.kd_spin

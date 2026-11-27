@@ -15,7 +15,7 @@ _FOOT_LOCAL_Z = -0.062875
 _BALL_RADIUS = 0.018
 _FOOT_HALF_Y = 0.010
 
-ROD_SKILLS = ("defend", "block_lane", "clear", "pass_to", "shoot", "catch", "lift")
+ROD_SKILLS = ("defend", "block_lane", "clear", "clear_soft", "pass_to", "shoot", "shoot_soft", "catch", "lift")
 
 
 def _wrap_pi(angle: float) -> float:
@@ -451,7 +451,8 @@ def execute_rod_skill(
         spin_cmd = _hold_spin(0.20, rod_spin, rod_spin_vel, dir_sign, max_cmd=0.6)
         return _sanitize_cmd(slide_cmd, spin_cmd)
 
-    if name == "clear":
+    if name in ("clear", "clear_soft"):
+        eff_power = power if name == "clear" else min(power, 0.60)
         aim_offset = 0.0
         if target_y is not None:
             aim_offset = float(np.clip((float(ball_y) - float(target_y)) * 0.025, -0.008, 0.008))
@@ -465,7 +466,7 @@ def execute_rod_skill(
             rod_spin,
             figure_ys,
             direction=dir_sign,
-            power=power,
+            power=eff_power,
             slide_limit=slide_limit,
             rod_slide_vel=rod_slide_vel,
             rod_spin_vel=rod_spin_vel,
@@ -505,7 +506,8 @@ def execute_rod_skill(
             max_bounces=max_bounces,
         )
 
-    if name == "shoot":
+    if name in ("shoot", "shoot_soft"):
+        eff_power = power if name == "shoot" else min(power, 0.58)
         goal_y = float(target_y) if target_y is not None else (-0.075 if ball_y >= 0.0 else 0.075)
         aim_offset = float(np.clip((float(ball_y) - goal_y) * 0.025, -0.008, 0.008))
         return timed_kick(
@@ -518,7 +520,7 @@ def execute_rod_skill(
             rod_spin,
             figure_ys,
             direction=dir_sign,
-            power=power,
+            power=eff_power,
             slide_limit=slide_limit,
             rod_slide_vel=rod_slide_vel,
             rod_spin_vel=rod_spin_vel,

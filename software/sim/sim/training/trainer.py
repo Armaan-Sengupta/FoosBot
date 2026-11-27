@@ -347,6 +347,8 @@ class FoosballMetricsAndAnnealCallback(BaseCallback):
             ("home_goal", "rollout/home_goal_rate"),
             ("away_goal", "rollout/away_goal_rate"),
             ("oob", "rollout/oob_rate"),
+            ("oob_home_fault", "rollout/oob_home_fault_rate"),
+            ("oob_away_fault", "rollout/oob_away_fault_rate"),
             ("touched", "rollout/touched_rate"),
             ("touch_count", "rollout/touch_count_mean"),
             ("save_block", "rollout/save_block_rate"),
@@ -466,6 +468,12 @@ def train_sb3_ppo(
     device = config.get("device", "auto")
     env_kwargs = env_kwargs_from_config_v2(config)
 
+    eval_env_kwargs = dict(env_kwargs)
+    if config.get("eval_away_policy") is not None:
+        eval_env_kwargs["away_policy"] = str(config["eval_away_policy"])
+    if config.get("eval_domain_rand") is not None:
+        eval_env_kwargs["domain_rand"] = bool(config["eval_domain_rand"])
+
     raw_venv = build_vec_env_v2(
         n_envs=n_envs,
         task=task,
@@ -484,7 +492,7 @@ def train_sb3_ppo(
         use_subprocess=False,
         action_mode=action_mode,
         action_kwargs=action_kwargs,
-        **env_kwargs,
+        **eval_env_kwargs,
     )
 
     latest_model_path = output_dir / "latest_model.zip"
@@ -518,6 +526,10 @@ def train_sb3_ppo(
         eval_env.obs_rms = env.obs_rms
         eval_env.training = False
         eval_env.norm_reward = False
+        if config.get("eval_anneal_progress") is not None and _env_has_attr(
+            eval_env, "set_anneal_progress"
+        ):
+            eval_env.env_method("set_anneal_progress", float(config["eval_anneal_progress"]))
 
         if resuming:
             model = PPO.load(str(latest_model_path), env=env, device=device)
@@ -560,9 +572,10 @@ def train_sb3_ppo(
                 device=device,
             )
 
+        initial_timesteps = int(model.num_timesteps) if resuming else 0
         metrics_cb = FoosballMetricsAndAnnealCallback(target_timesteps=target_timesteps)
         metrics_cb.anneal_progress = float(
-            np.clip(model.num_timesteps / max(1, target_timesteps), 0.0, 1.0)
+            np.clip(initial_timesteps / max(1, target_timesteps), 0.0, 1.0)
         )
         ckpt_cb = CheckpointAndSignalCallback(
             output_dir=output_dir,
@@ -574,7 +587,7 @@ def train_sb3_ppo(
             config=config,
             metrics_cb=metrics_cb,
             stop_event=stop_event,
-            initial_timesteps=int(model.num_timesteps),
+            initial_timesteps=initial_timesteps,
         )
         eval_freq_calls = max(1, int(config.get("eval_freq", 10_000)) // n_envs)
         eval_cb = EvalCallback(
@@ -607,7 +620,7 @@ def train_sb3_ppo(
                 prev_handlers[sig] = signal.getsignal(sig)
                 signal.signal(sig, _handle_stop)
 
-        remaining_steps = max(0, target_timesteps - int(model.num_timesteps))
+        remaining_steps = max(0, target_timesteps - initial_timesteps)
         if remaining_steps > 0:
             try:
                 model.learn(
