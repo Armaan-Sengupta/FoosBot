@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Render 3D MuJoCo match highlights (.webp and .gif) for trained FoosBot policies.
+"""Render 3D MuJoCo match highlights (.mp4, .webp, and .gif) for trained FoosBot policies.
 
 Usage (headless EGL)::
 
@@ -11,6 +11,7 @@ from __future__ import annotations
 import argparse
 import os
 import shutil
+import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -423,6 +424,58 @@ def save_gif(frames: list[Image.Image], path: Path, duration_ms: int = 40, color
     )
 
 
+def save_mp4(frames: list[Image.Image], path: Path, fps: float = 25.0) -> None:
+    """Encode RGB frames into an H.264 MP4 (yuv420p, +faststart) via imageio-ffmpeg."""
+    import imageio_ffmpeg
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    w, h = frames[0].size
+    ffmpeg_exe = imageio_ffmpeg.get_ffmpeg_exe()
+    cmd = [
+        ffmpeg_exe,
+        "-y",
+        "-f",
+        "rawvideo",
+        "-vcodec",
+        "rawvideo",
+        "-s",
+        f"{w}x{h}",
+        "-pix_fmt",
+        "rgb24",
+        "-r",
+        f"{fps:g}",
+        "-i",
+        "-",
+        "-an",
+        "-c:v",
+        "libx264",
+        "-preset",
+        "medium",
+        "-crf",
+        "20",
+        "-pix_fmt",
+        "yuv420p",
+        "-movflags",
+        "+faststart",
+        str(path),
+    ]
+    proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    assert proc.stdin is not None
+    try:
+        for frame in frames:
+            rgb = frame if frame.mode == "RGB" else frame.convert("RGB")
+            proc.stdin.write(rgb.tobytes())
+        proc.stdin.close()
+        stderr = proc.stderr.read().decode("utf-8", errors="replace") if proc.stderr is not None else ""
+        ret = proc.wait()
+    except Exception:
+        proc.kill()
+        proc.wait()
+        raise
+    if ret != 0:
+        raise RuntimeError(f"ffmpeg MP4 encoding failed (exit {ret}):\n{stderr}")
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Render 3D MuJoCo match videos for a FoosBot NPZ policy.")
     parser.add_argument("--checkpoint", type=Path, default=DEFAULT_CKPT, help="Path to best_policy.npz checkpoint.")
@@ -434,6 +487,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--home-label", type=str, default="R5_GPU1_vel_dr (19-1-0)", help="HUD Home label.")
     parser.add_argument("--away-label", type=str, default="Classical Hard (Zero-OOB)", help="HUD Away label.")
     parser.add_argument("--capture-every", type=int, default=4, help="Capture every N 100Hz steps (4 -> 25fps).")
+    parser.add_argument("--mp4-only", action="store_true", help="Skip WebP/GIF encoding and export MP4 files only.")
     parser.add_argument("--copy-highlight", type=Path, default=None, help="Optional destination to copy highlight GIF.")
     parser.add_argument("--check-frame", type=Path, default=None, help="Optional path to save a QA PNG frame.")
     return parser
@@ -466,6 +520,7 @@ def main(argv: list[str] | None = None) -> None:
     print(f"Selected highlight win seed: {highlight_ep.seed} ({highlight_ep.outcome}, {highlight_ep.duration_s:.2f}s)", flush=True)
 
     duration_ms = int(round(args.capture_every * 10))  # 10ms per 100Hz step
+    fps = 100.0 / max(args.capture_every, 1)
     reel_frames = render_episodes(
         reel_eps,
         home_adapter,
@@ -477,12 +532,17 @@ def main(argv: list[str] | None = None) -> None:
         outro_frames=28,
         save_check_frame_path=args.check_frame,
     )
-    webp_path = args.out_dir / f"{args.prefix}_5games_3d.webp"
-    gif_path = args.out_dir / f"{args.prefix}_5games_3d.gif"
-    save_webp(reel_frames, webp_path, duration_ms=duration_ms)
-    save_gif(reel_frames, gif_path, duration_ms=duration_ms)
-    print(f"Saved 5-game WebP ({len(reel_frames)} frames, {webp_path.stat().st_size / 1024:.1f} KiB): {webp_path}", flush=True)
-    print(f"Saved 5-game GIF  ({len(reel_frames)} frames, {gif_path.stat().st_size / 1024:.1f} KiB): {gif_path}", flush=True)
+    mp4_reel_path = args.out_dir / f"{args.prefix}_5games_3d.mp4"
+    save_mp4(reel_frames, mp4_reel_path, fps=fps)
+    print(f"Saved 5-game MP4  ({len(reel_frames)} frames, {mp4_reel_path.stat().st_size / 1024:.1f} KiB): {mp4_reel_path}", flush=True)
+
+    if not args.mp4_only:
+        webp_path = args.out_dir / f"{args.prefix}_5games_3d.webp"
+        gif_path = args.out_dir / f"{args.prefix}_5games_3d.gif"
+        save_webp(reel_frames, webp_path, duration_ms=duration_ms)
+        save_gif(reel_frames, gif_path, duration_ms=duration_ms)
+        print(f"Saved 5-game WebP ({len(reel_frames)} frames, {webp_path.stat().st_size / 1024:.1f} KiB): {webp_path}", flush=True)
+        print(f"Saved 5-game GIF  ({len(reel_frames)} frames, {gif_path.stat().st_size / 1024:.1f} KiB): {gif_path}", flush=True)
 
     hl_frames = render_episodes(
         [highlight_ep],
@@ -494,14 +554,18 @@ def main(argv: list[str] | None = None) -> None:
         intro_frames=8,
         outro_frames=24,
     )
-    hl_path = args.out_dir / f"{args.prefix}_win_highlight.gif"
-    save_gif(hl_frames, hl_path, duration_ms=duration_ms)
-    print(f"Saved highlight GIF ({len(hl_frames)} frames, {hl_path.stat().st_size / 1024:.1f} KiB): {hl_path}", flush=True)
+    mp4_hl_path = args.out_dir / f"{args.prefix}_win_highlight.mp4"
+    save_mp4(hl_frames, mp4_hl_path, fps=fps)
+    print(f"Saved highlight MP4 ({len(hl_frames)} frames, {mp4_hl_path.stat().st_size / 1024:.1f} KiB): {mp4_hl_path}", flush=True)
 
-    if args.copy_highlight is not None:
-        args.copy_highlight.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(hl_path, args.copy_highlight)
-        print(f"Copied highlight GIF -> {args.copy_highlight}", flush=True)
+    if not args.mp4_only:
+        hl_path = args.out_dir / f"{args.prefix}_win_highlight.gif"
+        save_gif(hl_frames, hl_path, duration_ms=duration_ms)
+        print(f"Saved highlight GIF ({len(hl_frames)} frames, {hl_path.stat().st_size / 1024:.1f} KiB): {hl_path}", flush=True)
+        if args.copy_highlight is not None:
+            args.copy_highlight.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(hl_path, args.copy_highlight)
+            print(f"Copied highlight GIF -> {args.copy_highlight}", flush=True)
 
 
 if __name__ == "__main__":
