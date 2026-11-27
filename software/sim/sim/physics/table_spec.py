@@ -196,13 +196,13 @@ class PhysicsConfig:
 
     default_solimp: tuple[float, float, float] = (0.9, 0.95, 0.001)
 
-    # Friction triplets (sliding, torsional, rolling)
-    default_friction: tuple[float, float, float] = (0.40, 0.0004, 0.0004)
-    floor_friction: tuple[float, float, float] = (0.40, 0.0004, 0.0004)
-    ramp_friction: tuple[float, float, float] = (0.40, 0.0004, 0.0004)
+    # Friction triplets (sliding, torsional, rolling) — ITSF laminate/urethane surface + grippy player feet
+    default_friction: tuple[float, float, float] = (0.50, 0.0010, 0.0010)
+    floor_friction: tuple[float, float, float] = (0.50, 0.0010, 0.0010)
+    ramp_friction: tuple[float, float, float] = (0.50, 0.0010, 0.0010)
     wall_friction: tuple[float, float, float] = (0.25, 0.0004, 0.0003)
-    player_friction: tuple[float, float, float] = (0.35, 0.0008, 0.0005)
-    ball_friction: tuple[float, float, float] = (0.20, 0.0003, 0.0003)
+    player_friction: tuple[float, float, float] = (0.60, 0.0012, 0.0010)
+    ball_friction: tuple[float, float, float] = (0.35, 0.0008, 0.0008)
 
     def solref_for(self, restitution: float) -> tuple[float, float]:
         """Direct solref for ``restitution`` at this config's contact stiffness."""
