@@ -1,0 +1,42 @@
+# Round 3 Track D Macro RL vs Classical Hard on v2.1 physics (20s, dead-ball auto-reserve).
+
+seed: 21
+device: cpu
+algo: ppo
+action_mode: macro
+action_kwargs:
+  decision_skip: 10
+
+task: B
+constraint: none
+obs_mode: full
+reset_mode: random
+away_policy: classical_hard
+domain_rand: false
+max_episode_steps: 2000
+dead_ball_reserve_steps: 150
+timeout_penalty: 0.25
+
+ball_track: 0.02
+touch: 0.01
+touch_forward: 0.03
+oob_penalty: 0.25
+ball_progress: 0.01
+
+n_envs: 16
+total_timesteps: 1500000
+checkpoint_freq: 50000
+n_steps: 256
+batch_size: 256
+learning_rate: 0.00015
+n_epochs: 8
+gamma: 0.995
+gae_lambda: 0.95
+clip_range: 0.15
+target_kl: 0.02
+entropy: 0.008
+
+eval_freq: 50000
+n_eval_episodes: 10
+progress_bar: false
+use_subprocess: true
