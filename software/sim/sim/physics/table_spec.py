@@ -232,22 +232,22 @@ class PhysicsConfig:
     def ball_solref(self) -> tuple[float, float]:
         return self.solref_for(self.ball_restitution)
 
-    # Joint dynamics
+    # Joint dynamics (Hardware-matched Option A: reflected 42BLS GT2 20T slide inertia, M8325s ~120KV 1:1 spin inertia)
     joint_damping: float = 0.05
     joint_armature: float = 0.001
     slide_damping: float = 1.5
-    slide_armature: float = 0.02
+    slide_armature: float = 0.18
     spin_damping: float = 0.04
-    spin_armature: float = 0.002
+    spin_armature: float = 0.0006
 
-    # Capstone motor sizing limits (tools/motor_sizing*.py)
+    # Hardware-matched Option A Conservative limits (ODrive S1 free-air 20-25A + M8325s ~120KV + NEMA17 42BLS GT2 20T)
     slide_v_max: float = 1.5
-    slide_kv: float = 60.0
-    slide_forcerange: tuple[float, float] = (-120.0, 120.0)
+    slide_kv: float = 35.0
+    slide_forcerange: tuple[float, float] = (-45.0, 45.0)
 
     spin_w_max: float = 40.0
-    spin_kv: float = 2.0
-    spin_forcerange: tuple[float, float] = (-10.0, 10.0)
+    spin_kv: float = 0.25
+    spin_forcerange: tuple[float, float] = (-1.5, 1.5)
 
     # Default viewing/rendering camera
     camera_name: str = "top_angled"

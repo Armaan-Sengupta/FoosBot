@@ -14,10 +14,10 @@
   <default>
     <joint damping="0.05" armature="0.001" limited="true"/>
     <default class="slide">
-      <joint type="slide" axis="0 1 0" damping="1.5" armature="0.02" limited="true"/>
+      <joint type="slide" axis="0 1 0" damping="1.5" armature="0.18" limited="true"/>
     </default>
     <default class="spin">
-      <joint type="hinge" axis="0 1 0" damping="0.04" armature="0.002" limited="false"/>
+      <joint type="hinge" axis="0 1 0" damping="0.04" armature="0.0006" limited="false"/>
     </default>
     <geom friction="0.4 0.0004 0.0004" solref="-100000 -255.33" solimp="0.9 0.95 0.001" condim="3"/>
     <default class="wall">
@@ -97,8 +97,8 @@
   </worldbody>
 
   <actuator>
-    <velocity name="home_gk_slide_act" joint="home_gk_slide" kv="60" ctrlrange="-1.5 1.5" forcerange="-120 120"/>
-    <velocity name="home_gk_spin_act" joint="home_gk_spin" kv="2" ctrlrange="-40 40" forcerange="-10 10"/>
+    <velocity name="home_gk_slide_act" joint="home_gk_slide" kv="35" ctrlrange="-1.5 1.5" forcerange="-45 45"/>
+    <velocity name="home_gk_spin_act" joint="home_gk_spin" kv="0.25" ctrlrange="-40 40" forcerange="-1.5 1.5"/>
   </actuator>
 
   <sensor>

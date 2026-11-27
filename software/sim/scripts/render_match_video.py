@@ -153,47 +153,60 @@ def scan_seeds(
     return summaries
 
 
-def select_reel_episodes(summaries: list[EpisodeSummary]) -> tuple[list[EpisodeSummary], EpisodeSummary]:
-    """Choose 5 diverse games (4 varied goal wins + 1 loss if any) and 1 highlight win."""
+def select_reel_episodes(
+    summaries: list[EpisodeSummary],
+    *,
+    max_games: int = 3,
+    prefer_max_s: float = 15.0,
+) -> tuple[list[EpisodeSummary], EpisodeSummary]:
+    """Choose ``max_games`` diverse games (varied goal wins + 1 loss if any) and 1 highlight win."""
+    k = max(1, int(max_games))
     goal_wins = sorted([s for s in summaries if s.outcome == "home_goal"], key=lambda s: s.steps)
     other_wins = sorted([s for s in summaries if s.home_win and s.outcome != "home_goal"], key=lambda s: s.steps)
-    losses = [s for s in summaries if s.away_win]
+    losses = sorted([s for s in summaries if s.away_win], key=lambda s: s.steps)
+    draws = sorted([s for s in summaries if not s.home_win and not s.away_win], key=lambda s: s.steps)
 
+    want_loss = 1 if (losses and k >= 3) else 0
+    n_wins_target = k - want_loss
+
+    moderate = [s for s in goal_wins if s.duration_s <= prefer_max_s]
+    pool = moderate if len(moderate) >= n_wins_target else goal_wins
     chosen: list[EpisodeSummary] = []
-    # Pick 4 goal wins spread across fast / medium / long rallies (capping long <26s for compact GIFs).
-    if len(goal_wins) >= 4:
-        moderate = [s for s in goal_wins if s.duration_s <= 26.0]
-        pool = moderate if len(moderate) >= 4 else goal_wins
-        idxs = sorted({0, len(pool) // 3, (2 * len(pool)) // 3, len(pool) - 1})
+    if len(pool) >= n_wins_target and n_wins_target > 0:
+        if n_wins_target == 1:
+            idxs = [len(pool) // 2]
+        else:
+            idxs = sorted({round(i * (len(pool) - 1) / (n_wins_target - 1)) for i in range(n_wins_target)})
         chosen = [pool[i] for i in idxs]
-        # Fill if duplicate indices occurred on small pools.
         for cand in pool:
-            if cand not in chosen and len(chosen) < 4:
+            if cand not in chosen and len(chosen) < n_wins_target:
                 chosen.append(cand)
     else:
-        chosen = (goal_wins + other_wins)[:4]
+        chosen = (goal_wins + other_wins)[:n_wins_target]
 
-    if losses:
+    if want_loss:
         chosen.append(losses[0])
-    else:
-        for cand in goal_wins + other_wins:
-            if cand not in chosen:
-                chosen.append(cand)
-                break
 
-    chosen = chosen[:5]
-    # Reorder so the reel flows cleanly: fast opener, medium, loss/contrast in slot 4, dramatic closer.
-    if len(chosen) == 5 and any(s.away_win for s in chosen):
+    # Fill any remaining slots if total wins+loss < k
+    for cand in goal_wins + other_wins + losses + draws:
+        if cand not in chosen and len(chosen) < k:
+            chosen.append(cand)
+    chosen = chosen[:k]
+
+    # Put loss (if any) cleanly in the middle or before the final win
+    if len(chosen) >= 3 and any(s.away_win for s in chosen):
         wins_part = [s for s in chosen if not s.away_win]
         loss_part = [s for s in chosen if s.away_win]
-        chosen = wins_part[:3] + loss_part + wins_part[3:]
+        chosen = wins_part[:-1] + loss_part + wins_part[-1:]
 
-    # Best standalone highlight: crisp 3.5-8.5s clean home goal win with lively ball speed.
-    crisp = [s for s in goal_wins if 3.5 <= s.duration_s <= 8.5]
+    # Best standalone highlight: crisp 3.0-9.0s clean home goal win with lively ball speed.
+    crisp = [s for s in goal_wins if 3.0 <= s.duration_s <= 9.0]
     if crisp:
         highlight = max(crisp, key=lambda s: s.max_speed_mps)
     elif goal_wins:
         highlight = goal_wins[0]
+    elif other_wins:
+        highlight = other_wins[0]
     else:
         highlight = chosen[0]
 
@@ -225,6 +238,7 @@ def _draw_hud(
     sim_time_s: float,
     ball_speed_mps: float,
     ball_z_mm: float,
+    speed_label: str,
     small_font: Any,
     big_font: Any,
     center_banner: tuple[str, tuple[int, int, int]] | None = None,
@@ -237,10 +251,10 @@ def _draw_hud(
     draw.rectangle([(0, 0), (WIDTH, HUD_HEIGHT)], fill=(12, 16, 26, 215))
     draw.line([(0, HUD_HEIGHT), (WIDTH, HUD_HEIGHT)], fill=(70, 130, 220, 220), width=2)
 
-    left_text = f"HOME: {home_label}  [{score_home} - {score_away}]  AWAY: {away_label}"
+    left_text = f"HOME: {home_label} [{score_home}-{score_away}] AWAY: {away_label}"
     right_text = (
         f"G{game_idx}/{n_games} s{seed} | t={sim_time_s:4.1f}s | "
-        f"v={ball_speed_mps:4.1f}m/s | z={ball_z_mm:3.0f}mm"
+        f"v={ball_speed_mps:4.1f}m/s | z={ball_z_mm:3.0f}mm | {speed_label}"
     )
     draw.text((10, 4), left_text, font=small_font, fill=(240, 245, 255, 255))
     draw.text((10, 20), right_text, font=small_font, fill=(168, 198, 255, 255))
@@ -261,8 +275,8 @@ def _draw_hud(
 
 def _outcome_banner(outcome: str) -> tuple[str, tuple[int, int, int]]:
     mapping = {
-        "home_goal": ("HOME GOAL! (R5_GPU1)", (38, 205, 118)),
-        "away_goal": ("AWAY GOAL (Classical Hard)", (235, 82, 82)),
+        "home_goal": ("HOME GOAL!", (38, 205, 118)),
+        "away_goal": ("AWAY GOAL", (235, 82, 82)),
         "oob_away_fault": ("AWAY OOB FAULT -> HOME WIN", (48, 185, 235)),
         "oob_home_fault": ("HOME OOB FAULT -> AWAY WIN", (235, 145, 55)),
         "draw": ("TIME LIMIT DRAW", (180, 180, 190)),
@@ -277,9 +291,10 @@ def render_episodes(
     *,
     home_label: str,
     away_label: str,
-    capture_every: int = 4,
-    intro_frames: int = 12,
-    outro_frames: int = 28,
+    capture_every: int = 1,
+    speed_label: str = "0.4x | 40fps",
+    intro_frames: int = 24,
+    outro_frames: int = 48,
     save_check_frame_path: Path | None = None,
 ) -> list[Image.Image]:
     """Render selected episodes into RGB PIL frames with HUD overlay."""
@@ -320,6 +335,7 @@ def render_episodes(
                 sim_time_s=0.0,
                 ball_speed_mps=0.0,
                 ball_z_mm=bz0,
+                speed_label=speed_label,
                 small_font=small_font,
                 big_font=big_font,
                 center_banner=(f"GAME {idx}/{len(episodes)}  (Seed {ep.seed})", (85, 165, 255)),
@@ -351,6 +367,7 @@ def render_episodes(
                         sim_time_s=steps * 0.01,
                         ball_speed_mps=bspd,
                         ball_z_mm=bz_mm,
+                        speed_label=speed_label,
                         small_font=small_font,
                         big_font=big_font,
                     )
@@ -382,6 +399,7 @@ def render_episodes(
                 sim_time_s=steps * 0.01,
                 ball_speed_mps=spd_end,
                 ball_z_mm=bz_end,
+                speed_label=speed_label,
                 small_font=small_font,
                 big_font=big_font,
                 center_banner=(f"{banner_text}  ({steps * 0.01:.2f}s)", accent),
@@ -486,7 +504,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--prefix", type=str, default="r5_gpu1_vs_hard", help="Filename prefix for outputs.")
     parser.add_argument("--home-label", type=str, default="R5_GPU1_vel_dr (19-1-0)", help="HUD Home label.")
     parser.add_argument("--away-label", type=str, default="Classical Hard (Zero-OOB)", help="HUD Away label.")
-    parser.add_argument("--capture-every", type=int, default=4, help="Capture every N 100Hz steps (4 -> 25fps).")
+    parser.add_argument("--capture-every", type=int, default=1, help="Capture every N 100Hz steps (1 -> 100Hz capture).")
+    parser.add_argument("--slowmo", type=float, default=0.4, help="Playback speed multiplier (e.g. 0.4 -> 40fps at 100Hz).")
+    parser.add_argument("--max-games", type=int, default=3, help="Number of diverse games to include in reel.")
     parser.add_argument("--mp4-only", action="store_true", help="Skip WebP/GIF encoding and export MP4 files only.")
     parser.add_argument("--copy-highlight", type=Path, default=None, help="Optional destination to copy highlight GIF.")
     parser.add_argument("--check-frame", type=Path, default=None, help="Optional path to save a QA PNG frame.")
@@ -515,12 +535,18 @@ def main(argv: list[str] | None = None) -> None:
             flush=True,
         )
 
-    reel_eps, highlight_ep = select_reel_episodes(summaries)
-    print(f"Selected 5-game reel seeds: {[e.seed for e in reel_eps]}", flush=True)
+    reel_eps, highlight_ep = select_reel_episodes(summaries, max_games=args.max_games)
+    n_reel = len(reel_eps)
+    print(f"Selected {n_reel}-game reel seeds: {[e.seed for e in reel_eps]}", flush=True)
     print(f"Selected highlight win seed: {highlight_ep.seed} ({highlight_ep.outcome}, {highlight_ep.duration_s:.2f}s)", flush=True)
 
-    duration_ms = int(round(args.capture_every * 10))  # 10ms per 100Hz step
-    fps = 100.0 / max(args.capture_every, 1)
+    capture_fps = 100.0 / max(args.capture_every, 1)
+    fps = max(10.0, capture_fps * float(args.slowmo))
+    duration_ms = max(16, int(round(1000.0 / fps)))
+    speed_label = f"{args.slowmo:g}x | {fps:g}fps"
+    intro_frames = max(4, int(round(0.6 * fps)))
+    outro_frames = max(8, int(round(1.2 * fps)))
+
     reel_frames = render_episodes(
         reel_eps,
         home_adapter,
@@ -528,21 +554,22 @@ def main(argv: list[str] | None = None) -> None:
         home_label=args.home_label,
         away_label=args.away_label,
         capture_every=args.capture_every,
-        intro_frames=12,
-        outro_frames=28,
+        speed_label=speed_label,
+        intro_frames=intro_frames,
+        outro_frames=outro_frames,
         save_check_frame_path=args.check_frame,
     )
-    mp4_reel_path = args.out_dir / f"{args.prefix}_5games_3d.mp4"
+    mp4_reel_path = args.out_dir / f"{args.prefix}_{n_reel}games_3d.mp4"
     save_mp4(reel_frames, mp4_reel_path, fps=fps)
-    print(f"Saved 5-game MP4  ({len(reel_frames)} frames, {mp4_reel_path.stat().st_size / 1024:.1f} KiB): {mp4_reel_path}", flush=True)
+    print(f"Saved {n_reel}-game MP4  ({len(reel_frames)} frames @ {fps:g}fps, {mp4_reel_path.stat().st_size / 1024:.1f} KiB): {mp4_reel_path}", flush=True)
 
     if not args.mp4_only:
-        webp_path = args.out_dir / f"{args.prefix}_5games_3d.webp"
-        gif_path = args.out_dir / f"{args.prefix}_5games_3d.gif"
+        webp_path = args.out_dir / f"{args.prefix}_{n_reel}games_3d.webp"
+        gif_path = args.out_dir / f"{args.prefix}_{n_reel}games_3d.gif"
         save_webp(reel_frames, webp_path, duration_ms=duration_ms)
         save_gif(reel_frames, gif_path, duration_ms=duration_ms)
-        print(f"Saved 5-game WebP ({len(reel_frames)} frames, {webp_path.stat().st_size / 1024:.1f} KiB): {webp_path}", flush=True)
-        print(f"Saved 5-game GIF  ({len(reel_frames)} frames, {gif_path.stat().st_size / 1024:.1f} KiB): {gif_path}", flush=True)
+        print(f"Saved {n_reel}-game WebP ({len(reel_frames)} frames, {webp_path.stat().st_size / 1024:.1f} KiB): {webp_path}", flush=True)
+        print(f"Saved {n_reel}-game GIF  ({len(reel_frames)} frames, {gif_path.stat().st_size / 1024:.1f} KiB): {gif_path}", flush=True)
 
     hl_frames = render_episodes(
         [highlight_ep],
@@ -551,12 +578,13 @@ def main(argv: list[str] | None = None) -> None:
         home_label=args.home_label,
         away_label=args.away_label,
         capture_every=args.capture_every,
-        intro_frames=8,
-        outro_frames=24,
+        speed_label=speed_label,
+        intro_frames=max(4, int(round(0.4 * fps))),
+        outro_frames=outro_frames,
     )
     mp4_hl_path = args.out_dir / f"{args.prefix}_win_highlight.mp4"
     save_mp4(hl_frames, mp4_hl_path, fps=fps)
-    print(f"Saved highlight MP4 ({len(hl_frames)} frames, {mp4_hl_path.stat().st_size / 1024:.1f} KiB): {mp4_hl_path}", flush=True)
+    print(f"Saved highlight MP4 ({len(hl_frames)} frames @ {fps:g}fps, {mp4_hl_path.stat().st_size / 1024:.1f} KiB): {mp4_hl_path}", flush=True)
 
     if not args.mp4_only:
         hl_path = args.out_dir / f"{args.prefix}_win_highlight.gif"
