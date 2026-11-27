@@ -402,6 +402,7 @@ def execute_rod_skill(
     restitution: float = 0.65,
     kp: float = 8.0,
     kd: float = 0.35,
+    ball_z: float = 0.018,
 ) -> tuple[float, float]:
     """Dispatch high-level per-rod skill command to normalized ``(slide_cmd, spin_cmd)``.
 
@@ -445,6 +446,7 @@ def execute_rod_skill(
                 decel=decel,
                 restitution=restitution,
                 max_bounces=max_bounces,
+                ball_z=ball_z,
             )
         return block_goal(
             ball_x,
@@ -467,6 +469,7 @@ def execute_rod_skill(
             restitution=restitution,
             kp=kp,
             kd=kd,
+            ball_z=ball_z,
         )
 
     if name == "block_lane":
@@ -524,6 +527,7 @@ def execute_rod_skill(
             decel=decel,
             restitution=restitution,
             max_bounces=max_bounces,
+            ball_z=ball_z,
         )
 
     if name == "pass_to":
@@ -551,6 +555,7 @@ def execute_rod_skill(
             decel=decel,
             restitution=restitution,
             max_bounces=max_bounces,
+            ball_z=ball_z,
         )
 
     if name in ("shoot", "shoot_soft"):
@@ -578,6 +583,7 @@ def execute_rod_skill(
             decel=decel,
             restitution=restitution,
             max_bounces=max_bounces,
+            ball_z=ball_z,
         )
 
     # name == "catch"

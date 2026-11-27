@@ -1,0 +1,55 @@
+# Round 6 Track D Macro 20 Hz: clean 6-skill set, low-OOB skill_power + ball_z guard, [256, 256] net, ent=0.002.
+
+seed: 51
+device: cpu
+algo: ppo
+action_mode: macro
+action_kwargs:
+  decision_skip: 5
+  skill_power: 0.66
+  skills:
+    - defend
+    - block_lane
+    - clear_soft
+    - pass_to
+    - shoot
+    - lift
+
+task: B
+constraint: none
+obs_mode: full
+reset_mode: random
+away_policy: mixed_r4
+domain_rand: false
+eval_away_policy: classical_hard
+eval_anneal_progress: 1.0
+eval_domain_rand: false
+max_episode_steps: 3000
+dead_ball_reserve_steps: 150
+oob_fault_loss: true
+timeout_penalty: 0.50
+
+ball_track: 0.02
+touch: 0.01
+touch_forward: 0.03
+oob_penalty: 0.35
+ball_progress: 0.01
+
+n_envs: 16
+total_timesteps: 4000000
+checkpoint_freq: 100000
+n_steps: 256
+batch_size: 256
+learning_rate: 0.0002
+n_epochs: 8
+gamma: 0.996
+gae_lambda: 0.95
+clip_range: 0.15
+target_kl: 0.02
+entropy: 0.002
+net_arch: [256, 256]
+
+eval_freq: 100000
+n_eval_episodes: 20
+progress_bar: false
+use_subprocess: true
