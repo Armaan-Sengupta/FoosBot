@@ -24,6 +24,7 @@ class RewardConfig:
     # Penalty when the ball leaves the table (truncated OOB).
     oob_penalty: float = 0.0
     task: str = "B"  # A=progress, B=score, C=defend
+    progress_sign: float | None = None
 
 
 class RewardComputer:
@@ -56,7 +57,12 @@ class RewardComputer:
         if self._prev_ball_x is not None and cfg.ball_progress != 0.0:
             # Task A always uses progress; Task B/C use it as shaping.
             if cfg.task in ("A", "B", "C"):
-                progress_weight = cfg.ball_progress if cfg.task != "C" else -cfg.ball_progress
+                sign = (
+                    float(cfg.progress_sign)
+                    if cfg.progress_sign is not None
+                    else (-1.0 if cfg.task == "C" else 1.0)
+                )
+                progress_weight = sign * cfg.ball_progress
                 progress = progress_weight * (ball_x - self._prev_ball_x)
                 reward += progress
                 components["ball_progress"] = progress
