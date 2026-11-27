@@ -94,6 +94,8 @@ class MJXEnvConfig:
     stall_penalty: float = 0.005
     spin_spam_penalty: float = 0.002
     own_goal_penalty: float = 0.30
+    oob_extra_penalty: float = 0.0
+    airborne_penalty: float = 0.0
     min_shaping_scale: float = 0.05
 
     # EventDetector thresholds matching sim/events/detector.py
@@ -943,7 +945,7 @@ class MJXFoosballEnv:
         if self.cfg.oob_fault_loss:
             r_oob = jnp.where(
                 oob_home_fault,
-                self.cfg.goal_away,
+                self.cfg.goal_away - abs(self.cfg.oob_extra_penalty),
                 jnp.where(oob_away_fault, self.cfg.goal_home, jnp.where(oob, -abs(self.cfg.oob_penalty), 0.0)),
             )
         else:
@@ -952,6 +954,11 @@ class MJXFoosballEnv:
         r_stall = jnp.where(ball_stalled, -abs(self.cfg.stall_penalty), 0.0)
         r_spam = jnp.where(spin_spam, -abs(self.cfg.spin_spam_penalty), 0.0)
         r_own = jnp.where(own_goal, -abs(self.cfg.own_goal_penalty), 0.0)
+        r_airborne = jnp.where(
+            (new_last_team == 1) & (ball_p[2] > 0.08),
+            -abs(self.cfg.airborne_penalty),
+            0.0,
+        )
 
         reward = (
             r_progress
@@ -969,6 +976,7 @@ class MJXFoosballEnv:
             + r_stall
             + r_spam
             + r_own
+            + r_airborne
         ).astype(jnp.float32)
 
         terminated = home_goal | away_goal | oob
