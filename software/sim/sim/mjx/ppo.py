@@ -1,0 +1,886 @@
+"""Pure-JAX/Optax PPO trainer for GPU MuJoCo MJX with curriculum & PFSP self-play."""
+
+from __future__ import annotations
+
+import json
+import os
+import pickle
+import signal
+import threading
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+import jax
+import jax.numpy as jnp
+import numpy as np
+import optax
+
+from sim.actions.wrappers import wrap_action_mode
+from sim.classical.controller import ClassicalFoosballPolicy
+from sim.envs.env import FoosballEnv
+from sim.envs.scripted import ScriptedAwayPolicy
+from sim.eval.adapter import CallablePolicyAdapter, NumpyMLPPolicyAdapter, evaluate_matchup
+from sim.mjx.env import MJXEnvConfig, MJXEnvState, MJXFoosballEnv
+from sim.mjx.opponents import (
+    classical_lite_opponent,
+    mlp_opponent,
+    scripted_opponent,
+    zero_opponent,
+)
+
+OPPONENT_IDS: dict[str, int] = {
+    "zero": 0,
+    "scripted": 1,
+    "classical_easy": 2,
+    "classical_medium": 3,
+    "classical_hard": 4,
+    "self_play": 5,
+}
+
+
+@dataclass
+class MJXPPOConfig:
+    """Hyperparameters and curriculum configuration for GPU MJX PPO."""
+
+    seed: int = 0
+    n_envs: int = 1024
+    unroll_length: int = 32
+    total_timesteps: int = 20_000_000
+    n_epochs: int = 4
+    num_minibatches: int = 16
+    learning_rate: float = 3e-4
+    lr_end: float = 3e-5
+    gamma: float = 0.995
+    gae_lambda: float = 0.95
+    clip_range: float = 0.2
+    vf_coef: float = 0.5
+    ent_coef: float = 0.005
+    max_grad_norm: float = 0.5
+    hidden_sizes: tuple[int, ...] = (256, 256)
+    activation: str = "tanh"
+    log_std_init: float = -1.0
+    clip_obs: float = 10.0
+
+    # Opponent & curriculum
+    opponent: str = "classical_medium"
+    # Optional list of [end_fraction, opponent_name] e.g. [[0.1, "zero"], [0.25, "scripted"], ...]
+    curriculum: list[list[Any]] = field(default_factory=list)
+
+    # PFSP self-play pool
+    pool_update_every_steps: int = 4_000_000
+    pool_max_size: int = 8
+    self_play_classical_prob: float = 0.20
+
+    # Warm-start / BC-to-RL stabilization
+    critic_warmup_updates: int = 0
+    anneal_start: float = 0.0
+    reset_log_std: bool = False
+
+    # Checkpointing & evaluation
+    log_every_updates: int = 5
+    checkpoint_every_steps: int = 2_000_000
+    eval_every_steps: int = 5_000_000
+    eval_episodes: int = 8
+
+
+def _init_mlp(
+    rng: jax.Array,
+    in_dim: int,
+    hidden_sizes: tuple[int, ...],
+    out_dim: int,
+    last_scale: float,
+) -> list[dict[str, jax.Array]]:
+    dims = [in_dim, *hidden_sizes, out_dim]
+    layers: list[dict[str, jax.Array]] = []
+    keys = jax.random.split(rng, len(dims) - 1)
+    for i, (d_in, d_out) in enumerate(zip(dims[:-1], dims[1:])):
+        scale = last_scale if i == (len(dims) - 2) else float(np.sqrt(2.0))
+        w = jax.nn.initializers.orthogonal(scale)(keys[i], (d_in, d_out), jnp.float32)
+        b = jnp.zeros((d_out,), dtype=jnp.float32)
+        layers.append({"w": w, "b": b})
+    return layers
+
+
+def init_ppo_params(
+    rng: jax.Array,
+    obs_dim: int,
+    act_dim: int,
+    hidden_sizes: tuple[int, ...] = (256, 256),
+    log_std_init: float = -1.0,
+) -> dict[str, Any]:
+    k_a, k_c = jax.random.split(rng)
+    return {
+        "actor": _init_mlp(k_a, obs_dim, hidden_sizes, act_dim, last_scale=0.01),
+        "critic": _init_mlp(k_c, obs_dim, hidden_sizes, 1, last_scale=1.0),
+        "log_std": jnp.full((act_dim,), float(log_std_init), dtype=jnp.float32),
+    }
+
+
+def _mlp_apply(layers: list[dict[str, jax.Array]], x: jax.Array, activation: str) -> jax.Array:
+    for i, layer in enumerate(layers):
+        x = x @ layer["w"] + layer["b"]
+        if i < len(layers) - 1:
+            if activation == "tanh":
+                x = jnp.tanh(x)
+            elif activation == "silu":
+                x = jax.nn.silu(x)
+            elif activation == "relu":
+                x = jax.nn.relu(x)
+    return x
+
+
+def actor_critic_apply(
+    params: dict[str, Any],
+    norm_obs: jax.Array,
+    activation: str = "tanh",
+) -> tuple[jax.Array, jax.Array, jax.Array]:
+    mean = _mlp_apply(params["actor"], norm_obs, activation)
+    val = _mlp_apply(params["critic"], norm_obs, activation)[..., 0]
+    log_std = jnp.clip(params["log_std"], -5.0, 2.0)
+    return mean, log_std, val
+
+
+def gaussian_log_prob(mean: jax.Array, log_std: jax.Array, action: jax.Array) -> jax.Array:
+    std = jnp.exp(log_std)
+    var = std * std
+    return -0.5 * jnp.sum(((action - mean) ** 2) / var + 2.0 * log_std + jnp.log(2.0 * jnp.pi), axis=-1)
+
+
+def gaussian_entropy(log_std: jax.Array) -> jax.Array:
+    return jnp.sum(0.5 + 0.5 * jnp.log(2.0 * jnp.pi) + log_std, axis=-1)
+
+
+def normalize_obs_jax(
+    obs: jax.Array,
+    obs_mean: jax.Array,
+    obs_var: jax.Array,
+    clip_obs: float = 10.0,
+) -> jax.Array:
+    norm = (obs - obs_mean) / jnp.sqrt(obs_var + 1e-8)
+    return jnp.clip(norm, -clip_obs, clip_obs).astype(jnp.float32)
+
+
+def update_obs_stats(
+    obs_mean: jax.Array,
+    obs_var: jax.Array,
+    obs_count: jax.Array,
+    batch_obs: jax.Array,
+) -> tuple[jax.Array, jax.Array, jax.Array]:
+    """Parallel Welford/Chan update over a batch of shape (..., obs_dim)."""
+    flat = batch_obs.reshape(-1, batch_obs.shape[-1])
+    b_count = jnp.asarray(flat.shape[0], dtype=jnp.float32)
+    b_mean = jnp.mean(flat, axis=0)
+    b_var = jnp.var(flat, axis=0)
+
+    delta = b_mean - obs_mean
+    tot_count = obs_count + b_count
+    new_mean = obs_mean + delta * (b_count / tot_count)
+    m_a = obs_var * obs_count
+    m_b = b_var * b_count
+    m2 = m_a + m_b + (delta * delta) * (obs_count * b_count / tot_count)
+    new_var = jnp.maximum(m2 / tot_count, 1e-6)
+    return new_mean, new_var, tot_count
+
+
+def save_policy_npz(
+    path: Path,
+    params: dict[str, Any],
+    obs_mean: jax.Array,
+    obs_var: jax.Array,
+    obs_count: jax.Array,
+    *,
+    action_mode: str,
+    activation: str = "tanh",
+    clip_obs: float = 10.0,
+) -> None:
+    """Export actor/critic weights + normalization stats to a NumPy .npz checkpoint."""
+    actor = jax.device_get(params["actor"])
+    critic = jax.device_get(params["critic"])
+    payload: dict[str, Any] = {
+        "n_layers": np.int32(len(actor)),
+        "log_std": np.asarray(jax.device_get(params["log_std"]), dtype=np.float32),
+        "obs_mean": np.asarray(jax.device_get(obs_mean), dtype=np.float32),
+        "obs_var": np.asarray(jax.device_get(obs_var), dtype=np.float32),
+        "obs_count": np.asarray(jax.device_get(obs_count), dtype=np.float32),
+        "clip_obs": np.float32(clip_obs),
+        "activation": np.array(activation),
+        "action_mode": np.array(action_mode),
+    }
+    for i, layer in enumerate(actor):
+        payload[f"w_{i}"] = np.asarray(layer["w"], dtype=np.float32)
+        payload[f"b_{i}"] = np.asarray(layer["b"], dtype=np.float32)
+    payload["n_critic_layers"] = np.int32(len(critic))
+    for i, layer in enumerate(critic):
+        payload[f"cw_{i}"] = np.asarray(layer["w"], dtype=np.float32)
+        payload[f"cb_{i}"] = np.asarray(layer["b"], dtype=np.float32)
+
+    tmp_path = path.with_suffix(".npz.tmp")
+    with open(tmp_path, "wb") as f:
+        np.savez(f, **payload)
+    os.replace(tmp_path, path)
+
+
+def load_policy_npz(path: Path) -> tuple[dict[str, Any], jax.Array, jax.Array, jax.Array]:
+    """Load actor/critic params and obs normalization stats from .npz."""
+    data = np.load(str(path), allow_pickle=False)
+    n_actor = int(data["n_layers"])
+    actor = [
+        {"w": jnp.asarray(data[f"w_{i}"], dtype=jnp.float32), "b": jnp.asarray(data[f"b_{i}"], dtype=jnp.float32)}
+        for i in range(n_actor)
+    ]
+    n_critic = int(data["n_critic_layers"]) if "n_critic_layers" in data else 0
+    if n_critic > 0:
+        critic = [
+            {"w": jnp.asarray(data[f"cw_{i}"], dtype=jnp.float32), "b": jnp.asarray(data[f"cb_{i}"], dtype=jnp.float32)}
+            for i in range(n_critic)
+        ]
+    else:
+        critic = []
+    params = {
+        "actor": actor,
+        "critic": critic,
+        "log_std": jnp.asarray(data["log_std"], dtype=jnp.float32),
+    }
+    obs_mean = jnp.asarray(data["obs_mean"], dtype=jnp.float32)
+    obs_var = jnp.asarray(data["obs_var"], dtype=jnp.float32)
+    obs_count = jnp.asarray(data["obs_count"], dtype=jnp.float32)
+    return params, obs_mean, obs_var, obs_count
+
+
+def _select_curriculum_opponent(
+    progress: float,
+    default_opponent: str,
+    curriculum: list[list[Any]],
+) -> str:
+    if not curriculum:
+        return default_opponent
+    for end_frac, opp_name in curriculum:
+        if progress <= float(end_frac):
+            return str(opp_name)
+    return str(curriculum[-1][1])
+
+
+def _run_cpu_eval(
+    checkpoint_path: Path,
+    env_cfg: MJXEnvConfig,
+    n_episodes: int = 8,
+) -> tuple[dict[str, float], float]:
+    """Evaluate exported GPU checkpoint on CPU MuJoCo FoosballEnv for true parity."""
+    adapter = NumpyMLPPolicyAdapter(checkpoint_path, clip_obs=10.0)
+
+    if env_cfg.control_rod is not None:
+        reset_mode = "goalie_shots" if env_cfg.control_rod == "gk" else "rod_targeted"
+
+        def _make_single() -> Any:
+            base = FoosballEnv(
+                task=env_cfg.task,
+                control_rod=env_cfg.control_rod,
+                model_variant=env_cfg.model_variant,
+                obs_mode=env_cfg.obs_mode or "reduced",
+                reset_mode=reset_mode,
+                away_policy="zero",
+                domain_rand=False,
+                oob_fault_loss=env_cfg.oob_fault_loss,
+            )
+            return wrap_action_mode(base, mode=env_cfg.action_mode)
+
+        res = evaluate_matchup(adapter, None, _make_single, n_episodes=n_episodes, base_seed=500)
+        if env_cfg.control_rod == "gk":
+            save_rate = 1.0 - (res["away_goals"] / max(1, res["n_episodes"]))
+            metrics = {
+                "cpu_eval/gk_save_rate": float(save_rate),
+                "cpu_eval/gk_away_goal_rate": float(res["away_goals"] / max(1, res["n_episodes"])),
+                "cpu_eval/gk_mean_reward": float(res["mean_reward"]),
+            }
+            score = save_rate + 0.1 * float(res["mean_reward"])
+        else:
+            metrics = {
+                "cpu_eval/fwd_goal_rate": float(res["home_win_rate"]),
+                "cpu_eval/fwd_oob_rate": float(res["oob"] / max(1, res["n_episodes"])),
+                "cpu_eval/fwd_mean_reward": float(res["mean_reward"]),
+            }
+            score = float(res["home_win_rate"]) + 0.1 * float(res["mean_reward"])
+        return metrics, score
+
+    def _make_full() -> Any:
+        base = FoosballEnv(
+            task=env_cfg.task,
+            obs_mode="full",
+            reset_mode="random",
+            away_policy="zero",
+            domain_rand=False,
+            max_episode_steps=4000,
+            dead_ball_reserve_steps=env_cfg.dead_ball_reserve_steps,
+            oob_fault_loss=env_cfg.oob_fault_loss,
+            max_active_rods=env_cfg.max_active_rods,
+            move_slide_penalty=env_cfg.move_slide_penalty,
+            move_spin_penalty=env_cfg.move_spin_penalty,
+        )
+        return wrap_action_mode(base, mode=env_cfg.action_mode)
+
+    probe = FoosballEnv(away_policy="zero")
+    c_med = ClassicalFoosballPolicy(team="away", difficulty="medium", obs_spin_encoding="sincos")
+    c_med.configure_from_model(probe.model)
+    c_hard = ClassicalFoosballPolicy(team="away", difficulty="hard", obs_spin_encoding="sincos")
+    c_hard.configure_from_model(probe.model)
+    probe.close()
+
+    vs_scr = evaluate_matchup(adapter, CallablePolicyAdapter(ScriptedAwayPolicy(seed=0)), _make_full, n_episodes=n_episodes, base_seed=200)
+    vs_med = evaluate_matchup(adapter, CallablePolicyAdapter(c_med), _make_full, n_episodes=n_episodes, base_seed=300)
+    vs_hard = evaluate_matchup(adapter, CallablePolicyAdapter(c_hard), _make_full, n_episodes=n_episodes, base_seed=400)
+
+    gd_hard = (vs_hard["home_wins"] - vs_hard["away_wins"]) / max(1, vs_hard["n_episodes"])
+    gd_med = (vs_med["home_wins"] - vs_med["away_wins"]) / max(1, vs_med["n_episodes"])
+    gd_scr = (vs_scr["home_wins"] - vs_scr["away_wins"]) / max(1, vs_scr["n_episodes"])
+    metrics = {
+        "cpu_eval/vs_scripted_win_rate": float(vs_scr["home_win_rate"]),
+        "cpu_eval/vs_scripted_goal_diff": float(gd_scr),
+        "cpu_eval/vs_classical_med_win_rate": float(vs_med["home_win_rate"]),
+        "cpu_eval/vs_classical_med_goal_diff": float(gd_med),
+        "cpu_eval/vs_classical_hard_win_rate": float(vs_hard["home_win_rate"]),
+        "cpu_eval/vs_classical_hard_goal_diff": float(gd_hard),
+        "cpu_eval/vs_classical_hard_oob_h": float(vs_hard["oob_home_faults"] / max(1, vs_hard["n_episodes"])),
+    }
+    score = 0.5 * float(vs_hard["home_win_rate"]) + 0.3 * float(vs_med["home_win_rate"]) + 0.2 * float(vs_scr["home_win_rate"]) + 0.1 * gd_hard
+    return metrics, score
+
+
+def train_mjx_ppo(
+    env_cfg: MJXEnvConfig,
+    ppo_cfg: MJXPPOConfig,
+    *,
+    output_dir: str | Path,
+    resume: bool = False,
+    init_from: str | Path | None = None,
+) -> Path:
+    """Train PPO on GPU MuJoCo MJX with TensorBoard, resume, and CPU parity eval."""
+    from torch.utils.tensorboard import SummaryWriter
+
+    output_dir = Path(output_dir)
+    output_dir.mkdir(parents=True, exist_ok=True)
+    tb_dir = output_dir / "tb"
+    tb_dir.mkdir(parents=True, exist_ok=True)
+    writer = SummaryWriter(log_dir=str(tb_dir))
+
+    env = MJXFoosballEnv(env_cfg)
+    has_away = env_cfg.model_variant != "single_rod"
+    n_envs = int(ppo_cfg.n_envs)
+    unroll_len = int(ppo_cfg.unroll_length)
+    steps_per_update = n_envs * unroll_len
+    total_updates = max(1, int(np.ceil(ppo_cfg.total_timesteps / steps_per_update)))
+    batch_size = n_envs * unroll_len
+    minibatch_size = max(1, batch_size // int(ppo_cfg.num_minibatches))
+    effective_minibatches = batch_size // minibatch_size
+
+    lr_schedule = optax.linear_schedule(
+        init_value=float(ppo_cfg.learning_rate),
+        end_value=float(ppo_cfg.lr_end),
+        transition_steps=total_updates * int(ppo_cfg.n_epochs) * effective_minibatches,
+    )
+    optimizer = optax.chain(
+        optax.clip_by_global_norm(float(ppo_cfg.max_grad_norm)),
+        optax.adam(learning_rate=lr_schedule, eps=1e-5),
+    )
+
+    rng = jax.random.PRNGKey(int(ppo_cfg.seed))
+    rng, k_init, k_envs = jax.random.split(rng, 3)
+
+    latest_npz = output_dir / "latest_policy.npz"
+    latest_pkl = output_dir / "latest_resume.pkl"
+    best_npz = output_dir / "best_policy.npz"
+    metrics_jsonl = output_dir / "metrics.jsonl"
+    state_json = output_dir / "train_state.json"
+
+    start_step = 0
+    best_eval_score = -1e9
+    pfsp_pool: list[tuple[dict[str, Any], jax.Array, jax.Array]] = []
+
+    if resume and latest_npz.exists() and latest_pkl.exists():
+        params, obs_mean, obs_var, obs_count = load_policy_npz(latest_npz)
+        if not params["critic"]:
+            fresh = init_ppo_params(k_init, env.obs_dim, env.action_dim, ppo_cfg.hidden_sizes, ppo_cfg.log_std_init)
+            params["critic"] = fresh["critic"]
+        with open(latest_pkl, "rb") as f:
+            rstate = pickle.load(f)
+        opt_state = jax.tree.map(jnp.asarray, rstate["opt_state"])
+        start_step = int(rstate["completed_timesteps"])
+        best_eval_score = float(rstate.get("best_eval_score", -1e9))
+        rng = jnp.asarray(rstate["rng"], dtype=jnp.uint32)
+        for snap_p, snap_m, snap_v in rstate.get("pfsp_pool", []):
+            pfsp_pool.append(
+                (
+                    jax.tree.map(jnp.asarray, snap_p),
+                    jnp.asarray(snap_m, dtype=jnp.float32),
+                    jnp.asarray(snap_v, dtype=jnp.float32),
+                )
+            )
+    elif init_from is not None:
+        init_path = Path(init_from)
+        params, obs_mean, obs_var, obs_count = load_policy_npz(init_path)
+        if not params["critic"]:
+            fresh = init_ppo_params(k_init, env.obs_dim, env.action_dim, ppo_cfg.hidden_sizes, ppo_cfg.log_std_init)
+            params["critic"] = fresh["critic"]
+        if ppo_cfg.reset_log_std:
+            params["log_std"] = jnp.full((env.action_dim,), float(ppo_cfg.log_std_init), dtype=jnp.float32)
+        opt_state = optimizer.init(params)
+    else:
+        params = init_ppo_params(k_init, env.obs_dim, env.action_dim, ppo_cfg.hidden_sizes, ppo_cfg.log_std_init)
+        obs_mean = jnp.zeros((env.obs_dim,), dtype=jnp.float32)
+        obs_var = jnp.ones((env.obs_dim,), dtype=jnp.float32)
+        obs_count = jnp.float32(1e-4)
+        opt_state = optimizer.init(params)
+
+    # Initial snapshot in PFSP pool if needed
+    if not pfsp_pool:
+        pfsp_pool.append((params, obs_mean, obs_var))
+
+    env_keys = jax.random.split(k_envs, n_envs)
+    v_reset = jax.jit(jax.vmap(env.reset))
+    env_state, raw_obs = v_reset(env_keys)
+
+    v_get_obs_full = jax.vmap(env.get_obs_full)
+    v_read_away_rods = jax.vmap(lambda d: env._read_rod_states(d, "away"))
+    v_step = jax.vmap(env.step, in_axes=(0, 0, 0, None, 0, 0))
+
+    def _compute_away_action(
+        opp_id: jax.Array,
+        state: MJXEnvState,
+        opp_rng: jax.Array,
+        opp_params: dict[str, Any],
+        opp_mean: jax.Array,
+        opp_var: jax.Array,
+    ) -> tuple[jax.Array, jax.Array, jax.Array]:
+        if not has_away:
+            return jnp.zeros((n_envs, 8), dtype=jnp.float32), state.away_strike_phase, state.away_cock_steps
+
+        obs_50 = v_get_obs_full(state.data)
+        away_rods = v_read_away_rods(state.data)
+
+        def _br_zero(_):
+            return zero_opponent(obs_50, opp_rng), state.away_strike_phase, state.away_cock_steps
+
+        def _br_scripted(_):
+            return scripted_opponent(obs_50, opp_rng), state.away_strike_phase, state.away_cock_steps
+
+        def _br_easy(_):
+            return classical_lite_opponent(obs_50, opp_rng, difficulty="easy"), state.away_strike_phase, state.away_cock_steps
+
+        def _br_med(_):
+            return classical_lite_opponent(obs_50, opp_rng, difficulty="medium"), state.away_strike_phase, state.away_cock_steps
+
+        def _br_hard(_):
+            return classical_lite_opponent(obs_50, opp_rng, difficulty="hard"), state.away_strike_phase, state.away_cock_steps
+
+        def _br_selfplay(_):
+            if env_cfg.control_rod is not None:
+                return zero_opponent(obs_50, opp_rng), state.away_strike_phase, state.away_cock_steps
+            return mlp_opponent(
+                obs_50,
+                away_rods,
+                state.away_strike_phase,
+                state.away_cock_steps,
+                opp_params,
+                opp_mean,
+                opp_var,
+                action_mode=env_cfg.action_mode,
+                activation=ppo_cfg.activation,
+                clip_obs=ppo_cfg.clip_obs,
+                v_slide_max=env_cfg.v_slide_max,
+                w_spin_max=env_cfg.w_spin_max,
+            )
+
+        return jax.lax.switch(
+            opp_id,
+            [_br_zero, _br_scripted, _br_easy, _br_med, _br_hard, _br_selfplay],
+            None,
+        )
+
+    @jax.jit
+    def train_one_update(
+        params: dict[str, Any],
+        opt_state: Any,
+        env_state: MJXEnvState,
+        raw_obs: jax.Array,
+        obs_mean: jax.Array,
+        obs_var: jax.Array,
+        obs_count: jax.Array,
+        rng: jax.Array,
+        anneal_progress: jax.Array,
+        opp_id: jax.Array,
+        opp_params: dict[str, Any],
+        opp_mean: jax.Array,
+        opp_var: jax.Array,
+        freeze_actor: jax.Array,
+    ) -> tuple[dict[str, Any], Any, MJXEnvState, jax.Array, jax.Array, jax.Array, jax.Array, jax.Array, dict[str, jax.Array]]:
+        # 1. Rollout unroll_len steps
+        def _rollout_step(carry, _):
+            st, r_obs, k_step = carry
+            k_act, k_opp, k_next = jax.random.split(k_step, 3)
+            n_obs = normalize_obs_jax(r_obs, obs_mean, obs_var, ppo_cfg.clip_obs)
+            mean, log_std, val = actor_critic_apply(params, n_obs, ppo_cfg.activation)
+            std = jnp.exp(log_std)
+            act = mean + std * jax.random.normal(k_act, mean.shape)
+            logp = gaussian_log_prob(mean, log_std, act)
+
+            away_vel, new_a_phase, new_a_csteps = _compute_away_action(
+                opp_id, st, k_opp, opp_params, opp_mean, opp_var
+            )
+            next_st, next_r_obs, reward, done, step_metrics = v_step(
+                st, act, away_vel, anneal_progress, new_a_phase, new_a_csteps
+            )
+            transition = (r_obs, act, logp, val, reward, done, step_metrics)
+            return (next_st, next_r_obs, k_next), transition
+
+        rng, k_roll, k_ppo = jax.random.split(rng, 3)
+        (env_state, next_raw_obs, _), traj = jax.lax.scan(
+            _rollout_step, (env_state, raw_obs, k_roll), None, length=unroll_len
+        )
+        traj_raw_obs, traj_act, traj_logp, traj_val, traj_rew, traj_done, traj_metrics = traj
+
+        # Update running obs stats from rollout batch
+        obs_mean, obs_var, obs_count = update_obs_stats(obs_mean, obs_var, obs_count, traj_raw_obs)
+        b_norm_obs = normalize_obs_jax(traj_raw_obs, obs_mean, obs_var, ppo_cfg.clip_obs)
+
+        # Bootstrap last value
+        last_norm_obs = normalize_obs_jax(next_raw_obs, obs_mean, obs_var, ppo_cfg.clip_obs)
+        _, _, last_val = actor_critic_apply(params, last_norm_obs, ppo_cfg.activation)
+
+        # 2. GAE
+        def _gae_step(gae_carry, inp):
+            val_t, rew_t, done_t, next_val_t = inp
+            not_done = 1.0 - done_t.astype(jnp.float32)
+            delta = rew_t + ppo_cfg.gamma * next_val_t * not_done - val_t
+            gae = delta + ppo_cfg.gamma * ppo_cfg.gae_lambda * not_done * gae_carry
+            return gae, gae
+
+        next_vals = jnp.concatenate([traj_val[1:], last_val[None, :]], axis=0)
+        _, adv = jax.lax.scan(
+            _gae_step,
+            jnp.zeros((n_envs,), dtype=jnp.float32),
+            (traj_val, traj_rew, traj_done, next_vals),
+            reverse=True,
+        )
+        ret = adv + traj_val
+
+        # Flatten (T, N, ...) -> (T*N, ...)
+        flat_obs = b_norm_obs.reshape(batch_size, env.obs_dim)
+        flat_act = traj_act.reshape(batch_size, env.action_dim)
+        flat_logp = traj_logp.reshape(batch_size)
+        flat_adv = adv.reshape(batch_size)
+        flat_ret = ret.reshape(batch_size)
+        flat_adv = (flat_adv - jnp.mean(flat_adv)) / (jnp.std(flat_adv) + 1e-8)
+
+        # 3. PPO epochs + minibatches
+        def _ppo_loss(p, mb_obs, mb_act, mb_old_logp, mb_adv, mb_ret):
+            mean, log_std, val = actor_critic_apply(p, mb_obs, ppo_cfg.activation)
+            new_logp = gaussian_log_prob(mean, log_std, mb_act)
+            ent = jnp.mean(gaussian_entropy(log_std))
+            log_ratio = new_logp - mb_old_logp
+            ratio = jnp.exp(log_ratio)
+            pg1 = mb_adv * ratio
+            pg2 = mb_adv * jnp.clip(ratio, 1.0 - ppo_cfg.clip_range, 1.0 + ppo_cfg.clip_range)
+            pg_loss = -jnp.mean(jnp.minimum(pg1, pg2))
+            v_loss = 0.5 * jnp.mean((val - mb_ret) ** 2)
+            approx_kl = jnp.mean((ratio - 1.0) - log_ratio)
+            loss = pg_loss + ppo_cfg.vf_coef * v_loss - ppo_cfg.ent_coef * ent
+            return loss, (pg_loss, v_loss, ent, approx_kl)
+
+        grad_fn = jax.value_and_grad(_ppo_loss, has_aux=True)
+
+        def _epoch_step(carry, k_ep):
+            p, o_st = carry
+            perm = jax.random.permutation(k_ep, batch_size)[: effective_minibatches * minibatch_size]
+            mb_idx = perm.reshape(effective_minibatches, minibatch_size)
+
+            def _mb_step(c_mb, idxs):
+                p_mb, o_mb = c_mb
+                (_, aux), grads = grad_fn(
+                    p_mb,
+                    flat_obs[idxs],
+                    flat_act[idxs],
+                    flat_logp[idxs],
+                    flat_adv[idxs],
+                    flat_ret[idxs],
+                )
+                grads = jax.lax.cond(
+                    freeze_actor,
+                    lambda g: {
+                        "actor": jax.tree.map(jnp.zeros_like, g["actor"]),
+                        "critic": g["critic"],
+                        "log_std": jnp.zeros_like(g["log_std"]),
+                    },
+                    lambda g: g,
+                    grads,
+                )
+                updates, o_next = optimizer.update(grads, o_mb, p_mb)
+                p_next = optax.apply_updates(p_mb, updates)
+                return (p_next, o_next), aux
+
+            (p, o_st), aux_mbs = jax.lax.scan(_mb_step, (p, o_st), mb_idx)
+            return (p, o_st), jax.tree.map(jnp.mean, aux_mbs)
+
+        epoch_keys = jax.random.split(k_ppo, int(ppo_cfg.n_epochs))
+        (params, opt_state), aux_epochs = jax.lax.scan(_epoch_step, (params, opt_state), epoch_keys)
+        pg_loss, v_loss, ent, approx_kl = [jnp.mean(x) for x in aux_epochs]
+
+        # Aggregate episode completion metrics
+        done_mask = traj_metrics["done"]
+        n_done = jnp.maximum(jnp.sum(done_mask), 1.0)
+
+        def _ep_mean(key: str) -> jax.Array:
+            return jnp.sum(traj_metrics[key] * done_mask) / n_done
+
+        summary = {
+            "n_done": jnp.sum(done_mask),
+            "ep_return": _ep_mean("ep_return"),
+            "ep_len": _ep_mean("ep_len"),
+            "home_goal_rate": _ep_mean("home_goal"),
+            "away_goal_rate": _ep_mean("away_goal"),
+            "oob_rate": _ep_mean("oob"),
+            "oob_home_fault_rate": _ep_mean("oob_home_fault"),
+            "oob_away_fault_rate": _ep_mean("oob_away_fault"),
+            "touched_rate": _ep_mean("touched"),
+            "save_block_rate": _ep_mean("save_block"),
+            "shot_on_target_rate": _ep_mean("shot_on_target"),
+            "pass_completed_rate": _ep_mean("pass_completed"),
+            "own_goal_rate": _ep_mean("own_goal"),
+            "spin_spam_rate": _ep_mean("spin_spam"),
+            "ep_slide_m": _ep_mean("ep_slide_m"),
+            "ep_spin_rad": _ep_mean("ep_spin_rad"),
+            "policy_loss": pg_loss,
+            "value_loss": v_loss,
+            "entropy": ent,
+            "approx_kl": approx_kl,
+            "step_reward_mean": jnp.mean(traj_rew),
+        }
+        return params, opt_state, env_state, next_raw_obs, obs_mean, obs_var, obs_count, rng, summary
+
+    # Signal handling for safe pause/resume
+    stop_event = threading.Event()
+    prev_handlers: dict[int, Any] = {}
+    is_main_thread = threading.current_thread() is threading.main_thread()
+    if is_main_thread:
+        def _handle_stop(signum: int, frame: Any) -> None:
+            del signum, frame
+            stop_event.set()
+
+        for sig in (signal.SIGINT, signal.SIGTERM):
+            prev_handlers[sig] = signal.getsignal(sig)
+            signal.signal(sig, _handle_stop)
+
+    def _save_all(completed: int, anneal_p: float, opp_name: str) -> None:
+        save_policy_npz(
+            latest_npz,
+            params,
+            obs_mean,
+            obs_var,
+            obs_count,
+            action_mode=env_cfg.action_mode,
+            activation=ppo_cfg.activation,
+            clip_obs=ppo_cfg.clip_obs,
+        )
+        r_payload = {
+            "completed_timesteps": int(completed),
+            "best_eval_score": float(best_eval_score),
+            "opt_state": jax.device_get(opt_state),
+            "rng": np.asarray(jax.device_get(rng)),
+            "pfsp_pool": [
+                (jax.device_get(sp), np.asarray(jax.device_get(sm)), np.asarray(jax.device_get(sv)))
+                for sp, sm, sv in pfsp_pool
+            ],
+        }
+        tmp_pkl = latest_pkl.with_suffix(".pkl.tmp")
+        with open(tmp_pkl, "wb") as f:
+            pickle.dump(r_payload, f)
+        os.replace(tmp_pkl, latest_pkl)
+
+        st_payload = {
+            "target_timesteps": int(ppo_cfg.total_timesteps),
+            "completed_timesteps": int(completed),
+            "anneal_progress": float(anneal_p),
+            "action_mode": env_cfg.action_mode,
+            "opponent": opp_name,
+            "best_eval_score": float(best_eval_score),
+        }
+        tmp_json = state_json.with_suffix(".json.tmp")
+        tmp_json.write_text(json.dumps(st_payload, indent=2), encoding="utf-8")
+        os.replace(tmp_json, state_json)
+
+    completed_steps = start_step
+    last_ckpt_step = start_step
+    last_eval_step = start_step
+    last_pool_step = start_step
+    py_rng = np.random.default_rng(int(ppo_cfg.seed) + 777)
+
+    # First JIT compile happens on update 0; track SPS after compile
+    t_prev = time.monotonic()
+    steps_prev = completed_steps
+    update_idx = 0
+    updates_done_start = start_step // steps_per_update
+    current_opp_name = ppo_cfg.opponent
+
+    try:
+        while completed_steps < ppo_cfg.total_timesteps and not stop_event.is_set():
+            progress = float(np.clip(completed_steps / max(1, ppo_cfg.total_timesteps), 0.0, 1.0))
+            eff_anneal = float(np.clip(ppo_cfg.anneal_start + (1.0 - ppo_cfg.anneal_start) * progress, 0.0, 1.0))
+            freeze_actor = jnp.bool_((updates_done_start + update_idx) < int(ppo_cfg.critic_warmup_updates))
+            current_opp_name = _select_curriculum_opponent(progress, ppo_cfg.opponent, ppo_cfg.curriculum)
+
+            # PFSP pool sampling when opponent == "self_play"
+            if current_opp_name == "self_play":
+                if py_rng.random() < ppo_cfg.self_play_classical_prob:
+                    opp_name_eff = "classical_hard"
+                    opp_p, opp_m, opp_v = pfsp_pool[-1]
+                else:
+                    opp_name_eff = "self_play"
+                    if len(pfsp_pool) > 1 and py_rng.random() < 0.50:
+                        opp_p, opp_m, opp_v = pfsp_pool[-1]
+                    else:
+                        idx_pool = int(py_rng.integers(0, len(pfsp_pool)))
+                        opp_p, opp_m, opp_v = pfsp_pool[idx_pool]
+            else:
+                opp_name_eff = current_opp_name
+                opp_p, opp_m, opp_v = pfsp_pool[-1]
+
+            opp_id = jnp.int32(OPPONENT_IDS[opp_name_eff])
+            anneal_j = jnp.float32(eff_anneal)
+
+            params, opt_state, env_state, raw_obs, obs_mean, obs_var, obs_count, rng, summary = train_one_update(
+                params,
+                opt_state,
+                env_state,
+                raw_obs,
+                obs_mean,
+                obs_var,
+                obs_count,
+                rng,
+                anneal_j,
+                opp_id,
+                opp_p,
+                opp_m,
+                opp_v,
+                freeze_actor,
+            )
+            # Block for accurate timing & logging on log steps
+            update_idx += 1
+            completed_steps += steps_per_update
+
+            if update_idx == 1 or (update_idx % int(ppo_cfg.log_every_updates) == 0) or completed_steps >= ppo_cfg.total_timesteps:
+                s = {k: float(jax.device_get(v)) for k, v in summary.items()}
+                now = time.monotonic()
+                dt = max(now - t_prev, 1e-6)
+                sps = (completed_steps - steps_prev) / dt
+                t_prev = now
+                steps_prev = completed_steps
+
+                if not np.isfinite(s["policy_loss"]) or not np.isfinite(s["value_loss"]):
+                    raise RuntimeError(f"Non-finite PPO loss detected at step {completed_steps}: {s}")
+
+                writer.add_scalar("perf/sps", sps, completed_steps)
+                writer.add_scalar("train/anneal_progress", eff_anneal, completed_steps)
+                writer.add_scalar("train/policy_loss", s["policy_loss"], completed_steps)
+                writer.add_scalar("train/value_loss", s["value_loss"], completed_steps)
+                writer.add_scalar("train/entropy", s["entropy"], completed_steps)
+                writer.add_scalar("train/approx_kl", s["approx_kl"], completed_steps)
+                writer.add_scalar("rollout/step_reward_mean", s["step_reward_mean"], completed_steps)
+                if s["n_done"] > 0:
+                    for key in (
+                        "ep_return",
+                        "ep_len",
+                        "home_goal_rate",
+                        "away_goal_rate",
+                        "oob_rate",
+                        "oob_home_fault_rate",
+                        "oob_away_fault_rate",
+                        "touched_rate",
+                        "save_block_rate",
+                        "shot_on_target_rate",
+                        "pass_completed_rate",
+                        "own_goal_rate",
+                        "spin_spam_rate",
+                        "ep_slide_m",
+                        "ep_spin_rad",
+                    ):
+                        writer.add_scalar(f"rollout/{key}", s[key], completed_steps)
+
+                rec = {
+                    "step": completed_steps,
+                    "sps": round(sps, 1),
+                    "opp": opp_name_eff,
+                    "anneal": round(progress, 3),
+                    **{k: round(v, 5) for k, v in s.items()},
+                }
+                with metrics_jsonl.open("a", encoding="utf-8") as f:
+                    f.write(json.dumps(rec) + "\n")
+
+                print(
+                    f"[MJX] step={completed_steps:,}/{ppo_cfg.total_timesteps:,} "
+                    f"| sps={sps:,.0f} | opp={opp_name_eff} | anneal={progress:.2f} "
+                    f"| ret={s['ep_return']:+.3f} | gH={s['home_goal_rate']:.2f} "
+                    f"| gA={s['away_goal_rate']:.2f} | oobH={s['oob_home_fault_rate']:.2f} | spam={s['spin_spam_rate']:.2f} "
+                    f"| slide={s.get('ep_slide_m', 0.0):.2f}m spin={s.get('ep_spin_rad', 0.0):.1f}rad "
+                    f"| kl={s['approx_kl']:.4f}",
+                    flush=True,
+                )
+
+            if (completed_steps - last_pool_step) >= int(ppo_cfg.pool_update_every_steps):
+                pfsp_pool.append((params, obs_mean, obs_var))
+                if len(pfsp_pool) > int(ppo_cfg.pool_max_size):
+                    pfsp_pool = pfsp_pool[-int(ppo_cfg.pool_max_size) :]
+                last_pool_step = completed_steps
+
+            if (completed_steps - last_ckpt_step) >= int(ppo_cfg.checkpoint_every_steps):
+                _save_all(completed_steps, progress, current_opp_name)
+                last_ckpt_step = completed_steps
+
+            if (completed_steps - last_eval_step) >= int(ppo_cfg.eval_every_steps) or completed_steps >= ppo_cfg.total_timesteps:
+                _save_all(completed_steps, progress, current_opp_name)
+                eval_metrics, eval_score = _run_cpu_eval(latest_npz, env_cfg, n_episodes=int(ppo_cfg.eval_episodes))
+                for ek, ev in eval_metrics.items():
+                    writer.add_scalar(ek, ev, completed_steps)
+                writer.flush()
+                if eval_score >= best_eval_score:
+                    best_eval_score = eval_score
+                    save_policy_npz(
+                        best_npz,
+                        params,
+                        obs_mean,
+                        obs_var,
+                        obs_count,
+                        action_mode=env_cfg.action_mode,
+                        activation=ppo_cfg.activation,
+                        clip_obs=ppo_cfg.clip_obs,
+                    )
+                print(
+                    f"[CPU_EVAL] step={completed_steps:,} | score={eval_score:+.3f} (best={best_eval_score:+.3f}) | "
+                    + " ".join(f"{k.split('/')[-1]}={v:.3f}" for k, v in eval_metrics.items()),
+                    flush=True,
+                )
+                with metrics_jsonl.open("a", encoding="utf-8") as f:
+                    f.write(json.dumps({"step": completed_steps, "cpu_eval": eval_metrics, "score": eval_score}) + "\n")
+                last_eval_step = completed_steps
+                t_prev = time.monotonic()
+                steps_prev = completed_steps
+
+        progress = float(np.clip(completed_steps / max(1, ppo_cfg.total_timesteps), 0.0, 1.0))
+        _save_all(completed_steps, progress, current_opp_name)
+        if not best_npz.exists():
+            save_policy_npz(
+                best_npz,
+                params,
+                obs_mean,
+                obs_var,
+                obs_count,
+                action_mode=env_cfg.action_mode,
+                activation=ppo_cfg.activation,
+                clip_obs=ppo_cfg.clip_obs,
+            )
+    finally:
+        if is_main_thread:
+            for sig, prev in prev_handlers.items():
+                signal.signal(sig, prev)
+        writer.close()
+
+    return best_npz if best_npz.exists() else latest_npz
