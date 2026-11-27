@@ -228,6 +228,9 @@ def build_xml_string(
         '    <texture name="grid" type="2d" builtin="checker" rgb1="0.1 0.35 0.15" '
         'rgb2="0.12 0.4 0.18" width="256" height="256"/>',
         '    <material name="field" texture="grid" texrepeat="8 5" reflectance="0.05"/>',
+        '    <texture name="ball_pattern" type="2d" builtin="checker" rgb1="0.97 0.97 0.97" '
+        'rgb2="0.12 0.14 0.18" width="128" height="128"/>',
+        '    <material name="ball_mat" texture="ball_pattern" texrepeat="3 2" reflectance="0.15"/>',
         "  </asset>",
         "",
         "  <worldbody>",
@@ -309,7 +312,7 @@ def build_xml_string(
         f'    <body name="ball" pos="0 0 {spec.ball_radius:g}">',
         '      <freejoint name="ball_free"/>',
         f'      <geom name="ball_geom" type="sphere" size="{spec.ball_radius:g}" mass="{spec.ball_mass:g}" '
-        f'rgba="1 1 1 1" friction="{_fmt(cfg.ball_friction)}" solref="{_fmt(cfg.ball_solref)}" '
+        f'material="ball_mat" friction="{_fmt(cfg.ball_friction)}" solref="{_fmt(cfg.ball_solref)}" '
         f'solimp="{_fmt(cfg.default_solimp)}" condim="{cfg.ball_condim}"/>',
         '      <site name="ball_site" pos="0 0 0" size="0.005" rgba="1 0 1 0.5"/>',
         "    </body>",
