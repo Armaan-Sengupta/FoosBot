@@ -61,6 +61,7 @@ class MJXEnvConfig:
     dead_ball_reserve_steps: int = 150
     v_slide_max: float = 1.5
     w_spin_max: float = 40.0
+    max_active_rods: int = 0
     domain_rand: bool = False
 
     # MJX solver tuning (kept close to CPU implicitfast/pyramidal)
@@ -96,6 +97,8 @@ class MJXEnvConfig:
     own_goal_penalty: float = 0.30
     oob_extra_penalty: float = 0.0
     airborne_penalty: float = 0.0
+    move_slide_penalty: float = 0.0
+    move_spin_penalty: float = 0.0
     min_shaping_scale: float = 0.05
 
     # EventDetector thresholds matching sim/events/detector.py
@@ -149,6 +152,8 @@ class MJXEnvState(NamedTuple):
     away_cock_steps: jax.Array  # shape (4,)
     ctrl_scale: jax.Array  # shape (2,) slide_scale, spin_scale
     dead_ball_steps: jax.Array
+    ep_slide_m: jax.Array
+    ep_spin_rad: jax.Array
 
 
 def wrap_pi_jax(x: jax.Array) -> jax.Array:
@@ -693,6 +698,8 @@ class MJXFoosballEnv:
             away_cock_steps=jnp.zeros((4,), dtype=jnp.int32),
             ctrl_scale=ctrl_scale,
             dead_ball_steps=jnp.int32(0),
+            ep_slide_m=jnp.float32(0.0),
+            ep_spin_rad=jnp.float32(0.0),
         )
         obs = self.get_obs(data, k_obs)
         return state, obs
@@ -797,6 +804,15 @@ class MJXFoosballEnv:
                 cock_angle=self.cfg.cock_angle,
                 max_cock_steps=self.cfg.max_cock_steps,
             )
+
+        max_active = int(self.cfg.max_active_rods)
+        if max_active > 0 and max_active < 4 and self.control_rod_idx < 0:
+            hv = home_vel_8d.reshape(4, 2)
+            tie_eps = jnp.array([0.0, 1e-7, 2e-7, 3e-7], dtype=jnp.float32)
+            scores = jnp.hypot(hv[:, 0], hv[:, 1]) + tie_eps
+            kth = jnp.sort(scores)[4 - max_active]
+            active_mask = scores >= kth
+            home_vel_8d = jnp.where(active_mask[:, None], hv, 0.0).reshape(8)
 
         away_vel_8d = jnp.clip(away_vel_action.reshape(8), -1.0, 1.0).astype(jnp.float32)
         data_ctrl = self._set_ctrl_data(state.data, home_vel_8d, away_vel_8d, state.ctrl_scale)
@@ -960,6 +976,21 @@ class MJXFoosballEnv:
             0.0,
         )
 
+        dt_ctrl = jnp.float32(float(self.cfg.frame_skip) * float(self.mj_model.opt.timestep))
+        home_rods_next = self._read_rod_states(data_next, "home")
+        if self.control_rod_idx >= 0:
+            r_sv = jnp.abs(home_rods_next[self.control_rod_idx, 2])
+            r_wv = jnp.abs(home_rods_next[self.control_rod_idx, 3])
+        else:
+            r_sv = jnp.sum(jnp.abs(home_rods_next[:, 2]))
+            r_wv = jnp.sum(jnp.abs(home_rods_next[:, 3]))
+        delta_slide = r_sv * dt_ctrl
+        delta_spin = r_wv * dt_ctrl
+        r_move = -(
+            jnp.float32(abs(self.cfg.move_slide_penalty)) * delta_slide
+            + jnp.float32(abs(self.cfg.move_spin_penalty)) * delta_spin
+        )
+
         reward = (
             r_progress
             + r_track
@@ -977,6 +1008,7 @@ class MJXFoosballEnv:
             + r_spam
             + r_own
             + r_airborne
+            + r_move
         ).astype(jnp.float32)
 
         terminated = home_goal | away_goal | oob
@@ -1025,6 +1057,8 @@ class MJXFoosballEnv:
             ),
             ctrl_scale=state.ctrl_scale,
             dead_ball_steps=dead_ball_steps,
+            ep_slide_m=state.ep_slide_m + delta_slide,
+            ep_spin_rad=state.ep_spin_rad + delta_spin,
         )
 
         # Auto-reset branch for terminated/truncated environments
@@ -1049,5 +1083,7 @@ class MJXFoosballEnv:
             "pass_completed": (ep_pass_completed > 0).astype(jnp.float32),
             "own_goal": (ep_own_goal > 0).astype(jnp.float32),
             "spin_spam": (ep_spin_spam > 0).astype(jnp.float32),
+            "ep_slide_m": state.ep_slide_m + delta_slide,
+            "ep_spin_rad": state.ep_spin_rad + delta_spin,
         }
         return next_state, next_obs, reward, done, metrics

@@ -50,7 +50,7 @@ class EpisodeSummary:
     max_speed_mps: float
 
 
-def _make_env() -> FoosballEnv:
+def _make_env(max_active_rods: int = 0) -> FoosballEnv:
     return FoosballEnv(
         task="B",
         obs_mode="full",
@@ -59,6 +59,7 @@ def _make_env() -> FoosballEnv:
         max_episode_steps=4000,
         dead_ball_reserve_steps=150,
         oob_fault_loss=True,
+        max_active_rods=max_active_rods,
     )
 
 
@@ -102,9 +103,10 @@ def scan_seeds(
     opponent: str,
     base_seed: int,
     n_episodes: int,
+    max_active_rods: int = 0,
 ) -> list[EpisodeSummary]:
     """Run deterministic headless episodes across seeds and summarize outcomes."""
-    env = _make_env()
+    env = _make_env(max_active_rods=max_active_rods)
     away_adapter = _build_away_adapter(env, opponent)
     _attach_away_adapter(env, away_adapter)
 
@@ -293,12 +295,13 @@ def render_episodes(
     away_label: str,
     capture_every: int = 1,
     speed_label: str = "0.4x | 40fps",
+    max_active_rods: int = 0,
     intro_frames: int = 24,
     outro_frames: int = 48,
     save_check_frame_path: Path | None = None,
 ) -> list[Image.Image]:
     """Render selected episodes into RGB PIL frames with HUD overlay."""
-    env = _make_env()
+    env = _make_env(max_active_rods=max_active_rods)
     away_adapter = _build_away_adapter(env, opponent)
     _attach_away_adapter(env, away_adapter)
 
@@ -507,6 +510,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--capture-every", type=int, default=1, help="Capture every N 100Hz steps (1 -> 100Hz capture).")
     parser.add_argument("--slowmo", type=float, default=0.4, help="Playback speed multiplier (e.g. 0.4 -> 40fps at 100Hz).")
     parser.add_argument("--max-games", type=int, default=3, help="Number of diverse games to include in reel.")
+    parser.add_argument("--max-active-rods", type=int, default=0, help="Max home rods allowed to move per step (0=unlimited).")
     parser.add_argument("--mp4-only", action="store_true", help="Skip WebP/GIF encoding and export MP4 files only.")
     parser.add_argument("--copy-highlight", type=Path, default=None, help="Optional destination to copy highlight GIF.")
     parser.add_argument("--check-frame", type=Path, default=None, help="Optional path to save a QA PNG frame.")
@@ -517,7 +521,13 @@ def main(argv: list[str] | None = None) -> None:
     args = build_parser().parse_args(argv)
     home_adapter = NumpyMLPPolicyAdapter(args.checkpoint)
 
-    summaries = scan_seeds(home_adapter, args.opponent, args.base_seed, args.n_episodes)
+    summaries = scan_seeds(
+        home_adapter,
+        args.opponent,
+        args.base_seed,
+        args.n_episodes,
+        max_active_rods=args.max_active_rods,
+    )
     h_wins = sum(int(s.home_win) for s in summaries)
     a_wins = sum(int(s.away_win) for s in summaries)
     draws = len(summaries) - h_wins - a_wins
@@ -555,6 +565,7 @@ def main(argv: list[str] | None = None) -> None:
         away_label=args.away_label,
         capture_every=args.capture_every,
         speed_label=speed_label,
+        max_active_rods=args.max_active_rods,
         intro_frames=intro_frames,
         outro_frames=outro_frames,
         save_check_frame_path=args.check_frame,
@@ -579,6 +590,7 @@ def main(argv: list[str] | None = None) -> None:
         away_label=args.away_label,
         capture_every=args.capture_every,
         speed_label=speed_label,
+        max_active_rods=args.max_active_rods,
         intro_frames=max(4, int(round(0.4 * fps))),
         outro_frames=outro_frames,
     )

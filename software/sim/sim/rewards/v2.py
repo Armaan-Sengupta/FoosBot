@@ -37,6 +37,8 @@ class AnnealedRewardConfig:
     stall_penalty: float = 0.005
     spin_spam_penalty: float = 0.002
     own_goal_penalty: float = 0.30
+    move_slide_penalty: float = 0.0
+    move_spin_penalty: float = 0.0
 
     # Linear shaping annealing from 1.0 down to min_shaping_scale
     min_shaping_scale: float = 0.05
@@ -79,6 +81,8 @@ class AnnealedRewardEngine:
         track_error: float | None = None,
         ball_vx: float | None = None,
         goal_valid: bool = True,
+        rod_slide_delta: float = 0.0,
+        rod_spin_delta: float = 0.0,
     ) -> tuple[float, dict[str, float]]:
         """Compute scalar reward and component breakdown from SimEvents and kinematics."""
         cfg = self.config
@@ -187,6 +191,14 @@ class AnnealedRewardEngine:
             own_r = -abs(cfg.own_goal_penalty)
             reward += own_r
             components["own_goal_penalty"] = own_r
+
+        if cfg.move_slide_penalty != 0.0 or cfg.move_spin_penalty != 0.0:
+            move_pen = -(
+                abs(cfg.move_slide_penalty) * max(0.0, float(rod_slide_delta))
+                + abs(cfg.move_spin_penalty) * max(0.0, float(rod_spin_delta))
+            )
+            reward += move_pen
+            components["move_penalty"] = move_pen
 
         total = float(reward)
         components["total"] = total

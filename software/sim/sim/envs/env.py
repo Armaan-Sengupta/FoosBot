@@ -168,6 +168,9 @@ class FoosballEnv(gym.Env):
         oob_penalty: float | None = None,
         timeout_penalty: float | None = None,
         ball_progress: float | None = None,
+        max_active_rods: int = 0,
+        move_slide_penalty: float = 0.0,
+        move_spin_penalty: float = 0.0,
         render_mode: str | None = None,
         model_path: str | Path | None = None,
     ) -> None:
@@ -176,6 +179,9 @@ class FoosballEnv(gym.Env):
         self.frame_skip = frame_skip
         self.max_episode_steps = max_episode_steps
         self.dead_ball_reserve_steps = max(0, int(dead_ball_reserve_steps))
+        self.max_active_rods = max(0, int(max_active_rods))
+        self.move_slide_penalty = float(move_slide_penalty)
+        self.move_spin_penalty = float(move_spin_penalty)
         task_norm = str(task).strip().upper()
         if task_norm not in ("A", "B", "C"):
             raise ValueError(f"task must be 'A', 'B', or 'C', got {task!r}")
@@ -319,6 +325,8 @@ class FoosballEnv(gym.Env):
                 v2_cfg.timeout_penalty = float(timeout_penalty)
             if ball_progress is not None:
                 v2_cfg.ball_progress = float(ball_progress)
+            v2_cfg.move_slide_penalty = float(move_slide_penalty)
+            v2_cfg.move_spin_penalty = float(move_spin_penalty)
             self.reward_engine: AnnealedRewardEngine | None = AnnealedRewardEngine(v2_cfg)
         else:
             self.reward_engine = None
@@ -362,6 +370,8 @@ class FoosballEnv(gym.Env):
         self._ep_touch_count = 0
         self._dead_ball_steps = 0
         self._ep_dead_reserves = 0
+        self._ep_slide_m = 0.0
+        self._ep_spin_rad = 0.0
         self._viewer = None
         self._renderer: mujoco.Renderer | None = None
 
@@ -542,8 +552,24 @@ class FoosballEnv(gym.Env):
         scale = float(self.np_random.uniform(0.85, 1.15))
         self.model.geom_friction[:] = self._default_geom_friction * scale
 
+    def _apply_max_active_rods(self, home_8d: np.ndarray) -> np.ndarray:
+        """Keep only top ``max_active_rods`` home rods active by command norm; zero others."""
+        k = self.max_active_rods
+        if k <= 0 or k >= 4 or self.control_rod is not None:
+            return home_8d
+        cmds = home_8d.reshape(4, 2).copy()
+        tie_eps = np.array([0.0, 1e-7, 2e-7, 3e-7], dtype=np.float64)
+        scores = np.hypot(cmds[:, 0], cmds[:, 1]) + tie_eps
+        top_idx = np.argsort(scores)[-k:]
+        mask = np.zeros(4, dtype=bool)
+        mask[top_idx] = True
+        cmds[~mask] = 0.0
+        return cmds.reshape(8)
+
     def _set_ctrl(self, home_action: np.ndarray, away_action: np.ndarray) -> None:
-        home = np.clip(self._expand_home_action(home_action), -1.0, 1.0).astype(np.float64)
+        home = self._apply_max_active_rods(
+            np.clip(self._expand_home_action(home_action), -1.0, 1.0).astype(np.float64)
+        )
         away = np.clip(np.asarray(away_action, dtype=np.float32), -1.0, 1.0).astype(np.float64)
         if away.shape[0] != ACTION_DIM:
             raise ValueError(f"Expected away action dim {ACTION_DIM}, got {away.shape[0]}")
@@ -778,6 +804,8 @@ class FoosballEnv(gym.Env):
         self._ep_touch_count = 0
         self._dead_ball_steps = 0
         self._ep_dead_reserves = 0
+        self._ep_slide_m = 0.0
+        self._ep_spin_rad = 0.0
         self.constraint_tracker.reset()
         self.event_detector.reset()
         track_rod = self.control_rod or "fwd"
@@ -911,6 +939,19 @@ class FoosballEnv(gym.Env):
         )
         anneal_scale = self.reward_engine.shaping_scale if self.reward_engine is not None else 1.0
 
+        dt_ctrl = float(self.frame_skip) * float(self.model.opt.timestep)
+        target_rods = [self.control_rod] if self.control_rod is not None else list(ROD_NAMES)
+        rod_slide_delta = 0.0
+        rod_spin_delta = 0.0
+        for rname in target_rods:
+            sn = f"home_{rname}_slide"
+            rn = f"home_{rname}_spin"
+            if sn in self._joint_ids and rn in self._joint_ids:
+                rod_slide_delta += abs(float(self.data.qvel[self._qvel_adr(sn)])) * dt_ctrl
+                rod_spin_delta += abs(float(self.data.qvel[self._qvel_adr(rn)])) * dt_ctrl
+        self._ep_slide_m += rod_slide_delta
+        self._ep_spin_rad += rod_spin_delta
+
         info: dict[str, Any] = {
             "env_version": self.env_version,
             "step": self._step_count,
@@ -925,6 +966,8 @@ class FoosballEnv(gym.Env):
             "touched": float(self._ep_touch_count > 0),
             "touch_count": float(self._ep_touch_count),
             "dead_ball_reserves": float(self._ep_dead_reserves),
+            "ep_slide_m": float(self._ep_slide_m),
+            "ep_spin_rad": float(self._ep_spin_rad),
             "anneal_scale": float(anneal_scale),
             "control_rod": self.control_rod,
             "obs_mode": self.obs_mode,
@@ -947,6 +990,8 @@ class FoosballEnv(gym.Env):
                 track_error=track_error,
                 ball_vx=ball_vx,
                 goal_valid=goal_valid if home_goal else True,
+                rod_slide_delta=rod_slide_delta,
+                rod_spin_delta=rod_spin_delta,
             )
             info["reward_components"] = reward_components
             if home_goal:

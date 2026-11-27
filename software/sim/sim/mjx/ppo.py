@@ -314,6 +314,9 @@ def _run_cpu_eval(
             max_episode_steps=4000,
             dead_ball_reserve_steps=env_cfg.dead_ball_reserve_steps,
             oob_fault_loss=env_cfg.oob_fault_loss,
+            max_active_rods=env_cfg.max_active_rods,
+            move_slide_penalty=env_cfg.move_slide_penalty,
+            move_spin_penalty=env_cfg.move_spin_penalty,
         )
         return wrap_action_mode(base, mode=env_cfg.action_mode)
 
@@ -644,6 +647,8 @@ def train_mjx_ppo(
             "pass_completed_rate": _ep_mean("pass_completed"),
             "own_goal_rate": _ep_mean("own_goal"),
             "spin_spam_rate": _ep_mean("spin_spam"),
+            "ep_slide_m": _ep_mean("ep_slide_m"),
+            "ep_spin_rad": _ep_mean("ep_spin_rad"),
             "policy_loss": pg_loss,
             "value_loss": v_loss,
             "entropy": ent,
@@ -795,6 +800,8 @@ def train_mjx_ppo(
                         "pass_completed_rate",
                         "own_goal_rate",
                         "spin_spam_rate",
+                        "ep_slide_m",
+                        "ep_spin_rad",
                     ):
                         writer.add_scalar(f"rollout/{key}", s[key], completed_steps)
 
@@ -813,6 +820,7 @@ def train_mjx_ppo(
                     f"| sps={sps:,.0f} | opp={opp_name_eff} | anneal={progress:.2f} "
                     f"| ret={s['ep_return']:+.3f} | gH={s['home_goal_rate']:.2f} "
                     f"| gA={s['away_goal_rate']:.2f} | oobH={s['oob_home_fault_rate']:.2f} | spam={s['spin_spam_rate']:.2f} "
+                    f"| slide={s.get('ep_slide_m', 0.0):.2f}m spin={s.get('ep_spin_rad', 0.0):.1f}rad "
                     f"| kl={s['approx_kl']:.4f}",
                     flush=True,
                 )

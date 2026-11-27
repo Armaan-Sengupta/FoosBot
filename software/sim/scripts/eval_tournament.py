@@ -81,6 +81,8 @@ def run_tournament(n_episodes: int = 20, out_prefix: Path = SIM_ROOT / "runs" / 
         ("R4_GPU1_vel_dr", "npz", "runs/round4_gpu1/r4_vel_sp_gentle_dr/best_policy.npz", {"_mode": "vel"}),
         ("R5_GPU0_vel_low_oob", "npz", "runs/round5_gpu0/r5_vel_polish_low_oob/best_policy.npz", {"_mode": "vel"}),
         ("R5_GPU1_vel_dr_robust", "npz", "runs/round5_gpu1/r5_vel_dr_robust/best_policy.npz", {"_mode": "vel"}),
+        ("R6_GPU0_optA_2rod_calm", "npz", "runs/round6_gpu0/r6_vel_optA_2rod_calm/best_policy.npz", {"_mode": "vel", "_max_active_rods": 2}),
+        ("R6_GPU1_optA_2rod_light", "npz", "runs/round6_gpu1/r6_vel_optA_2rod_light/best_policy.npz", {"_mode": "vel", "_max_active_rods": 2}),
         ("R4_Macro_20hz", "sb3", "runs/round4_cpu_macro/r4_macro_20hz_mixed/best_model.zip", {"_mode": "macro", "decision_skip": 5, "skills": ["defend", "block_lane", "clear", "pass_to", "shoot", "shoot_soft", "catch", "lift"]}),
         ("R4_Macro_20hz_dr", "sb3", "runs/round4_cpu_macro/r4_macro_20hz_mixed_dr/best_model.zip", {"_mode": "macro", "decision_skip": 5, "skills": ["defend", "block_lane", "clear", "pass_to", "shoot", "shoot_soft", "catch", "lift"]}),
         ("R5_Macro_20hz", "sb3", "runs/round5_cpu_macro/r5_macro_20hz_mixed/best_model.zip", {"_mode": "macro", "decision_skip": 5, "skills": ["defend", "block_lane", "clear", "clear_soft", "pass_to", "shoot", "shoot_soft", "catch", "lift"]}),
@@ -95,12 +97,13 @@ def run_tournament(n_episodes: int = 20, out_prefix: Path = SIM_ROOT / "runs" / 
         if loaded is None:
             continue
         name, adp, mode, akw = loaded
+        max_active_rods = int(akw.pop("_max_active_rods", 0))
         entry: dict[str, Any] = {"name": name, "mode": mode, "matchups": {}}
         for oname, oadp in opps.items():
             res = evaluate_matchup(
                 adp,
                 oadp,
-                lambda m=mode, kw=akw: wrap_action_mode(
+                lambda m=mode, kw=akw, mar=max_active_rods: wrap_action_mode(
                     FoosballEnv(
                         task="B",
                         obs_mode="full",
@@ -109,6 +112,7 @@ def run_tournament(n_episodes: int = 20, out_prefix: Path = SIM_ROOT / "runs" / 
                         max_episode_steps=4000,
                         dead_ball_reserve_steps=150,
                         oob_fault_loss=True,
+                        max_active_rods=mar,
                     ),
                     mode=m,
                     **kw,
