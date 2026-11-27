@@ -1,0 +1,56 @@
+# Round 5 Track D Macro 20 Hz (fixed shoot_soft/clear_soft primitives, full Stage-2 steps, clean Hard eval).
+
+seed: 41
+device: cpu
+algo: ppo
+action_mode: macro
+action_kwargs:
+  decision_skip: 5
+  skills:
+    - defend
+    - block_lane
+    - clear
+    - clear_soft
+    - pass_to
+    - shoot
+    - shoot_soft
+    - catch
+    - lift
+
+task: B
+constraint: none
+obs_mode: full
+reset_mode: random
+away_policy: mixed_r4
+domain_rand: false
+eval_away_policy: classical_hard
+eval_anneal_progress: 1.0
+eval_domain_rand: false
+max_episode_steps: 3000
+dead_ball_reserve_steps: 150
+oob_fault_loss: true
+timeout_penalty: 0.50
+
+ball_track: 0.02
+touch: 0.01
+touch_forward: 0.03
+oob_penalty: 0.35
+ball_progress: 0.01
+
+n_envs: 16
+total_timesteps: 4000000
+checkpoint_freq: 100000
+n_steps: 256
+batch_size: 256
+learning_rate: 0.00015
+n_epochs: 8
+gamma: 0.996
+gae_lambda: 0.95
+clip_range: 0.15
+target_kl: 0.02
+entropy: 0.015
+
+eval_freq: 100000
+n_eval_episodes: 20
+progress_bar: false
+use_subprocess: true

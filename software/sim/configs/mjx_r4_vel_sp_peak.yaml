@@ -1,0 +1,44 @@
+# Round 4 GPU 0 MJX Velocity Peak: fine-tune R3_GPU1_sp_direct with OOB-fault-loss, 30s horizon, upgraded opponent.
+
+seed: 0
+model_variant: v2
+obs_mode: full
+task: B
+action_mode: vel
+reset_mode: random
+domain_rand: false
+max_episode_steps: 3000
+dead_ball_reserve_steps: 150
+oob_fault_loss: true
+timeout_penalty: 0.50
+
+n_envs: 1024
+unroll_length: 32
+total_timesteps: 180000000
+n_epochs: 4
+num_minibatches: 16
+learning_rate: 0.00006
+lr_end: 0.00001
+gamma: 0.996
+gae_lambda: 0.95
+clip_range: 0.15
+vf_coef: 0.5
+ent_coef: 0.002
+min_shaping_scale: 0.10
+max_grad_norm: 0.5
+hidden_sizes: [512, 512, 256]
+activation: silu
+log_std_init: -1.5
+
+critic_warmup_updates: 25
+anneal_start: 0.70
+reset_log_std: true
+
+opponent: self_play
+pool_update_every_steps: 6000000
+pool_max_size: 10
+self_play_classical_prob: 0.35
+
+checkpoint_every_steps: 5000000
+eval_every_steps: 5000000
+eval_episodes: 16
