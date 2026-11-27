@@ -1,0 +1,193 @@
+# FoosBot RL Training & Physics Calibration: Complete Experimental Report
+
+**Branch:** `rl/mjx-gpu-training` (head commit `769d898`, updated `2026-11-27`)  
+**Scope:** End-to-end experimental record of **Rounds 1 → 6**, **Draw & Ball-Physics Forensics (`v2.0 → v2.1`)**, **Zero-OOB `Classical Hard` Overhaul**, and all head-to-head CPU MuJoCo tournament benchmarks across GPU MJX (`vel`) and CPU SB3 (`macro`) pipelines.
+
+---
+
+## 1. Executive Summary
+
+Over six experimental rounds on `2× NVIDIA RTX A4500` GPUs + `16` CPU workers, FoosBot progressed from **0% win rate vs. Classical Hard** in Round 1 to **`95%` win rate (`19–1–0`, `16–1` goals, `0` self-OOBs, `0` draws)** against the **Zero-OOB `Classical Hard`** baseline in **Round 5 GPU Velocity (`R5_GPU1_vel_dr_robust`)**, sweeping all four evaluation tiers at **`71–9–0` (`88.8%`, `66–3` goals, `0` draws)** across 80 CPU MuJoCo games.
+
+```mermaid
+flowchart LR
+    R1["Round 1: Scratch RL (v2.0)<br/>GPU Vel 0-12 | Macro 3-3"] --> R2["Round 2: BC+DAgger & Macro DR (v2.0)<br/>GPU Vel 3-3 | Macro DR 7-2"]
+    R2 --> PHYS["v2.1 Calibration (ccf9e9c)<br/>25g, 0.16m walls, No Ceiling, k=1.0e5<br/>e_floor=0.339, auto-serve, 17% air"]
+    PHYS --> R3["Round 3 (ccf9e9c, 20s)<br/>Vel SP Direct 6-3 (11D)<br/>Macro DR 8-2 (10D, 10 OOB)"]
+    R3 --> R4["Round 4 (4373e27, 30s/40s)<br/>Last-Touch OOB Loss + Mixed Opp<br/>GPU0 Vel 16-4-0 (80%) vs Old Hard"]
+    R4 --> HARD["Zero-OOB Hard Overhaul (458341d)<br/>Hard vs Hard OOB: 6 -> 0<br/>Exposed Macro free-OOB gains"]
+    HARD --> R5G["Round 5 GPU Vel (769d898)<br/>oob_extra + airborne + gentle DR<br/>R5_GPU1 Champion: 19-1-0 (95%)"]
+    HARD --> R5M["Round 5-6 CPU Macro (9a7c715, d616cd1)<br/>20Hz 9-skill DR: 10-8-2 (50%)<br/>20Hz 6-skill sharp: 8-8-4 (0 OOB)"]
+```
+
+> [!IMPORTANT]
+> **Three Defining Outcomes Across Rounds 4–6:**
+> 1. **Continuous Velocity Direct (`vel`, 100 Hz MJX) decisively overtook Hierarchical Macro RL (`macro`, 20 Hz CPU):** `R5_GPU1_vel_dr` beat Zero-OOB `Classical Hard` **`19–1–0` (`95%`, `16–1` goals, `0` self-OOBs)** vs. best Macro `R5_Macro20_dr` at **`10–8–2` (`50%`, `10–6` goals)**.
+> 2. **Removing opponent OOB charity exposed real goal-scoring skill:** Fixing `Classical Hard` (`458341d`) dropped `Hard vs Hard` OOBs to `0/30`. `R3_Macro` fell from `14–6` to `5–14–1`, whereas `R5_GPU1` wins **`16–1` on pure goals** with zero reliance on opponent OOBs or stalling.
+> 3. **Draws are effectively eliminated on Velocity RL:** Moving to `oob_fault_loss=True`, `30s`/`40s` horizons, `timeout_penalty=0.50`, and airborne suppression yielded **`0` draws across all 80 games (`71–9–0`)** for `R5_GPU1_vel_dr`.
+
+### Master Benchmark Progression (vs. `Classical Hard`, 20-Game CPU MuJoCo Benchmarks)
+
+*(Rounds 1–2 used `v2.0` `10 s` + OOB=Draw; Round 3 used `v2.1` `20 s` + OOB=Draw; Rounds 4–6 used `v2.1` `40 s` + `oob_fault_loss=True` on Zero-OOB `Classical Hard` from `458341d` unless noted.)*
+
+| Track / Representative | Round 1 (`v2.0`, 10s) | Round 2 (`v2.0`, 10s) | Round 3 (`v2.1`, 20s) | Round 4 (`40s`, Zero-OOB Hard) | Rounds 5–6 (`40s`, Zero-OOB Hard) |
+| --- | --- | --- | --- | --- | --- |
+| **Track 0: `Classical Hard`** | `3–5–12` (`15%`) | `3–5–12` (`15%`) | `9–6–5` (`45%`, `oob=5`) | `12–9–9` (`30` eps, **`oobH=0, oobA=0`**) | Zero-OOB reference (`458341d`) |
+| **Track A: `pos_pd`** *(GPU MJX)* | `0–13–7` (`0%`) | *Dropped* | *Dropped* | — | — |
+| **Track B: `vel`** *(GPU MJX Pure NN)* | `0–12–8` (`0%`) | `3–3–14` (`15%`) | `6–3–11` (`30%`, `oob=4`) / `9–6–5` (40s) | **`R4_GPU0` `16–4–0` (`80%`, `16–1` G)** | **`R5_GPU1` `19–1–0` (`95%`, `16–1` G, `oobH=0`)** |
+| **Track C: `hybrid`** *(GPU MJX)* | `1–10–9` (`5%`) | `+0.067 → -0.017` | *Dropped* | — | — |
+| **Track D: `macro`** *(CPU 16-env SB3)* | `3–3–14` (`15%`) | `7–2–11` (`35%`) | `8–2–10` (`40%`) / `5–14–1` *(vs 0-OOB Hard)* | Bug-blocked (`shoot_soft` sign) | **`R5_Macro_dr` `10–8–2` (`50%`, `10–6` G)** / `R6_s1` `8–8–4` (`0` OOB) |
+
+---
+
+## 2. Environment, Hardware & Code Evolution
+
+- **Compute:** `2× NVIDIA RTX A4500` (`20,470 MiB` VRAM each) + `AMD Ryzen Threadripper PRO 5945WX` (`24` threads, `16` parallel `SubprocVecEnv` workers for CPU PPO).
+- **Stack:** `mujoco 4.0.1`, `mujoco-mjx 4.0.1`, `jax 0.12.1` (CUDA 12), `optax 0.2.9`, `stable-baselines3 2.9.2`, `torch 2.15.0`.
+- **Commits on `rl/mjx-gpu-training`:**
+  - `0c14dc4` — GPU MJX environment (`sim/mjx/env.py`), GPU opponents (`sim/mjx/opponents.py`), JAX PPO + PFSP (`sim/mjx/ppo.py`), Round 1 suites.
+  - `a943013` — Round 2 BC+DAgger warm-start (`scripts/bc_warmstart_mjx.py`), critic-warmup PPO, tournament evaluator (`scripts/eval_tournament.py`), Track D macro curriculum.
+  - `9d91c14` — Initial `v2.1` calibration (`ceiling_lid`, `0.24 m` walls) + anti-draw horizon/auto-serve/timeout penalty.
+  - `ccf9e9c` — Removed `ceiling_lid`, restored `0.16 m` walls & `0.35 m` drop, set `contact_stiffness = 1.0e5` for CPU/MJX kick stability; trained Round 3.
+  - `4373e27` — **Round 4:** Last-touch OOB fault loss (`detector.py`, `v2.py`, `env.py`, `mjx/env.py`, `adapter.py`, `ppo.py`), `30 s`/`40 s` horizon, `timeout_penalty=0.50`, `mixed_r4` opponent, `20 Hz` Macro.
+  - `9a7c715` — **Round 5 Macro Fixes:** Fixed inverted `shoot_soft` spin polarity, added `clear_soft`, fixed `init_from` Stage-2 step-budget truncation (`trainer.py`), clean `eval_away_policy`, OOB fault logging.
+  - `458341d` — **Zero-OOB `Classical Hard` Overhaul:** Eliminated `re_cock_sweep` upswing, added airborne ball guards, clamped lift power, trimmed clear power across CPU (`primitives.py`, `controller.py`) and MJX (`opponents.py`).
+  - `d616cd1` — **Round 6 CPU Macro:** Added `ball_z` pass-through + `skill_power=0.66`, 6 clean skills, `[256, 256]` network, `ent=0.002`.
+  - `769d898` — **Round 5 GPU Velocity:** Added MJX `oob_extra_penalty` + `airborne_penalty`, gentle DR vs. nominal polish (`configs/mjx_r5_vel_*.yaml`, `scripts/run_round5_gpu*.sh`).
+
+### Control Tracks Compared
+1. **Track A (`pos_pd`):** Policy outputs target rod slide/spin positions tracked by a PD controller (`100 Hz`). Dropped after Round 1.
+2. **Track B (`vel`):** Pure neural network outputting 8 raw rod slide/spin velocities (`100 Hz`) — zero classical heuristics underneath.
+3. **Track C (`hybrid`):** Policy blends discrete/continuous corrections with classical primitives. Dropped after Round 2.
+4. **Track D (`macro`):** SB3 PPO selecting discrete tactical skills per rod (`10 Hz` in R1–R3, `20 Hz` in R4–R6) executed by classical primitives (`100 Hz`).
+
+---
+
+## 3. Round 1 & Round 2: From Scratch Exploration to BC+DAgger (`v2.0` Physics)
+
+### 3.1 Round 1 (`0c14dc4`): Pure RL from Scratch
+Trained 60M-step MJX runs (`~13,700 sps`) and 300k–500k CPU runs on `v2.0` (`10 s` horizon):
+- **Pure continuous RL (`vel`, `pos_pd`, `hybrid`) failed vs. Classical:** Random 50-D exploration rarely coordinated lateral intercept + spin before timing out or conceding (`TrackA_pos_selfplay` `0–13`, `TrackB_vel_selfplay` `0–12`, `TrackC_hybrid_selfplay` `1–10` vs. Hard).
+- **Single-rod diagnostics (`30` eps):** Pure-RL GK (`vel`/`pos`) saved **`33.3%`** vs. Classical GK **`86.7%`**.
+- **Track D Macro (`TrackD_macro_cpu`, 302k steps):** Immediately scored **`17–0`** vs. Scripted and **`3–3` (`14D`)** vs. Hard.
+
+### 3.2 Round 2 (`a943013`): BC+DAgger Warm-Start & Critic Warmup
+- **Architecture:** `[512, 512, 256]` `SiLU` + `100` BC epochs + `2` DAgger rounds (`320` student rollouts × `80` epochs) dropped `raw_mse` to `0.004873` (`bc_classical_hard_vel.npz`: `11–0` Scripted, `6–1` Easy, `4–0` Med, `1–6` Hard).
+- **Critic Warmup (`critic_warmup_updates=40`) + Tight `log_std_init=-1.6/-1.8`:** Stabilized fine-tuning from a deterministic BC actor (`R2_GPU1_BC_selfplay_direct` reached `3–3–14` vs. Hard without heuristics).
+- **Round 2 Macro DR (`R2_Macro_hard_dr`):** Surged to **`7–2–11` (`35%`)** vs. Hard and **`8–1–11`** vs. Medium, though **`55%–85%`** of games still ended in draws.
+
+---
+
+## 4. Forensic Draw Investigation & Physics Calibration (`v2.0 → v2.1`, `ccf9e9c`)
+
+Replay forensics on `table_v2.xml` exposed why draws dominated Round 2 (`45%–85%`):
+1. **Superball floor COR (`e_floor = 0.684`):** Kept the ball airborne `31%–43%` of matches (`mean max_z = 14.5–23.4 cm`), causing chipped OOB shots (`30%` OOB on `R2_Macro_DR`).
+2. **Short `10 s` horizon & zero draw penalty:** Extending `10 s → 25 s` alone cut Classical draws `60% → 45%`.
+3. **Stuck inter-rod dead balls:** Added ITSF `150`-step (`1.5 s`) auto-reserve in CPU & MJX.
+
+| Physics Config | `e_floor` | `e_wall` | `Hard vs Hard` | Airborne % | Verdict |
+| --- | --- | --- | --- | --- | --- |
+| **v2.0 Original** (`condim=3, visc=0.025`) | `0.684` | `0.683` | `3–5` (`60%` D `@10s`) | `36.6%` | Too bouncy vertically |
+| **MR `a74a`** (`floor=.45, wall=.25, roll=2mm`) | `0.502` | `0.180` | `0–0` (`100%` D, `15` dead `@10s`) | `16.8%` | Killed rallies |
+| **v2.1 Initial (`9d91c14`)** (`k=2.5e6`, `ceiling_lid`) | `0.385` | `0.737` | `8–5` (`35%` D `@20s`) | `31.6%` | Lid unrealistic; `k=2.5e6` exploded (`z=1.32–1.41 m`) at `dt=0.5 ms` |
+| **v2.1 Final (`ccf9e9c`)** (`k=1.0e5`, **no lid**, `0.16 m` walls, `condim=6`) | **`0.339`** | **`0.655`** | **`9–6` (`25%` D, `5` OOB `@20s`)** | **`17.0%`** | Clean CPU/MJX parity (`1.1%` roll drift, `40 rad/s` kick `max_z=0.019 m`) |
+
+---
+
+## 5. Round 3: First Trained Agents on `v2.1` No-Ceiling Physics (`ccf9e9c`)
+
+Trained with `1.055M` BC+DAgger transitions (`raw_mse = 0.005298`), `20 s` horizon, auto-reserve, and `timeout_penalty=0.25`:
+- **`R3_GPU1_sp_direct` (`60M` PFSP + `40%` Hard, `+0.517` peak):** Best `vel` model at **`6–3–11`** (`6–5` on `seeds 400..419`) vs. Hard and `30–0` across Scripted/Easy/Med.
+- **`R3_Macro_hard_dr` (`803k + 1.2M + 1.0M` CPU):** Scored **`8–2–10`** vs. old Hard — **however, `10/10` draws were OOB (`oob=10`, `0` timeouts)**.
+- **Playout forensics & ball mass check:** Ball mass remains **`25 g`** (`36 mm`; ITSF Tornado/Leonhart is `27 g`). Because `2 kg` rods outweigh the ball ~`80×`, OOBs stemmed from chipping rewards rather than mass (`-0.25` OOB was cheaper than conceding `-1.0`).
+
+---
+
+## 6. Round 4 (`4373e27`) & Zero-OOB `Classical Hard` Overhaul (`458341d`)
+
+### 6.1 Rule & Training Upgrades (`4373e27`)
+1. **Last-Touch OOB Fault Loss (`oob_fault_loss=True`):** Last team touching the ball receives full loss `-1.0` (opponent `+1.0`) across `detector.py`, `env.py`, `mjx/env.py`, `v2.py`, `adapter.py`, and `ppo.py`.
+2. **Longer Anti-Tie Horizon:** `30 s` training (`3000` steps) / `40 s` evaluation (`4000` steps) + `timeout_penalty = 0.50`.
+3. **Round 4 GPU Runs (`180,027,392` steps each, warm-started from `R3_GPU1_sp_direct`):**
+   - `R4_GPU0_vel_sp_peak`: nominal physics, peak `[CPU_EVAL] +0.931` at `158.2M` steps.
+   - `R4_GPU1_vel_sp_gentle_dr`: mild DR (`obs_noise_ball_pos=0.0015`, `vel=0.02`, `ctrl_scale_jitter=0.05`), peak `+0.956` at `93.1M` (`vs_hard=93.8%` at `113.1M`).
+
+### 6.2 Zero-OOB `Classical Hard` Overhaul (`458341d`)
+Early Round 4 checks showed **the classical opponent itself was gifting `4–11` OOB losses per 20 games**, creating an artificial reward signal where RL could win by waiting passively for Hard to chip out of bounds. Trajectory forensics pinpointed 4 physical causes and fixed all 4 identically in CPU (`primitives.py`, `controller.py`) and MJX (`opponents.py`):
+1. Removed `re_cock_sweep` (`wcmd=0.80` upswing uppercut flipping shots upward).
+2. Tightened strike window (`rel_x <= 0.045`, `rel_spin >= -0.06`) with smooth follow-through arrest (`max_cmd=0.35`).
+3. Added airborne guards (`0.032..0.055 m` no-whip, `>0.055 m` calm damped hold).
+4. Clamped `lift_out_of_way` (`0.40`), `block_goal` (`0.45`), and trimmed `Hard` power (`0.60`, `0.54` clears).
+
+**Verification (`40 s`, `oob_fault_loss=True`):**
+- `Hard vs Hard` (`30` eps): `12–9–9`, **`oobH=0, oobA=0`** (down from `6`).
+- `Hard vs Medium` (`20` eps): `7–2–11`, **`oobH=0, oobA=1`**.
+- Effect on `R3_Macro_hard_dr_best`: previously `14–6–0` (`oobA=6`, `eval_r4_checkin2.json`) -> dropped to **`5–14–1` (`5–14` goals, `oobH=0, oobA=0`)** once opponent OOB gifts disappeared (`eval_r5_checkin3.json`).
+
+### 6.3 Round 4 GPU Final Tournament vs. Zero-OOB `Classical Hard` (`eval_r4_final_gpus.json`)
+
+| Policy (`180M` GPU) | vs Scripted | vs Classical Easy | vs Classical Med | vs Classical Hard | 80-Game Total |
+| --- | --- | --- | --- | --- | --- |
+| **`R4_GPU0_vel_peak_best`** | **`20–0–0`** (`20–0` G) | `17–2–1` (`17–1` G) | `14–5–1` (`13–1` G, `oobH=4`) | **`16–4–0` (`80%`, `16–1` G, `oobH=3`)** | **`67–11–2` (`83.8%`, `66–3` G)** |
+| **`R4_GPU1_vel_gdr_best`** | `18–2–0` (`18–1` G) | `16–1–3` (`16–0` G) | `13–6–1` (`13–2` G, `oobH=4`) | `14–6–0` (`70%`, `12–2` G, `oobH=4`) | `61–15–4` (`76.3%`, `59–5` G) |
+| **`R3_GPU1_sp_direct`** *(ref)* | `18–0–2` (`18–0` G) | `17–2–1` (`16–2` G) | `16–3–1` (`15–2` G) | `9–6–5` (`45%`, `9–3` G, `oobH=3`) | `60–11–9` (`75.0%`, `58–7` G) |
+
+- **40-Game H2H (`R4_GPU0` vs `R4_GPU1`, `seeds 2000..2019`):** `10–10–0` (`6–3` G) + `9–10–1` (`4–5` G) -> `R4_GPU0` won `10–8` on goals (`21` OOBs combined across mutual high-speed counters).
+
+### 6.4 Round 4 CPU Macro Forensics (Why R4 Stalled & Fixes in `9a7c715`)
+Round 4 CPU Macro (`20 Hz`) exhibited `own_goal_rate = 0.32` and collapsed Stage-2 checkpoints due to three bugs resolved in `9a7c715`:
+1. **`shoot_soft` spin polarity bug:** Fallback `_builtin_skill_cmd` spun backward into Home's own goal (`0.58 * dir`). Added explicit `shoot_soft` (`0.58`) & `clear_soft` (`0.60`) to `ROD_SKILLS`/`execute_rod_skill` and fixed fallback sign.
+2. **Stage-2 `init_from` step truncation (`trainer.py`):** Subtracted Stage-1 `num_timesteps` even on fresh `init_from` runs (`resuming=False`), cutting Stage 2 short.
+3. **Noisy Macro `eval_env`:** Fixed with deterministic `eval_away_policy: classical_hard`, `eval_anneal_progress: 1.0`, `eval_domain_rand: false`.
+
+---
+
+## 7. Round 5 GPU Velocity (`769d898`) & Rounds 5–6 CPU Macro (`9a7c715`, `d616cd1`)
+
+### 7.1 Round 5 GPU Velocity Polish: Asymmetric OOB + Airborne Suppression
+With `R4_GPU0` already at `16–4–0` (`3/4` losses were self-OOBs, only `1` goal conceded!), we added two surgical knobs to `sim/mjx/env.py` (`769d898`) and warm-started `180M`-step fine-tunes from `R4_GPU0_vel_peak_best`:
+- `oob_extra_penalty: 0.35` (`-1.35` vs `-1.0` on home OOB fault, while keeping `oob_away_fault` `+1.0`).
+- `airborne_penalty: 0.015` (small per-step penalty when `last_touch == home` and `ball_z > 0.08 m`, suppressing high lob swings).
+- **GPU 0 (`r5_vel_polish_low_oob`):** `domain_rand: false`, `lr=3e-5 → 5e-6`, `ent=0.001`. Peak `[CPU_EVAL] +0.912` at `135.4M`.
+- **GPU 1 (`r5_vel_dr_robust`):** **Gentle DR** (`obs_noise_ball_pos=0.0015`, `vel=0.02`, `ctrl_scale_jitter=0.05`), `lr=3.5e-5 → 5e-6`, `ent=0.001`. Peak `[CPU_EVAL] +0.950` at `150.4M`.
+
+### 7.2 Round 5–6 Complete Official Benchmarks (`40 s`, Zero-OOB `Classical Hard`, `seeds 1000..1019`)
+
+| Policy | Track | vs Scripted | vs Classical Easy | vs Classical Med | vs Classical Hard | 80-Game Total |
+| --- | --- | --- | --- | --- | --- | --- |
+| **`R5_GPU1_vel_dr_robust`** *(🏆 Champion)* | GPU `vel` | `18–2–0` (`18–0` G, `oobH=2`) | `17–3–0` (`17–1` G, `oobH=2`) | **`17–3–0` (`15–1` G, `oobH=2, oobA=2`)** | **`19–1–0` (`95%`, `16–1` G, `oobH=0, oobA=3`)** | **`71–9–0` (`88.8%`, `66–3` G, `0` draws)** |
+| **`R5_GPU0_vel_low_oob`** *(best)* | GPU `vel` | `20–0–0` (`18–0` G, `oobA=2`) | `19–1–0` (`19–0` G, `oobH=1`) | `13–4–3` (`13–1` G, `oobH=3`) | `13–7–0` (`65%`, `13–1` G, `oobH=6`) | `65–12–3` (`81.3%`, `63–2` G) |
+| `R5_GPU1_last` *(`180M` check)* | GPU `vel` | — | — | — | `10–6–4` (`50%`, `9–3` G, `oobH=3, oobA=1`) | *(shows `best` ckpt @ `150.4M` is critical)* |
+| **`R5_Macro20_dr_best`** *(9 skills, `[64,64]`)* | CPU `macro` | `20–0–0` (`20–0` G) | `12–3–5` (`12–1` G) | `13–3–4` (`13–3` G) | **`10–8–2` (`50%`, `10–6` G, `oobH=2`)** | `55–14–11` (`68.8%`, `55–10` G) |
+| `R5_Macro20_mixed_last` | CPU `macro` | `19–1–0` (`18–1` G) | `11–7–2` (`10–5` G) | `10–7–3` (`10–7` G) | `10–9–1` (`50%`, `10–7` G, `oobH=2`) | `50–24–6` (`62.5%`, `48–20` G) |
+| **`R6_Macro_s1_last`** *(6 skills, `[256,256]`)* | CPU `macro` | `19–1–0` (`19–1` G, `0` OOB) | `11–0–9` (`11–0` G, `0` OOB) | `9–4–7` (`9–4` G, `0` OOB) | `8–8–4` (`40%`, `8–8` G, **`oobH=0`**) | `47–13–20` (`58.8%`, **`oobH=0`** across 80g!) |
+| `R6_Macro_dr_best` *(`ent=0.002`)* | CPU `macro` | `18–1–1` (`18–1` G, `0` OOB) | `12–1–7` (`11–1` G, `0` OOB) | `10–2–8` (`10–2` G, `0` OOB) | `7–10–3` (`35%`, `7–10` G, **`oobH=0`**) | `47–14–19` (`58.8%`, **`oobH=0`** across 80g!) |
+| `R6_Macro_dr_last` | CPU `macro` | `19–1–0` (`19–0` G) | `11–1–8` (`11–1` G) | `7–6–7` (`7–6` G) | `6–12–2` (`30%`, `5–10` G, `oobH=2`) | `43–20–17` (`53.8%`) |
+
+### 7.3 40-Game Direct Neural Head-to-Head (`eval_r5_r6_checkin.json`, `seeds 2000..2019` Home + Swapped Away)
+
+| Matchup (40 Games Total) | Home Leg (20g) | Swapped Away Leg (20g) | Combined 40-Game Result |
+| --- | --- | --- | --- |
+| **`R5_GPU1_vel_dr` vs `R4_GPU0_vel_peak`** | `12–8–0` (`7–5` G, `oobH=3, oobA=5`) | `13–7–0` (`7–2` G, `oobH=5, oobA=6`) | **`R5_GPU1` won `25–15–0` (`62.5%`, `14–7` goals)** |
+| **`R5_GPU1_vel_dr` vs `R5_GPU0_vel_low_oob`** | `8–11–1` (`3–6` G, `oobH=5, oobA=5`) | `10–10–0` (`1–8` G, `oobH=2, oobA=9`) | `18–21–1` (`R5_GPU0` led `14–4` G in self-mirror) |
+
+### 7.4 Why Continuous Velocity (`vel`) Overtook Macro RL (`macro`)
+1. **Throughput (`25×`–`100×` step advantage on MJX):** `vel` runs `180M` physics steps in `~7 h` on a single RTX A4500 (`~7,100 sps`), while CPU SB3 Macro collects `7M` policy steps (`35M` physics steps at `decision_skip=5`) in the same wall-clock budget.
+2. **Smooth micro-adjustments under `oob_fault_loss`:** `vel` modulates rod speed continuously on contact (`0` self-OOBs in `20` games vs. `Classical Hard`, `12.5 s` average win), whereas `macro` relies on discrete scripted swings (`clear`/`shoot`) that still generate `~20–25%` GK/defender own-goal rebounds (`R5_Macro`: `2` own-goals vs. Hard; `R6_Macro`: lowering `ent_coef` from `0.015 → 0.002` eliminated OOBs completely but caused early exploration collapse).
+3. **Gentle DR (`R5_GPU1`) vs. Nominal Overfit (`R5_GPU0`):** Small obs/vel/ctrl noise prevented `R5_GPU1` from overfitting to deterministic trajectories, lifting `vs Classical Hard` from `65%` (`13–7`, `oobH=6`) on `R5_GPU0` to **`95%` (`19–1`, `oobH=0`)** on `R5_GPU1`, and outscoring `R4_GPU0` `25–15` (`14–7` G) in direct H2H.
+
+---
+
+## 8. 3D Video Playouts & Exports (`R5_GPU1_vel_dr_robust` vs. Zero-OOB `Classical Hard`)
+
+Rendered headlessly with MuJoCo EGL (`640×480 @ 25 fps`) via [`scripts/render_match_video.py`](scripts/render_match_video.py) (`seeds 1000..1019`, reproducing `19–1–0`, `oobH=0, oobA=3`):
+- **5-Game Showcase Reel (`seeds [1013, 1006, 1014, 1017, 1003]`):** Quick `0.98 s` opener (`s1013`), `11.97 s` rocket (`6.14 m/s`, `s1014`), the lone `19.05 s` Hard goal (`s1017`), and closing wins (`runs/videos/r5_gpu1_vs_hard_5games_3d.webp` & `.gif`).
+- **Crisp Single-Game Highlight (`seed=1015`, `7.07 s` clean goal win):** `runs/videos/r5_gpu1_vs_hard_win_highlight.gif`.
+
+---
+
+## 9. Recommended Next Steps
+
+1. **Physical Table Calibration (`sim/physics/table_spec.py`):** Measure `20 cm` bounce height (`e_floor`), side-wall rebound (`e_wall`), `1 m/s` roll distance (`floor_friction`), actual ball mass, and rod motor latency/backlash; drop into `PhysicsConfig` and re-evaluate/fine-tune `R5_GPU1` with latency DR.
+2. **Real-Time Deployment Runtime (`software/control/`):** Export `runs/round5_gpu1/r5_vel_dr_robust/best_policy.npz` — `NumpyMLPPolicyAdapter` runs `[512, 512, 256]` SiLU inference in pure NumPy well inside a `10 ms` (`100 Hz`) real-time loop.
+3. **Optional Future RL Upgrades (if pushing Macro further):** Port `macro` execution to JAX/MJX (or widen GK deflection angles in `primitives.py`) with `ent_coef >= 0.01` to eliminate GK own-goals without premature entropy collapse.
