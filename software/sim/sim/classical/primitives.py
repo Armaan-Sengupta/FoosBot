@@ -15,7 +15,7 @@ _FOOT_LOCAL_Z = -0.062875
 _BALL_RADIUS = 0.018
 _FOOT_HALF_Y = 0.010
 
-ROD_SKILLS = ("defend", "block_lane", "clear", "pass_to", "shoot", "catch", "lift")
+ROD_SKILLS = ("defend", "block_lane", "clear", "clear_soft", "pass_to", "shoot", "shoot_soft", "catch", "lift")
 
 
 def _wrap_pi(angle: float) -> float:
@@ -108,13 +108,15 @@ def track_y(
     return _sanitize_cmd(slide_cmd, 0.0)
 
 
-def lift_out_of_way(rod_spin: float, rod_spin_vel: float = 0.0) -> tuple[float, float]:
+def lift_out_of_way(
+    rod_spin: float, rod_spin_vel: float = 0.0, max_cmd: float = 0.40
+) -> tuple[float, float]:
     """Rotate rod smoothly toward horizontal (``+-pi/2``) so figures clear the ball."""
     spin = _wrap_pi(float(rod_spin))
     # -pi/2 gives slightly higher foot clearance (0.091 m vs 0.067 m), so break ties toward -pi/2.
     target = -0.5 * math.pi if spin <= 0.1 else 0.5 * math.pi
     err = _wrap_pi(target - spin)
-    spin_cmd = 4.0 * err - 0.15 * float(rod_spin_vel)
+    spin_cmd = float(np.clip(4.0 * err - 0.15 * float(rod_spin_vel), -max_cmd, max_cmd))
     return _sanitize_cmd(0.0, spin_cmd)
 
 
@@ -135,16 +137,34 @@ def block_goal(
     direction: float = 1.0,
     max_bounces: int = 4,
     y_bound: float = 0.322,
-    decel: float = 0.25,
-    restitution: float = 0.85,
+    decel: float = 0.22,
+    restitution: float = 0.65,
     kp: float = 8.0,
     kd: float = 0.35,
     lane_bias_y: float = 0.0,
+    ball_z: float = 0.018,
+    max_spin_cmd: float = 0.45,
 ) -> tuple[float, float]:
     """Position nearest figure along predicted intercept or goal-angle shot ray."""
     dir_sign = 1.0 if direction >= 0.0 else -1.0
     rel_x = (float(ball_x) - float(rod_x)) * dir_sign
     rel_vx = float(ball_vx) * dir_sign
+
+    if float(ball_z) > 0.055:
+        spin_cmd = float(np.clip(-0.08 * float(rod_spin_vel), -0.15, 0.15))
+        if abs(rel_x) < 0.12:
+            slide_cmd = float(np.clip(-0.25 * float(rod_slide_vel), -0.30, 0.30))
+        else:
+            slide_cmd, _ = track_y(
+                float(ball_y),
+                rod_slide,
+                figure_ys,
+                slide_limit,
+                rod_slide_vel=rod_slide_vel,
+                kp=0.5 * kp,
+                kd=kd,
+            )
+        return _sanitize_cmd(slide_cmd, spin_cmd)
 
     target_y: float
     if rel_x > -0.01 and rel_vx < -0.05:
@@ -182,7 +202,7 @@ def block_goal(
         kd=kd,
     )
     # Keep foot low and slightly cocked behind rod for blocking + rapid clear readiness.
-    spin_cmd = _hold_spin(0.28, rod_spin, rod_spin_vel, dir_sign, max_cmd=0.6)
+    spin_cmd = _hold_spin(0.22, rod_spin, rod_spin_vel, dir_sign, max_cmd=max_spin_cmd)
     return _sanitize_cmd(slide_cmd, spin_cmd)
 
 
@@ -224,14 +244,15 @@ def timed_kick(
     kp: float = 8.0,
     kd: float = 0.35,
     y_bound: float = 0.322,
-    decel: float = 0.25,
-    restitution: float = 0.85,
+    decel: float = 0.22,
+    restitution: float = 0.65,
     max_bounces: int = 4,
+    ball_z: float = 0.018,
 ) -> tuple[float, float]:
     """Align behind the ball, cock figure back on approach, and whip forward in strike zone.
 
-    Avoids self-kicking backward whenever the ball is behind the rod (``rel_x < -0.03``)
-    or when the foot is currently swung ahead of the ball.
+    Avoids self-kicking backward whenever the ball is behind the rod (``rel_x < -0.03``),
+    when the ball is airborne, or when the foot is currently swung ahead of the ball.
     """
     dir_sign = 1.0 if direction >= 0.0 else -1.0
     pwr = float(np.clip(power, 0.0, 1.0))
@@ -244,6 +265,23 @@ def timed_kick(
     if figs.size == 0:
         figs = np.array([0.0], dtype=np.float64)
     lat_err = float(np.min(np.abs((figs + float(rod_slide)) - float(ball_y))))
+
+    # Airborne high-lob guard: hold calm to avoid swatting a flying ball out of bounds.
+    if float(ball_z) > 0.055:
+        spin_cmd = float(np.clip(-0.08 * float(rod_spin_vel), -0.15, 0.15))
+        if abs(rel_x) < 0.12:
+            slide_cmd = float(np.clip(-0.25 * float(rod_slide_vel), -0.30, 0.30))
+        else:
+            slide_cmd, _ = track_y(
+                float(ball_y),
+                rod_slide,
+                figs,
+                slide_limit,
+                rod_slide_vel=rod_slide_vel,
+                kp=0.5 * kp,
+                kd=kd,
+            )
+        return _sanitize_cmd(slide_cmd, spin_cmd)
 
     # Predict intercept slightly in front of rod when ball is approaching from front.
     target_y = float(ball_y)
@@ -281,6 +319,11 @@ def timed_kick(
         kd=kd,
     )
 
+    # Low-bounce guard: align laterally without whipping a hopping ball.
+    if float(ball_z) > 0.032:
+        spin_cmd = _hold_spin(0.10, rod_spin, rod_spin_vel, dir_sign, max_cmd=0.30)
+        return _sanitize_cmd(slide_cmd, spin_cmd)
+
     # 1. Ball is behind the rod: never back-kick into own half!
     if rel_x < -0.03:
         if rel_x > -0.10 and rel_vx > 0.05:
@@ -288,31 +331,35 @@ def timed_kick(
             _, spin_cmd = lift_out_of_way(rod_spin, rod_spin_vel=rod_spin_vel)
             return _sanitize_cmd(slide_cmd, spin_cmd)
         if rel_x > -0.08 and lat_err < 0.04 and rel_spin < 1.15:
-            # Foot is low near ball behind rod: rotate forward/up (negative rel_spin) away from ball.
-            return _sanitize_cmd(slide_cmd, -dir_sign * 0.65)
+            # Foot is low near ball behind rod: rotate forward/up smoothly away from ball.
+            return _sanitize_cmd(slide_cmd, -dir_sign * 0.35)
         spin_cmd = _hold_spin(0.55, rod_spin, rod_spin_vel, dir_sign, max_cmd=0.6)
         return _sanitize_cmd(slide_cmd, spin_cmd)
 
     # 2. Strike x-window: [-0.03, +0.06] relative to rod along kick direction.
     if -0.03 <= rel_x <= 0.06:
-        # If foot is currently swung ahead of the ball, rotate forward over the top to avoid back-kick.
-        if rel_spin < -0.18 or (foot_rx > rel_x + 0.008 and lat_err < 0.045):
-            # Step slightly off the ball line while sweeping overhead to re-cock cleanly.
-            if lat_err < 0.038:
-                dodge_y = float(ball_y) + (0.045 if ball_y < 0.0 else -0.045)
-                slide_cmd, _ = track_y(
-                    dodge_y,
-                    rod_slide,
-                    figs,
-                    slide_limit,
-                    rod_slide_vel=rod_slide_vel,
-                    kp=kp,
-                    kd=kd,
-                )
-            return _sanitize_cmd(slide_cmd, -dir_sign * 0.8)
+        # If foot is currently swung ahead of the ball, dodge cleanly or arrest follow-through without uppercutting.
+        if rel_spin < -0.06 or (foot_rx > rel_x + 0.008 and lat_err < 0.045):
+            if foot_rx > rel_x + 0.008 and lat_err < 0.045:
+                if lat_err < 0.038:
+                    dodge_y = float(ball_y) + (0.045 if ball_y < 0.0 else -0.045)
+                    slide_cmd, _ = track_y(
+                        dodge_y,
+                        rod_slide,
+                        figs,
+                        slide_limit,
+                        rod_slide_vel=rod_slide_vel,
+                        kp=kp,
+                        kd=kd,
+                    )
+                    spin_cmd = _hold_spin(-0.22, rod_spin, rod_spin_vel, dir_sign, max_cmd=0.25)
+                    return _sanitize_cmd(slide_cmd, spin_cmd)
+                return _sanitize_cmd(slide_cmd, -dir_sign * 0.35)
+            spin_cmd = _hold_spin(-0.22, rod_spin, rod_spin_vel, dir_sign, max_cmd=0.35)
+            return _sanitize_cmd(slide_cmd, spin_cmd)
 
         strike_lat_tol = _BALL_RADIUS + _FOOT_HALF_Y + 0.002  # 0.030 m
-        if lat_err <= strike_lat_tol and foot_rx <= rel_x + 0.006:
+        if rel_x <= 0.045 and lat_err <= strike_lat_tol and foot_rx <= rel_x + 0.006:
             return _sanitize_cmd(slide_cmd, -dir_sign * pwr)
 
         # Still sliding into lateral alignment: hold cocked behind ball.
@@ -351,10 +398,11 @@ def execute_rod_skill(
     power: float = 1.0,
     max_bounces: int = 4,
     y_bound: float = 0.322,
-    decel: float = 0.25,
-    restitution: float = 0.85,
+    decel: float = 0.22,
+    restitution: float = 0.65,
     kp: float = 8.0,
     kd: float = 0.35,
+    ball_z: float = 0.018,
 ) -> tuple[float, float]:
     """Dispatch high-level per-rod skill command to normalized ``(slide_cmd, spin_cmd)``.
 
@@ -398,6 +446,7 @@ def execute_rod_skill(
                 decel=decel,
                 restitution=restitution,
                 max_bounces=max_bounces,
+                ball_z=ball_z,
             )
         return block_goal(
             ball_x,
@@ -420,6 +469,7 @@ def execute_rod_skill(
             restitution=restitution,
             kp=kp,
             kd=kd,
+            ball_z=ball_z,
         )
 
     if name == "block_lane":
@@ -451,7 +501,8 @@ def execute_rod_skill(
         spin_cmd = _hold_spin(0.20, rod_spin, rod_spin_vel, dir_sign, max_cmd=0.6)
         return _sanitize_cmd(slide_cmd, spin_cmd)
 
-    if name == "clear":
+    if name in ("clear", "clear_soft"):
+        eff_power = power if name == "clear" else min(power, 0.60)
         aim_offset = 0.0
         if target_y is not None:
             aim_offset = float(np.clip((float(ball_y) - float(target_y)) * 0.025, -0.008, 0.008))
@@ -465,7 +516,7 @@ def execute_rod_skill(
             rod_spin,
             figure_ys,
             direction=dir_sign,
-            power=power,
+            power=eff_power,
             slide_limit=slide_limit,
             rod_slide_vel=rod_slide_vel,
             rod_spin_vel=rod_spin_vel,
@@ -476,6 +527,7 @@ def execute_rod_skill(
             decel=decel,
             restitution=restitution,
             max_bounces=max_bounces,
+            ball_z=ball_z,
         )
 
     if name == "pass_to":
@@ -503,9 +555,11 @@ def execute_rod_skill(
             decel=decel,
             restitution=restitution,
             max_bounces=max_bounces,
+            ball_z=ball_z,
         )
 
-    if name == "shoot":
+    if name in ("shoot", "shoot_soft"):
+        eff_power = power if name == "shoot" else min(power, 0.58)
         goal_y = float(target_y) if target_y is not None else (-0.075 if ball_y >= 0.0 else 0.075)
         aim_offset = float(np.clip((float(ball_y) - goal_y) * 0.025, -0.008, 0.008))
         return timed_kick(
@@ -518,7 +572,7 @@ def execute_rod_skill(
             rod_spin,
             figure_ys,
             direction=dir_sign,
-            power=power,
+            power=eff_power,
             slide_limit=slide_limit,
             rod_slide_vel=rod_slide_vel,
             rod_spin_vel=rod_spin_vel,
@@ -529,6 +583,7 @@ def execute_rod_skill(
             decel=decel,
             restitution=restitution,
             max_bounces=max_bounces,
+            ball_z=ball_z,
         )
 
     # name == "catch"

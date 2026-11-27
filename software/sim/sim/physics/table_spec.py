@@ -3,6 +3,15 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import math
+
+
+def direct_solref(stiffness: float, restitution: float) -> tuple[float, float]:
+    """Return MuJoCo direct-parameter solref (-k, -b) for a target COR."""
+    e = min(max(float(restitution), 1e-4), 0.999)
+    zeta = -math.log(e) / math.sqrt(math.pi**2 + math.log(e) ** 2)
+    damping = 2.0 * zeta * math.sqrt(float(stiffness))
+    return (-float(stiffness), -float(damping))
 
 
 @dataclass(frozen=True)
@@ -167,52 +176,78 @@ class TableSpec:
 class PhysicsConfig:
     """MuJoCo solver, contact tuning, and Capstone actuator parameters."""
 
-    # Solver & integration (MJX-friendly pyramidal cone, condim=3)
+    # Solver & integration (MJX-friendly pyramidal cone, ball_condim=6 for rolling friction)
     timestep: float = 0.0005
     gravity: tuple[float, float, float] = (0.0, 0.0, -9.81)
     integrator: str = "implicitfast"
     cone: str = "pyramidal"
     ccd_iterations: int = 50
     condim: int = 3
-    # Mild air/surface viscous damping provides smooth rolling deceleration under condim=3
-    viscosity: float = 0.025
+    ball_condim: int = 6
+    viscosity: float = 0.0
 
-    # Contact impedance & solver reference (timeconst >= 8 * dt prevents energy injection)
-    default_friction: tuple[float, float, float] = (0.15, 0.002, 0.0001)
-    default_solref: tuple[float, float] = (0.006, 0.12)
+    # Calibrated direct solref (-stiffness, -damping)
+    contact_stiffness: float = 1.0e5  # tau = 1/sqrt(k) = 3.16 ms = 6.3*dt (CPU/MJX stable)
+    ball_restitution: float = 0.95
+    floor_restitution: float = 0.25
+    ramp_restitution: float = 0.25
+    wall_restitution: float = 0.65
+    player_restitution: float = 0.45
+
     default_solimp: tuple[float, float, float] = (0.9, 0.95, 0.001)
 
-    floor_friction: tuple[float, float, float] = (0.10, 0.001, 0.0001)
-    floor_solref: tuple[float, float] = (0.006, 0.11)
+    # Friction triplets (sliding, torsional, rolling) — ITSF laminate/urethane surface + grippy player feet
+    default_friction: tuple[float, float, float] = (0.50, 0.0010, 0.0010)
+    floor_friction: tuple[float, float, float] = (0.50, 0.0010, 0.0010)
+    ramp_friction: tuple[float, float, float] = (0.50, 0.0010, 0.0010)
+    wall_friction: tuple[float, float, float] = (0.25, 0.0004, 0.0003)
+    player_friction: tuple[float, float, float] = (0.60, 0.0012, 0.0010)
+    ball_friction: tuple[float, float, float] = (0.35, 0.0008, 0.0008)
 
-    ramp_friction: tuple[float, float, float] = (0.10, 0.001, 0.0001)
-    ramp_solref: tuple[float, float] = (0.006, 0.12)
+    def solref_for(self, restitution: float) -> tuple[float, float]:
+        """Direct solref for ``restitution`` at this config's contact stiffness."""
+        return direct_solref(self.contact_stiffness, restitution)
 
-    wall_friction: tuple[float, float, float] = (0.10, 0.002, 0.0001)
-    wall_solref: tuple[float, float] = (0.006, 0.13)
+    @property
+    def default_solref(self) -> tuple[float, float]:
+        return self.solref_for(self.floor_restitution)
 
-    player_friction: tuple[float, float, float] = (0.35, 0.005, 0.0002)
-    player_solref: tuple[float, float] = (0.005, 0.48)
+    @property
+    def floor_solref(self) -> tuple[float, float]:
+        return self.solref_for(self.floor_restitution)
 
-    ball_friction: tuple[float, float, float] = (0.12, 0.002, 0.0005)
-    ball_solref: tuple[float, float, float] = (0.006, 0.10)
+    @property
+    def ramp_solref(self) -> tuple[float, float]:
+        return self.solref_for(self.ramp_restitution)
 
-    # Joint dynamics
+    @property
+    def wall_solref(self) -> tuple[float, float]:
+        return self.solref_for(self.wall_restitution)
+
+    @property
+    def player_solref(self) -> tuple[float, float]:
+        return self.solref_for(self.player_restitution)
+
+    @property
+    def ball_solref(self) -> tuple[float, float]:
+        return self.solref_for(self.ball_restitution)
+
+    # Joint dynamics (Hardware-matched Option A: reflected 42BLS GT2 20T slide inertia, M8325s ~120KV 1:1 spin inertia)
     joint_damping: float = 0.05
     joint_armature: float = 0.001
     slide_damping: float = 1.5
-    slide_armature: float = 0.02
+    slide_armature: float = 0.18
     spin_damping: float = 0.04
-    spin_armature: float = 0.002
+    spin_armature: float = 0.0006
 
-    # Capstone motor sizing limits (tools/motor_sizing*.py)
+    # Hardware-matched Option A Conservative limits (ODrive S1 free-air 20-25A + M8325s ~120KV + NEMA17 42BLS GT2 20T)
     slide_v_max: float = 1.5
-    slide_kv: float = 60.0
-    slide_forcerange: tuple[float, float] = (-120.0, 120.0)
+    slide_kv: float = 35.0
+    slide_forcerange: tuple[float, float] = (-45.0, 45.0)
 
     spin_w_max: float = 40.0
-    spin_kv: float = 2.0
-    spin_forcerange: tuple[float, float] = (-10.0, 10.0)
+    spin_kv: float = 0.25
+    spin_forcerange: tuple[float, float] = (-1.5, 1.5)
 
     # Default viewing/rendering camera
     camera_name: str = "top_angled"
