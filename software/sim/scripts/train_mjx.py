@@ -33,7 +33,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--output", type=str, required=True, help="Output directory")
     parser.add_argument("--timesteps", type=int, default=None, help="Override total_timesteps")
     parser.add_argument("--n-envs", type=int, default=None, help="Override n_envs")
-    parser.add_argument("--action-mode", type=str, choices=["vel", "pos_pd", "hybrid"], default=None)
+    parser.add_argument("--action-mode", type=str, choices=["vel", "vel_pair", "pos_pd", "hybrid"], default=None)
     parser.add_argument("--opponent", type=str, default=None, help="Override opponent")
     parser.add_argument("--curriculum", type=str, default=None, help="JSON list of [frac, opp] pairs")
     parser.add_argument("--domain-rand", action="store_true", help="Enable domain randomization")

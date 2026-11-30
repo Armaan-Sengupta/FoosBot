@@ -12,6 +12,8 @@ from sim.mjx.env import (
     DEFAULT_FIGURE_YS_PAD,
     DEFAULT_ROD_XS_ARR,
     DEFAULT_SLIDE_LIMITS_ARR,
+    PAIR_MASKS_4_JAX,
+    PAIR_MASKS_8_JAX,
     apply_action_mode_to_vel,
     mirror_action_from_away,
     mirror_obs_for_away,
@@ -241,7 +243,13 @@ def classical_lite_opponent(
     return mirror_action_from_away(vel_8d)
 
 
-def mlp_forward(params: dict[str, Any], norm_obs: jax.Array, activation: str = "tanh") -> jax.Array:
+def mlp_forward(
+    params: dict[str, Any],
+    norm_obs: jax.Array,
+    activation: str = "tanh",
+    *,
+    clip_out: bool = True,
+) -> jax.Array:
     """Pure-JAX MLP actor forward pass matching NumpyMLPPolicyAdapter."""
     x = norm_obs
     layers = params["actor"]
@@ -254,7 +262,7 @@ def mlp_forward(params: dict[str, Any], norm_obs: jax.Array, activation: str = "
                 x = jax.nn.silu(x)
             elif activation == "relu":
                 x = jax.nn.relu(x)
-    return jnp.clip(x, -1.0, 1.0)
+    return jnp.clip(x, -1.0, 1.0) if clip_out else x
 
 
 def mlp_opponent(
@@ -271,11 +279,47 @@ def mlp_opponent(
     clip_obs: float = 10.0,
     v_slide_max: float = 1.5,
     w_spin_max: float = 40.0,
-) -> tuple[jax.Array, jax.Array, jax.Array]:
+    away_active_pair: jax.Array | None = None,
+    away_pair_cooldown: jax.Array | None = None,
+    pair_switch_cooldown_steps: int = 10,
+) -> tuple[jax.Array, jax.Array, jax.Array, jax.Array, jax.Array]:
     """Run a frozen full-table policy as symmetric away opponent in self-play."""
     m_obs = mirror_obs_for_away(obs_50d)
+    batch_shape = obs_50d.shape[:-1]
+    ap = jnp.zeros(batch_shape, dtype=jnp.int32) if away_active_pair is None else away_active_pair
+    cd = jnp.zeros(batch_shape, dtype=jnp.int32) if away_pair_cooldown is None else away_pair_cooldown
+
+    if str(action_mode).strip().lower() == "vel_pair":
+        denom = jnp.float32(max(1, int(pair_switch_cooldown_steps)))
+        cd_norm = (cd.astype(jnp.float32) / denom)[..., None]
+        m_obs_full = jnp.concatenate(
+            [m_obs, PAIR_MASKS_4_JAX[ap], cd_norm],
+            axis=-1,
+        )
+        norm_obs = jnp.clip((m_obs_full - obs_mean) / jnp.sqrt(obs_var + 1e-8), -clip_obs, clip_obs)
+        raw_out = mlp_forward(params, norm_obs, activation=activation, clip_out=False)
+        vel_home = jnp.clip(raw_out[..., :8], -1.0, 1.0)
+        pair_logits = raw_out[..., 8:14]
+        req_pair = jnp.argmax(pair_logits, axis=-1).astype(jnp.int32)
+        can_switch = cd == 0
+        eff_pair = jnp.where(can_switch, req_pair, ap)
+        switched = can_switch & (eff_pair != ap)
+        next_cd = jnp.where(
+            switched,
+            jnp.int32(max(0, int(pair_switch_cooldown_steps))),
+            jnp.maximum(cd - 1, 0),
+        )
+        masked_home = vel_home * PAIR_MASKS_8_JAX[eff_pair]
+        return (
+            mirror_action_from_away(masked_home),
+            away_strike_phase,
+            away_cock_steps,
+            eff_pair,
+            next_cd,
+        )
+
     norm_obs = jnp.clip((m_obs - obs_mean) / jnp.sqrt(obs_var + 1e-8), -clip_obs, clip_obs)
-    raw_action = mlp_forward(params, norm_obs, activation=activation)
+    raw_action = mlp_forward(params, norm_obs, activation=activation, clip_out=True)
 
     # Mirror away rod states into canonical home frame: negate spin & spin_v
     m_rod_states = away_rod_states * jnp.array([1.0, -1.0, 1.0, -1.0], dtype=away_rod_states.dtype)
@@ -289,4 +333,4 @@ def mlp_opponent(
         away_strike_phase,
         away_cock_steps,
     )
-    return mirror_action_from_away(vel_home), new_phase, new_csteps
+    return mirror_action_from_away(vel_home), new_phase, new_csteps, ap, cd

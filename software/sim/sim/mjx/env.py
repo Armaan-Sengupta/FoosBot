@@ -12,7 +12,11 @@ import mujoco
 from mujoco import mjx
 import numpy as np
 
+from sim.actions.wrappers import PAIR_MASKS_4, PAIR_MASKS_8
 from sim.envs.env import AWAY_PLAYER_GEOMS, HOME_PLAYER_GEOMS, MODEL_VARIANTS, ROD_NAMES, WALL_PREFIXES
+
+PAIR_MASKS_4_JAX = jnp.asarray(PAIR_MASKS_4, dtype=jnp.float32)
+PAIR_MASKS_8_JAX = jnp.asarray(PAIR_MASKS_8, dtype=jnp.float32)
 
 DEFAULT_SLIDE_LIMITS_ARR = np.array(
     [
@@ -54,7 +58,7 @@ class MJXEnvConfig:
     control_rod: str | None = None  # None | "gk" | "def" | "mid" | "fwd"
     obs_mode: str | None = None  # None -> "reduced" if control_rod else "full"
     task: str = "B"  # "A" | "B" | "C"
-    action_mode: str = "pos_pd"  # "vel" | "pos_pd" | "hybrid"
+    action_mode: str = "pos_pd"  # "vel" | "vel_pair" | "pos_pd" | "hybrid"
     reset_mode: str = "random"  # "random" | "rod_targeted" | "goalie_shots"
     frame_skip: int = 20
     max_episode_steps: int = 3000
@@ -62,6 +66,8 @@ class MJXEnvConfig:
     v_slide_max: float = 1.5
     w_spin_max: float = 40.0
     max_active_rods: int = 0
+    pair_switch_cooldown_steps: int = 10
+    pair_switch_penalty: float = 0.002
     domain_rand: bool = False
 
     # MJX solver tuning (kept close to CPU implicitfast/pyramidal)
@@ -154,6 +160,11 @@ class MJXEnvState(NamedTuple):
     dead_ball_steps: jax.Array
     ep_slide_m: jax.Array
     ep_spin_rad: jax.Array
+    active_pair: jax.Array
+    pair_cooldown: jax.Array
+    ep_pair_switches: jax.Array
+    away_active_pair: jax.Array
+    away_pair_cooldown: jax.Array
 
 
 def wrap_pi_jax(x: jax.Array) -> jax.Array:
@@ -217,7 +228,7 @@ def apply_action_mode_to_vel(
     n_rods = rod_states.shape[-2]
     cmds = jnp.clip(action.reshape(batch_shape + (n_rods, 2)), -1.0, 1.0)
 
-    if mode == "vel":
+    if mode in ("vel", "vel_pair"):
         return cmds.reshape(batch_shape + (n_rods * 2,)), strike_phase, cock_steps
 
     slide = rod_states[..., 0]
@@ -282,7 +293,7 @@ def apply_action_mode_to_vel(
         out = jnp.stack([slide_vel_cmd, spin_vel_cmd], axis=-1)
         return out.reshape(batch_shape + (n_rods * 2,)), new_phase, new_steps
 
-    raise ValueError(f"Unsupported MJX action_mode {action_mode!r}; expected vel|pos_pd|hybrid.")
+    raise ValueError(f"Unsupported MJX action_mode {action_mode!r}; expected vel|vel_pair|pos_pd|hybrid.")
 
 
 class MJXFoosballEnv:
@@ -315,11 +326,17 @@ class MJXFoosballEnv:
             raise ValueError("obs_mode='reduced' requires control_rod to be set")
         self.obs_mode = obs_mode
 
-        self.obs_dim = 15 if self.obs_mode == "reduced" else 50
-        self.action_dim = 2 if self.control_rod is not None else 8
         self.task = str(self.cfg.task).strip().upper()
         self.action_mode = str(self.cfg.action_mode).strip().lower()
         self.reset_mode = str(self.cfg.reset_mode).strip().lower()
+        if self.action_mode == "vel_pair":
+            if self.control_rod is not None or self.obs_mode != "full":
+                raise ValueError("action_mode='vel_pair' requires full-table 4-rod control and obs_mode='full'.")
+            self.obs_dim = 55
+            self.action_dim = 9
+        else:
+            self.obs_dim = 15 if self.obs_mode == "reduced" else 50
+            self.action_dim = 2 if self.control_rod is not None else 8
 
         self.model_path: Path = MODEL_VARIANTS[var]
         mj_model = mujoco.MjModel.from_xml_path(str(self.model_path))
@@ -518,8 +535,21 @@ class MJXFoosballEnv:
         away_goal_xy = self._goal_away_pos[:2] - ball_p[:2]
         return jnp.concatenate([ball_p, ball_v, home_enc, away_enc, home_goal_xy, away_goal_xy]).astype(jnp.float32)
 
-    def get_obs(self, data: mjx.Data, rng: jax.Array | None = None) -> jax.Array:
-        """Return policy observation (50-D full or 15-D reduced) with optional sensor noise."""
+    def _append_pair_obs(self, obs_50d: jax.Array, active_pair: jax.Array, pair_cooldown: jax.Array) -> jax.Array:
+        denom = jnp.float32(max(1, int(self.cfg.pair_switch_cooldown_steps)))
+        cd_norm = pair_cooldown.astype(jnp.float32) / denom
+        extra = jnp.concatenate([PAIR_MASKS_4_JAX[active_pair], jnp.array([cd_norm], dtype=jnp.float32)], axis=-1)
+        return jnp.concatenate([obs_50d, extra], axis=-1).astype(jnp.float32)
+
+    def get_obs(
+        self,
+        data: mjx.Data,
+        rng: jax.Array | None = None,
+        *,
+        active_pair: jax.Array | None = None,
+        pair_cooldown: jax.Array | None = None,
+    ) -> jax.Array:
+        """Return policy observation (50-D, 55-D vel_pair, or 15-D reduced) with optional sensor noise."""
         if self.obs_mode == "full":
             obs = self.get_obs_full(data)
             if self.cfg.domain_rand and rng is not None:
@@ -531,6 +561,10 @@ class MJXFoosballEnv:
                     dtype=jnp.float32,
                 )
                 obs = obs.at[6:46].add(rod_noise.reshape(-1))
+            if self.action_mode == "vel_pair":
+                ap = jnp.int32(0) if active_pair is None else active_pair
+                cd = jnp.int32(0) if pair_cooldown is None else pair_cooldown
+                return self._append_pair_obs(obs, ap, cd)
             return obs
 
         ball_p = data.xpos[self._ball_body_id]
@@ -700,8 +734,13 @@ class MJXFoosballEnv:
             dead_ball_steps=jnp.int32(0),
             ep_slide_m=jnp.float32(0.0),
             ep_spin_rad=jnp.float32(0.0),
+            active_pair=jnp.int32(0),
+            pair_cooldown=jnp.int32(0),
+            ep_pair_switches=jnp.int32(0),
+            away_active_pair=jnp.int32(0),
+            away_pair_cooldown=jnp.int32(0),
         )
-        obs = self.get_obs(data, k_obs)
+        obs = self.get_obs(data, k_obs, active_pair=state.active_pair, pair_cooldown=state.pair_cooldown)
         return state, obs
 
     def _expand_home_action(self, home_action: jax.Array) -> jax.Array:
@@ -757,62 +796,87 @@ class MJXFoosballEnv:
         anneal_progress: jax.Array | float = 0.0,
         new_away_strike_phase: jax.Array | None = None,
         new_away_cock_steps: jax.Array | None = None,
+        new_away_active_pair: jax.Array | None = None,
+        new_away_pair_cooldown: jax.Array | None = None,
     ) -> tuple[MJXEnvState, jax.Array, jax.Array, jax.Array, dict[str, jax.Array]]:
         """Advance environment by frame_skip physics steps and auto-reset on done."""
-        home_raw = jnp.clip(home_action, -1.0, 1.0).astype(jnp.float32)
         home_rod_states = self._read_rod_states(state.data, "home")
 
-        if self.control_rod_idx >= 0:
-            r_idx = self.control_rod_idx
-            vel_2d, phase_1, csteps_1 = apply_action_mode_to_vel(
-                home_raw,
-                home_rod_states[r_idx : r_idx + 1],
-                self._home_slide_lims[r_idx : r_idx + 1],
-                self.cfg.v_slide_max,
-                self.cfg.w_spin_max,
-                self.action_mode,
-                state.home_strike_phase[r_idx : r_idx + 1],
-                state.home_cock_steps[r_idx : r_idx + 1],
-                kp_slide=self.cfg.kp_slide,
-                kd_slide=self.cfg.kd_slide,
-                kp_spin=self.cfg.kp_spin,
-                kd_spin=self.cfg.kd_spin,
-                kick_threshold=self.cfg.kick_threshold,
-                tilt_threshold=self.cfg.tilt_threshold,
-                cock_angle=self.cfg.cock_angle,
-                max_cock_steps=self.cfg.max_cock_steps,
-            )
-            home_vel_8d = self._expand_home_action(vel_2d)
-            new_h_phase = state.home_strike_phase.at[r_idx].set(phase_1[0])
-            new_h_csteps = state.home_cock_steps.at[r_idx].set(csteps_1[0])
-        else:
-            home_vel_8d, new_h_phase, new_h_csteps = apply_action_mode_to_vel(
-                home_raw,
-                home_rod_states,
-                self._home_slide_lims,
-                self.cfg.v_slide_max,
-                self.cfg.w_spin_max,
-                self.action_mode,
-                state.home_strike_phase,
-                state.home_cock_steps,
-                kp_slide=self.cfg.kp_slide,
-                kd_slide=self.cfg.kd_slide,
-                kp_spin=self.cfg.kp_spin,
-                kd_spin=self.cfg.kd_spin,
-                kick_threshold=self.cfg.kick_threshold,
-                tilt_threshold=self.cfg.tilt_threshold,
-                cock_angle=self.cfg.cock_angle,
-                max_cock_steps=self.cfg.max_cock_steps,
-            )
+        if self.action_mode == "vel_pair":
+            arr = jnp.asarray(home_action, dtype=jnp.float32).reshape(9)
+            req_pair = jnp.clip(jnp.rint(arr[0]), 0, 5).astype(jnp.int32)
+            vel_raw = jnp.clip(arr[1:9], -1.0, 1.0).astype(jnp.float32)
 
-        max_active = int(self.cfg.max_active_rods)
-        if max_active > 0 and max_active < 4 and self.control_rod_idx < 0:
-            hv = home_vel_8d.reshape(4, 2)
-            tie_eps = jnp.array([0.0, 1e-7, 2e-7, 3e-7], dtype=jnp.float32)
-            scores = jnp.hypot(hv[:, 0], hv[:, 1]) + tie_eps
-            kth = jnp.sort(scores)[4 - max_active]
-            active_mask = scores >= kth
-            home_vel_8d = jnp.where(active_mask[:, None], hv, 0.0).reshape(8)
+            can_switch = state.pair_cooldown == 0
+            eff_pair = jnp.where(can_switch, req_pair, state.active_pair)
+            switched = can_switch & (eff_pair != state.active_pair)
+            charged_switch = switched & (state.step_count > 0)
+            next_cooldown = jnp.where(
+                switched,
+                jnp.int32(max(0, int(self.cfg.pair_switch_cooldown_steps))),
+                jnp.maximum(state.pair_cooldown - 1, 0),
+            )
+            home_vel_8d = (vel_raw * PAIR_MASKS_8_JAX[eff_pair]).astype(jnp.float32)
+            new_h_phase = state.home_strike_phase
+            new_h_csteps = state.home_cock_steps
+        else:
+            home_raw = jnp.clip(home_action, -1.0, 1.0).astype(jnp.float32)
+            eff_pair = state.active_pair
+            switched = jnp.bool_(False)
+            charged_switch = jnp.bool_(False)
+            next_cooldown = state.pair_cooldown
+
+            if self.control_rod_idx >= 0:
+                r_idx = self.control_rod_idx
+                vel_2d, phase_1, csteps_1 = apply_action_mode_to_vel(
+                    home_raw,
+                    home_rod_states[r_idx : r_idx + 1],
+                    self._home_slide_lims[r_idx : r_idx + 1],
+                    self.cfg.v_slide_max,
+                    self.cfg.w_spin_max,
+                    self.action_mode,
+                    state.home_strike_phase[r_idx : r_idx + 1],
+                    state.home_cock_steps[r_idx : r_idx + 1],
+                    kp_slide=self.cfg.kp_slide,
+                    kd_slide=self.cfg.kd_slide,
+                    kp_spin=self.cfg.kp_spin,
+                    kd_spin=self.cfg.kd_spin,
+                    kick_threshold=self.cfg.kick_threshold,
+                    tilt_threshold=self.cfg.tilt_threshold,
+                    cock_angle=self.cfg.cock_angle,
+                    max_cock_steps=self.cfg.max_cock_steps,
+                )
+                home_vel_8d = self._expand_home_action(vel_2d)
+                new_h_phase = state.home_strike_phase.at[r_idx].set(phase_1[0])
+                new_h_csteps = state.home_cock_steps.at[r_idx].set(csteps_1[0])
+            else:
+                home_vel_8d, new_h_phase, new_h_csteps = apply_action_mode_to_vel(
+                    home_raw,
+                    home_rod_states,
+                    self._home_slide_lims,
+                    self.cfg.v_slide_max,
+                    self.cfg.w_spin_max,
+                    self.action_mode,
+                    state.home_strike_phase,
+                    state.home_cock_steps,
+                    kp_slide=self.cfg.kp_slide,
+                    kd_slide=self.cfg.kd_slide,
+                    kp_spin=self.cfg.kp_spin,
+                    kd_spin=self.cfg.kd_spin,
+                    kick_threshold=self.cfg.kick_threshold,
+                    tilt_threshold=self.cfg.tilt_threshold,
+                    cock_angle=self.cfg.cock_angle,
+                    max_cock_steps=self.cfg.max_cock_steps,
+                )
+
+            max_active = int(self.cfg.max_active_rods)
+            if max_active > 0 and max_active < 4 and self.control_rod_idx < 0:
+                hv = home_vel_8d.reshape(4, 2)
+                tie_eps = jnp.array([0.0, 1e-7, 2e-7, 3e-7], dtype=jnp.float32)
+                scores = jnp.hypot(hv[:, 0], hv[:, 1]) + tie_eps
+                kth = jnp.sort(scores)[4 - max_active]
+                active_mask = scores >= kth
+                home_vel_8d = jnp.where(active_mask[:, None], hv, 0.0).reshape(8)
 
         away_vel_8d = jnp.clip(away_vel_action.reshape(8), -1.0, 1.0).astype(jnp.float32)
         data_ctrl = self._set_ctrl_data(state.data, home_vel_8d, away_vel_8d, state.ctrl_scale)
@@ -990,6 +1054,11 @@ class MJXFoosballEnv:
             jnp.float32(abs(self.cfg.move_slide_penalty)) * delta_slide
             + jnp.float32(abs(self.cfg.move_spin_penalty)) * delta_spin
         )
+        r_switch = jnp.where(
+            charged_switch,
+            -jnp.float32(abs(self.cfg.pair_switch_penalty)),
+            jnp.float32(0.0),
+        )
 
         reward = (
             r_progress
@@ -1009,6 +1078,7 @@ class MJXFoosballEnv:
             + r_own
             + r_airborne
             + r_move
+            + r_switch
         ).astype(jnp.float32)
 
         terminated = home_goal | away_goal | oob
@@ -1025,6 +1095,7 @@ class MJXFoosballEnv:
         ep_own_goal = state.ep_own_goal + jnp.int32(own_goal)
         ep_spin_spam = state.ep_spin_spam + jnp.int32(spin_spam & (~state.prev_spin_spam))
 
+        ep_pair_switches = state.ep_pair_switches + jnp.int32(charged_switch)
         running_state = MJXEnvState(
             data=data_next,
             rng=k_next,
@@ -1059,11 +1130,20 @@ class MJXFoosballEnv:
             dead_ball_steps=dead_ball_steps,
             ep_slide_m=state.ep_slide_m + delta_slide,
             ep_spin_rad=state.ep_spin_rad + delta_spin,
+            active_pair=eff_pair,
+            pair_cooldown=next_cooldown,
+            ep_pair_switches=ep_pair_switches,
+            away_active_pair=(
+                state.away_active_pair if new_away_active_pair is None else new_away_active_pair
+            ),
+            away_pair_cooldown=(
+                state.away_pair_cooldown if new_away_pair_cooldown is None else new_away_pair_cooldown
+            ),
         )
 
         # Auto-reset branch for terminated/truncated environments
         reset_state, reset_obs = self.reset(k_reset)
-        obs_running = self.get_obs(data_next, k_obs)
+        obs_running = self.get_obs(data_next, k_obs, active_pair=eff_pair, pair_cooldown=next_cooldown)
 
         next_state = jax.tree.map(lambda r_s, c_s: jnp.where(done, r_s, c_s), reset_state, running_state)
         next_obs = jnp.where(done, reset_obs, obs_running)
@@ -1085,5 +1165,6 @@ class MJXFoosballEnv:
             "spin_spam": (ep_spin_spam > 0).astype(jnp.float32),
             "ep_slide_m": state.ep_slide_m + delta_slide,
             "ep_spin_rad": state.ep_spin_rad + delta_spin,
+            "ep_pair_switches": ep_pair_switches.astype(jnp.float32),
         }
         return next_state, next_obs, reward, done, metrics

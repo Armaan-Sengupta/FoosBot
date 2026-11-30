@@ -23,6 +23,7 @@ import mujoco
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
+from sim.actions.wrappers import wrap_action_mode
 from sim.classical.controller import ClassicalFoosballPolicy
 from sim.envs.env import FoosballEnv
 from sim.envs.scripted import ScriptedAwayPolicy
@@ -50,8 +51,9 @@ class EpisodeSummary:
     max_speed_mps: float
 
 
-def _make_env(max_active_rods: int = 0) -> FoosballEnv:
-    return FoosballEnv(
+def _make_env(max_active_rods: int = 0, home_adapter: NumpyMLPPolicyAdapter | None = None) -> Any:
+    is_vp = home_adapter is not None and str(getattr(home_adapter, "action_mode", "vel")).strip().lower() == "vel_pair"
+    base = FoosballEnv(
         task="B",
         obs_mode="full",
         reset_mode="random",
@@ -59,8 +61,17 @@ def _make_env(max_active_rods: int = 0) -> FoosballEnv:
         max_episode_steps=4000,
         dead_ball_reserve_steps=150,
         oob_fault_loss=True,
-        max_active_rods=max_active_rods,
+        max_active_rods=0 if is_vp else max_active_rods,
     )
+    if is_vp:
+        assert home_adapter is not None
+        return wrap_action_mode(
+            base,
+            mode="vel_pair",
+            pair_switch_cooldown_steps=int(getattr(home_adapter, "pair_switch_cooldown_steps", 10)),
+            pair_switch_penalty=float(getattr(home_adapter, "pair_switch_penalty", 0.002)),
+        )
+    return base
 
 
 def _make_camera() -> mujoco.MjvCamera:
@@ -106,13 +117,14 @@ def scan_seeds(
     max_active_rods: int = 0,
 ) -> list[EpisodeSummary]:
     """Run deterministic headless episodes across seeds and summarize outcomes."""
-    env = _make_env(max_active_rods=max_active_rods)
-    away_adapter = _build_away_adapter(env, opponent)
+    env = _make_env(max_active_rods=max_active_rods, home_adapter=home_adapter)
+    base_env = env.unwrapped
+    away_adapter = _build_away_adapter(base_env, opponent)
     _attach_away_adapter(env, away_adapter)
 
-    ball_jnt = mujoco.mj_name2id(env.model, mujoco.mjtObj.mjOBJ_JOINT, "ball_free")
-    ball_qadr = int(env.model.jnt_qposadr[ball_jnt])
-    ball_vadr = int(env.model.jnt_dofadr[ball_jnt])
+    ball_jnt = mujoco.mj_name2id(base_env.model, mujoco.mjtObj.mjOBJ_JOINT, "ball_free")
+    ball_qadr = int(base_env.model.jnt_qposadr[ball_jnt])
+    ball_vadr = int(base_env.model.jnt_dofadr[ball_jnt])
 
     summaries: list[EpisodeSummary] = []
     try:
@@ -122,15 +134,15 @@ def scan_seeds(
             away_adapter.reset(ep_seed)
             obs, info = env.reset(seed=ep_seed)
             steps = 0
-            max_z = float(env.data.qpos[ball_qadr + 2])
+            max_z = float(base_env.data.qpos[ball_qadr + 2])
             max_spd = 0.0
             last_info = info
             while True:
                 action = home_adapter.act(obs)
                 obs, _rew, terminated, truncated, last_info = env.step(action)
                 steps += 1
-                bz = float(env.data.qpos[ball_qadr + 2])
-                bspd = float(np.linalg.norm(env.data.qvel[ball_vadr : ball_vadr + 3]))
+                bz = float(base_env.data.qpos[ball_qadr + 2])
+                bspd = float(np.linalg.norm(base_env.data.qvel[ball_vadr : ball_vadr + 3]))
                 if bz > max_z:
                     max_z = bz
                 if bspd > max_spd:
@@ -301,15 +313,16 @@ def render_episodes(
     save_check_frame_path: Path | None = None,
 ) -> list[Image.Image]:
     """Render selected episodes into RGB PIL frames with HUD overlay."""
-    env = _make_env(max_active_rods=max_active_rods)
-    away_adapter = _build_away_adapter(env, opponent)
+    env = _make_env(max_active_rods=max_active_rods, home_adapter=home_adapter)
+    base_env = env.unwrapped
+    away_adapter = _build_away_adapter(base_env, opponent)
     _attach_away_adapter(env, away_adapter)
 
-    ball_jnt = mujoco.mj_name2id(env.model, mujoco.mjtObj.mjOBJ_JOINT, "ball_free")
-    ball_qadr = int(env.model.jnt_qposadr[ball_jnt])
-    ball_vadr = int(env.model.jnt_dofadr[ball_jnt])
+    ball_jnt = mujoco.mj_name2id(base_env.model, mujoco.mjtObj.mjOBJ_JOINT, "ball_free")
+    ball_qadr = int(base_env.model.jnt_qposadr[ball_jnt])
+    ball_vadr = int(base_env.model.jnt_dofadr[ball_jnt])
 
-    renderer = mujoco.Renderer(env.model, height=HEIGHT, width=WIDTH)
+    renderer = mujoco.Renderer(base_env.model, height=HEIGHT, width=WIDTH)
     cam = _make_camera()
     small_font, big_font = _load_fonts()
 
@@ -323,9 +336,9 @@ def render_episodes(
             home_adapter.reset(ep.seed)
             away_adapter.reset(ep.seed)
             obs, info = env.reset(seed=ep.seed)
-            renderer.update_scene(env.data, camera=cam)
+            renderer.update_scene(base_env.data, camera=cam)
             first_rgb = renderer.render()
-            bz0 = float(env.data.qpos[ball_qadr + 2]) * 1000.0
+            bz0 = float(base_env.data.qpos[ball_qadr + 2]) * 1000.0
             intro_frame = _draw_hud(
                 first_rgb,
                 home_label=home_label,
@@ -354,10 +367,10 @@ def render_episodes(
                 steps += 1
                 done = bool(terminated or truncated)
                 if steps % capture_every == 0 or done:
-                    renderer.update_scene(env.data, camera=cam)
+                    renderer.update_scene(base_env.data, camera=cam)
                     rgb = renderer.render()
-                    bz_mm = float(env.data.qpos[ball_qadr + 2]) * 1000.0
-                    bspd = float(np.linalg.norm(env.data.qvel[ball_vadr : ball_vadr + 3]))
+                    bz_mm = float(base_env.data.qpos[ball_qadr + 2]) * 1000.0
+                    bspd = float(np.linalg.norm(base_env.data.qvel[ball_vadr : ball_vadr + 3]))
                     last_rendered_frame = _draw_hud(
                         rgb,
                         home_label=home_label,

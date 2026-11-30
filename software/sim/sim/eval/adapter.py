@@ -154,6 +154,12 @@ class NumpyMLPPolicyAdapter(PolicyAdapter):
             if "action_mode" in data
             else "vel"
         )
+        self.pair_switch_cooldown_steps = (
+            int(data["pair_switch_cooldown_steps"]) if "pair_switch_cooldown_steps" in data else 10
+        )
+        self.pair_switch_penalty = (
+            float(data["pair_switch_penalty"]) if "pair_switch_penalty" in data else 0.002
+        )
 
     @staticmethod
     def _infer_n_layers(data: Any) -> int:
@@ -189,6 +195,10 @@ class NumpyMLPPolicyAdapter(PolicyAdapter):
             x = self._activate(x @ w + b)
         w_last, b_last = self.weights[-1]
         out = x @ w_last + b_last
+        if str(self.action_mode).strip().lower() == "vel_pair":
+            vel_8 = np.clip(out[:8], -1.0, 1.0).astype(np.float32)
+            pair_idx = int(np.argmax(out[8:14]))
+            return np.concatenate([np.array([float(pair_idx)], dtype=np.float32), vel_8]).astype(np.float32)
         return np.clip(out, -1.0, 1.0).astype(np.float32)
 
 

@@ -22,7 +22,7 @@ from sim.classical.controller import ClassicalFoosballPolicy
 from sim.envs.env import FoosballEnv
 from sim.envs.scripted import ScriptedAwayPolicy
 from sim.eval.adapter import CallablePolicyAdapter, NumpyMLPPolicyAdapter, evaluate_matchup
-from sim.mjx.env import MJXEnvConfig, MJXEnvState, MJXFoosballEnv
+from sim.mjx.env import MJXEnvConfig, MJXEnvState, MJXFoosballEnv, PAIR_MASKS_8_JAX
 from sim.mjx.opponents import (
     classical_lite_opponent,
     mlp_opponent,
@@ -57,6 +57,7 @@ class MJXPPOConfig:
     clip_range: float = 0.2
     vf_coef: float = 0.5
     ent_coef: float = 0.005
+    pair_ent_coef: float = 0.01
     max_grad_norm: float = 0.5
     hidden_sizes: tuple[int, ...] = (256, 256)
     activation: str = "tanh"
@@ -109,12 +110,17 @@ def init_ppo_params(
     act_dim: int,
     hidden_sizes: tuple[int, ...] = (256, 256),
     log_std_init: float = -1.0,
+    *,
+    actor_out_dim: int | None = None,
+    log_std_dim: int | None = None,
 ) -> dict[str, Any]:
     k_a, k_c = jax.random.split(rng)
+    out_dim = act_dim if actor_out_dim is None else int(actor_out_dim)
+    std_dim = act_dim if log_std_dim is None else int(log_std_dim)
     return {
-        "actor": _init_mlp(k_a, obs_dim, hidden_sizes, act_dim, last_scale=0.01),
+        "actor": _init_mlp(k_a, obs_dim, hidden_sizes, out_dim, last_scale=0.01),
         "critic": _init_mlp(k_c, obs_dim, hidden_sizes, 1, last_scale=1.0),
-        "log_std": jnp.full((act_dim,), float(log_std_init), dtype=jnp.float32),
+        "log_std": jnp.full((std_dim,), float(log_std_init), dtype=jnp.float32),
     }
 
 
@@ -150,6 +156,31 @@ def gaussian_log_prob(mean: jax.Array, log_std: jax.Array, action: jax.Array) ->
 
 def gaussian_entropy(log_std: jax.Array) -> jax.Array:
     return jnp.sum(0.5 + 0.5 * jnp.log(2.0 * jnp.pi) + log_std, axis=-1)
+
+
+def masked_gaussian_log_prob(
+    mean: jax.Array,
+    log_std: jax.Array,
+    action: jax.Array,
+    mask: jax.Array,
+) -> jax.Array:
+    std = jnp.exp(log_std)
+    var = std * std
+    per_dim = -0.5 * (((action - mean) ** 2) / var + 2.0 * log_std + jnp.log(2.0 * jnp.pi))
+    return jnp.sum(per_dim * mask, axis=-1)
+
+
+def masked_gaussian_entropy(log_std: jax.Array, mask: jax.Array) -> jax.Array:
+    per_dim = 0.5 + 0.5 * jnp.log(2.0 * jnp.pi) + log_std
+    return jnp.sum(mask * per_dim[None, :], axis=-1)
+
+
+def categorical_log_prob_and_entropy(logits: jax.Array, idx: jax.Array) -> tuple[jax.Array, jax.Array]:
+    log_probs = jax.nn.log_softmax(logits, axis=-1)
+    probs = jnp.exp(log_probs)
+    chosen = jnp.take_along_axis(log_probs, idx[..., None], axis=-1)[..., 0]
+    entropy = -jnp.sum(probs * log_probs, axis=-1)
+    return chosen, entropy
 
 
 def normalize_obs_jax(
@@ -194,6 +225,8 @@ def save_policy_npz(
     action_mode: str,
     activation: str = "tanh",
     clip_obs: float = 10.0,
+    pair_switch_cooldown_steps: int = 10,
+    pair_switch_penalty: float = 0.002,
 ) -> None:
     """Export actor/critic weights + normalization stats to a NumPy .npz checkpoint."""
     actor = jax.device_get(params["actor"])
@@ -207,6 +240,8 @@ def save_policy_npz(
         "clip_obs": np.float32(clip_obs),
         "activation": np.array(activation),
         "action_mode": np.array(action_mode),
+        "pair_switch_cooldown_steps": np.int32(pair_switch_cooldown_steps),
+        "pair_switch_penalty": np.float32(pair_switch_penalty),
     }
     for i, layer in enumerate(actor):
         payload[f"w_{i}"] = np.asarray(layer["w"], dtype=np.float32)
@@ -305,6 +340,7 @@ def _run_cpu_eval(
         return metrics, score
 
     def _make_full() -> Any:
+        is_vp = str(env_cfg.action_mode).strip().lower() == "vel_pair"
         base = FoosballEnv(
             task=env_cfg.task,
             obs_mode="full",
@@ -314,10 +350,17 @@ def _run_cpu_eval(
             max_episode_steps=4000,
             dead_ball_reserve_steps=env_cfg.dead_ball_reserve_steps,
             oob_fault_loss=env_cfg.oob_fault_loss,
-            max_active_rods=env_cfg.max_active_rods,
+            max_active_rods=0 if is_vp else env_cfg.max_active_rods,
             move_slide_penalty=env_cfg.move_slide_penalty,
             move_spin_penalty=env_cfg.move_spin_penalty,
         )
+        if is_vp:
+            return wrap_action_mode(
+                base,
+                mode="vel_pair",
+                pair_switch_cooldown_steps=env_cfg.pair_switch_cooldown_steps,
+                pair_switch_penalty=env_cfg.pair_switch_penalty,
+            )
         return wrap_action_mode(base, mode=env_cfg.action_mode)
 
     probe = FoosballEnv(away_policy="zero")
@@ -397,10 +440,17 @@ def train_mjx_ppo(
     best_eval_score = -1e9
     pfsp_pool: list[tuple[dict[str, Any], jax.Array, jax.Array]] = []
 
+    is_vel_pair = env.action_mode == "vel_pair"
+    actor_out_dim = 14 if is_vel_pair else env.action_dim
+    log_std_dim = 8 if is_vel_pair else env.action_dim
+
     if resume and latest_npz.exists() and latest_pkl.exists():
         params, obs_mean, obs_var, obs_count = load_policy_npz(latest_npz)
         if not params["critic"]:
-            fresh = init_ppo_params(k_init, env.obs_dim, env.action_dim, ppo_cfg.hidden_sizes, ppo_cfg.log_std_init)
+            fresh = init_ppo_params(
+                k_init, env.obs_dim, env.action_dim, ppo_cfg.hidden_sizes, ppo_cfg.log_std_init,
+                actor_out_dim=actor_out_dim, log_std_dim=log_std_dim,
+            )
             params["critic"] = fresh["critic"]
         with open(latest_pkl, "rb") as f:
             rstate = pickle.load(f)
@@ -420,13 +470,19 @@ def train_mjx_ppo(
         init_path = Path(init_from)
         params, obs_mean, obs_var, obs_count = load_policy_npz(init_path)
         if not params["critic"]:
-            fresh = init_ppo_params(k_init, env.obs_dim, env.action_dim, ppo_cfg.hidden_sizes, ppo_cfg.log_std_init)
+            fresh = init_ppo_params(
+                k_init, env.obs_dim, env.action_dim, ppo_cfg.hidden_sizes, ppo_cfg.log_std_init,
+                actor_out_dim=actor_out_dim, log_std_dim=log_std_dim,
+            )
             params["critic"] = fresh["critic"]
         if ppo_cfg.reset_log_std:
-            params["log_std"] = jnp.full((env.action_dim,), float(ppo_cfg.log_std_init), dtype=jnp.float32)
+            params["log_std"] = jnp.full((log_std_dim,), float(ppo_cfg.log_std_init), dtype=jnp.float32)
         opt_state = optimizer.init(params)
     else:
-        params = init_ppo_params(k_init, env.obs_dim, env.action_dim, ppo_cfg.hidden_sizes, ppo_cfg.log_std_init)
+        params = init_ppo_params(
+            k_init, env.obs_dim, env.action_dim, ppo_cfg.hidden_sizes, ppo_cfg.log_std_init,
+            actor_out_dim=actor_out_dim, log_std_dim=log_std_dim,
+        )
         obs_mean = jnp.zeros((env.obs_dim,), dtype=jnp.float32)
         obs_var = jnp.ones((env.obs_dim,), dtype=jnp.float32)
         obs_count = jnp.float32(1e-4)
@@ -442,7 +498,7 @@ def train_mjx_ppo(
 
     v_get_obs_full = jax.vmap(env.get_obs_full)
     v_read_away_rods = jax.vmap(lambda d: env._read_rod_states(d, "away"))
-    v_step = jax.vmap(env.step, in_axes=(0, 0, 0, None, 0, 0))
+    v_step = jax.vmap(env.step, in_axes=(0, 0, 0, None, 0, 0, 0, 0))
 
     def _compute_away_action(
         opp_id: jax.Array,
@@ -451,31 +507,37 @@ def train_mjx_ppo(
         opp_params: dict[str, Any],
         opp_mean: jax.Array,
         opp_var: jax.Array,
-    ) -> tuple[jax.Array, jax.Array, jax.Array]:
+    ) -> tuple[jax.Array, jax.Array, jax.Array, jax.Array, jax.Array]:
         if not has_away:
-            return jnp.zeros((n_envs, 8), dtype=jnp.float32), state.away_strike_phase, state.away_cock_steps
+            return (
+                jnp.zeros((n_envs, 8), dtype=jnp.float32),
+                state.away_strike_phase,
+                state.away_cock_steps,
+                state.away_active_pair,
+                state.away_pair_cooldown,
+            )
 
         obs_50 = v_get_obs_full(state.data)
         away_rods = v_read_away_rods(state.data)
 
         def _br_zero(_):
-            return zero_opponent(obs_50, opp_rng), state.away_strike_phase, state.away_cock_steps
+            return zero_opponent(obs_50, opp_rng), state.away_strike_phase, state.away_cock_steps, state.away_active_pair, state.away_pair_cooldown
 
         def _br_scripted(_):
-            return scripted_opponent(obs_50, opp_rng), state.away_strike_phase, state.away_cock_steps
+            return scripted_opponent(obs_50, opp_rng), state.away_strike_phase, state.away_cock_steps, state.away_active_pair, state.away_pair_cooldown
 
         def _br_easy(_):
-            return classical_lite_opponent(obs_50, opp_rng, difficulty="easy"), state.away_strike_phase, state.away_cock_steps
+            return classical_lite_opponent(obs_50, opp_rng, difficulty="easy"), state.away_strike_phase, state.away_cock_steps, state.away_active_pair, state.away_pair_cooldown
 
         def _br_med(_):
-            return classical_lite_opponent(obs_50, opp_rng, difficulty="medium"), state.away_strike_phase, state.away_cock_steps
+            return classical_lite_opponent(obs_50, opp_rng, difficulty="medium"), state.away_strike_phase, state.away_cock_steps, state.away_active_pair, state.away_pair_cooldown
 
         def _br_hard(_):
-            return classical_lite_opponent(obs_50, opp_rng, difficulty="hard"), state.away_strike_phase, state.away_cock_steps
+            return classical_lite_opponent(obs_50, opp_rng, difficulty="hard"), state.away_strike_phase, state.away_cock_steps, state.away_active_pair, state.away_pair_cooldown
 
         def _br_selfplay(_):
             if env_cfg.control_rod is not None:
-                return zero_opponent(obs_50, opp_rng), state.away_strike_phase, state.away_cock_steps
+                return zero_opponent(obs_50, opp_rng), state.away_strike_phase, state.away_cock_steps, state.away_active_pair, state.away_pair_cooldown
             return mlp_opponent(
                 obs_50,
                 away_rods,
@@ -489,6 +551,9 @@ def train_mjx_ppo(
                 clip_obs=ppo_cfg.clip_obs,
                 v_slide_max=env_cfg.v_slide_max,
                 w_spin_max=env_cfg.w_spin_max,
+                away_active_pair=state.away_active_pair,
+                away_pair_cooldown=state.away_pair_cooldown,
+                pair_switch_cooldown_steps=env_cfg.pair_switch_cooldown_steps,
             )
 
         return jax.lax.switch(
@@ -517,27 +582,41 @@ def train_mjx_ppo(
         # 1. Rollout unroll_len steps
         def _rollout_step(carry, _):
             st, r_obs, k_step = carry
-            k_act, k_opp, k_next = jax.random.split(k_step, 3)
+            k_act, k_pair, k_opp, k_next = jax.random.split(k_step, 4)
             n_obs = normalize_obs_jax(r_obs, obs_mean, obs_var, ppo_cfg.clip_obs)
-            mean, log_std, val = actor_critic_apply(params, n_obs, ppo_cfg.activation)
+            out, log_std, val = actor_critic_apply(params, n_obs, ppo_cfg.activation)
             std = jnp.exp(log_std)
-            act = mean + std * jax.random.normal(k_act, mean.shape)
-            logp = gaussian_log_prob(mean, log_std, act)
 
-            away_vel, new_a_phase, new_a_csteps = _compute_away_action(
+            if is_vel_pair:
+                vel_mean = out[..., :8]
+                pair_logits = out[..., 8:14]
+                vel_act = vel_mean + std * jax.random.normal(k_act, vel_mean.shape)
+                sampled_pair = jax.random.categorical(k_pair, pair_logits, axis=-1).astype(jnp.int32)
+                can_switch = st.pair_cooldown == 0
+                exec_pair = jnp.where(can_switch, sampled_pair, st.active_pair)
+                logp_pair, _ = categorical_log_prob_and_entropy(pair_logits, exec_pair)
+                mask_8 = PAIR_MASKS_8_JAX[exec_pair]
+                logp = jnp.where(can_switch, logp_pair, 0.0) + masked_gaussian_log_prob(vel_mean, log_std, vel_act, mask_8)
+                act = jnp.concatenate([exec_pair[..., None].astype(jnp.float32), vel_act], axis=-1)
+            else:
+                act = out + std * jax.random.normal(k_act, out.shape)
+                logp = gaussian_log_prob(out, log_std, act)
+                can_switch = jnp.zeros((n_envs,), dtype=bool)
+
+            away_vel, new_a_phase, new_a_csteps, new_a_pair, new_a_cd = _compute_away_action(
                 opp_id, st, k_opp, opp_params, opp_mean, opp_var
             )
             next_st, next_r_obs, reward, done, step_metrics = v_step(
-                st, act, away_vel, anneal_progress, new_a_phase, new_a_csteps
+                st, act, away_vel, anneal_progress, new_a_phase, new_a_csteps, new_a_pair, new_a_cd
             )
-            transition = (r_obs, act, logp, val, reward, done, step_metrics)
+            transition = (r_obs, act, logp, val, reward, done, can_switch, step_metrics)
             return (next_st, next_r_obs, k_next), transition
 
         rng, k_roll, k_ppo = jax.random.split(rng, 3)
         (env_state, next_raw_obs, _), traj = jax.lax.scan(
             _rollout_step, (env_state, raw_obs, k_roll), None, length=unroll_len
         )
-        traj_raw_obs, traj_act, traj_logp, traj_val, traj_rew, traj_done, traj_metrics = traj
+        traj_raw_obs, traj_act, traj_logp, traj_val, traj_rew, traj_done, traj_can_switch, traj_metrics = traj
 
         # Update running obs stats from rollout batch
         obs_mean, obs_var, obs_count = update_obs_stats(obs_mean, obs_var, obs_count, traj_raw_obs)
@@ -570,13 +649,31 @@ def train_mjx_ppo(
         flat_logp = traj_logp.reshape(batch_size)
         flat_adv = adv.reshape(batch_size)
         flat_ret = ret.reshape(batch_size)
+        flat_can_switch = traj_can_switch.reshape(batch_size)
         flat_adv = (flat_adv - jnp.mean(flat_adv)) / (jnp.std(flat_adv) + 1e-8)
 
         # 3. PPO epochs + minibatches
-        def _ppo_loss(p, mb_obs, mb_act, mb_old_logp, mb_adv, mb_ret):
-            mean, log_std, val = actor_critic_apply(p, mb_obs, ppo_cfg.activation)
-            new_logp = gaussian_log_prob(mean, log_std, mb_act)
-            ent = jnp.mean(gaussian_entropy(log_std))
+        def _ppo_loss(p, mb_obs, mb_act, mb_old_logp, mb_adv, mb_ret, mb_can_switch):
+            out, log_std, val = actor_critic_apply(p, mb_obs, ppo_cfg.activation)
+            if is_vel_pair:
+                vel_mean = out[..., :8]
+                pair_logits = out[..., 8:14]
+                mb_pair = jnp.clip(jnp.rint(mb_act[:, 0]), 0, 5).astype(jnp.int32)
+                mb_vel = mb_act[:, 1:9]
+                new_logp_pair, raw_ent_pair = categorical_log_prob_and_entropy(pair_logits, mb_pair)
+                mask_8 = PAIR_MASKS_8_JAX[mb_pair]
+                new_logp = jnp.where(mb_can_switch, new_logp_pair, 0.0) + masked_gaussian_log_prob(
+                    vel_mean, log_std, mb_vel, mask_8
+                )
+                ent_vel = jnp.mean(masked_gaussian_entropy(log_std, mask_8))
+                sw_f = mb_can_switch.astype(jnp.float32)
+                ent_pair = jnp.sum(raw_ent_pair * sw_f) / jnp.maximum(jnp.sum(sw_f), 1.0)
+                ent = ent_vel
+            else:
+                new_logp = gaussian_log_prob(out, log_std, mb_act)
+                ent = jnp.mean(gaussian_entropy(log_std))
+                ent_pair = jnp.float32(0.0)
+
             log_ratio = new_logp - mb_old_logp
             ratio = jnp.exp(log_ratio)
             pg1 = mb_adv * ratio
@@ -584,8 +681,13 @@ def train_mjx_ppo(
             pg_loss = -jnp.mean(jnp.minimum(pg1, pg2))
             v_loss = 0.5 * jnp.mean((val - mb_ret) ** 2)
             approx_kl = jnp.mean((ratio - 1.0) - log_ratio)
-            loss = pg_loss + ppo_cfg.vf_coef * v_loss - ppo_cfg.ent_coef * ent
-            return loss, (pg_loss, v_loss, ent, approx_kl)
+            loss = (
+                pg_loss
+                + ppo_cfg.vf_coef * v_loss
+                - ppo_cfg.ent_coef * ent
+                - (ppo_cfg.pair_ent_coef * ent_pair if is_vel_pair else 0.0)
+            )
+            return loss, (pg_loss, v_loss, ent, ent_pair, approx_kl)
 
         grad_fn = jax.value_and_grad(_ppo_loss, has_aux=True)
 
@@ -603,6 +705,7 @@ def train_mjx_ppo(
                     flat_logp[idxs],
                     flat_adv[idxs],
                     flat_ret[idxs],
+                    flat_can_switch[idxs],
                 )
                 grads = jax.lax.cond(
                     freeze_actor,
@@ -623,7 +726,7 @@ def train_mjx_ppo(
 
         epoch_keys = jax.random.split(k_ppo, int(ppo_cfg.n_epochs))
         (params, opt_state), aux_epochs = jax.lax.scan(_epoch_step, (params, opt_state), epoch_keys)
-        pg_loss, v_loss, ent, approx_kl = [jnp.mean(x) for x in aux_epochs]
+        pg_loss, v_loss, ent, ent_pair, approx_kl = [jnp.mean(x) for x in aux_epochs]
 
         # Aggregate episode completion metrics
         done_mask = traj_metrics["done"]
@@ -649,9 +752,11 @@ def train_mjx_ppo(
             "spin_spam_rate": _ep_mean("spin_spam"),
             "ep_slide_m": _ep_mean("ep_slide_m"),
             "ep_spin_rad": _ep_mean("ep_spin_rad"),
+            "ep_pair_switches": _ep_mean("ep_pair_switches"),
             "policy_loss": pg_loss,
             "value_loss": v_loss,
             "entropy": ent,
+            "pair_entropy": ent_pair,
             "approx_kl": approx_kl,
             "step_reward_mean": jnp.mean(traj_rew),
         }
@@ -680,6 +785,8 @@ def train_mjx_ppo(
             action_mode=env_cfg.action_mode,
             activation=ppo_cfg.activation,
             clip_obs=ppo_cfg.clip_obs,
+            pair_switch_cooldown_steps=env_cfg.pair_switch_cooldown_steps,
+            pair_switch_penalty=env_cfg.pair_switch_penalty,
         )
         r_payload = {
             "completed_timesteps": int(completed),
@@ -783,6 +890,8 @@ def train_mjx_ppo(
                 writer.add_scalar("train/policy_loss", s["policy_loss"], completed_steps)
                 writer.add_scalar("train/value_loss", s["value_loss"], completed_steps)
                 writer.add_scalar("train/entropy", s["entropy"], completed_steps)
+                if is_vel_pair:
+                    writer.add_scalar("train/pair_entropy", s["pair_entropy"], completed_steps)
                 writer.add_scalar("train/approx_kl", s["approx_kl"], completed_steps)
                 writer.add_scalar("rollout/step_reward_mean", s["step_reward_mean"], completed_steps)
                 if s["n_done"] > 0:
@@ -802,6 +911,7 @@ def train_mjx_ppo(
                         "spin_spam_rate",
                         "ep_slide_m",
                         "ep_spin_rad",
+                        "ep_pair_switches",
                     ):
                         writer.add_scalar(f"rollout/{key}", s[key], completed_steps)
 
@@ -815,13 +925,18 @@ def train_mjx_ppo(
                 with metrics_jsonl.open("a", encoding="utf-8") as f:
                     f.write(json.dumps(rec) + "\n")
 
+                pair_str = (
+                    f" | sw={s.get('ep_pair_switches', 0.0):.1f} p_ent={s.get('pair_entropy', 0.0):.2f}"
+                    if is_vel_pair
+                    else ""
+                )
                 print(
                     f"[MJX] step={completed_steps:,}/{ppo_cfg.total_timesteps:,} "
                     f"| sps={sps:,.0f} | opp={opp_name_eff} | anneal={progress:.2f} "
                     f"| ret={s['ep_return']:+.3f} | gH={s['home_goal_rate']:.2f} "
                     f"| gA={s['away_goal_rate']:.2f} | oobH={s['oob_home_fault_rate']:.2f} | spam={s['spin_spam_rate']:.2f} "
-                    f"| slide={s.get('ep_slide_m', 0.0):.2f}m spin={s.get('ep_spin_rad', 0.0):.1f}rad "
-                    f"| kl={s['approx_kl']:.4f}",
+                    f"| slide={s.get('ep_slide_m', 0.0):.2f}m spin={s.get('ep_spin_rad', 0.0):.1f}rad"
+                    f"{pair_str} | kl={s['approx_kl']:.4f}",
                     flush=True,
                 )
 
@@ -852,6 +967,8 @@ def train_mjx_ppo(
                         action_mode=env_cfg.action_mode,
                         activation=ppo_cfg.activation,
                         clip_obs=ppo_cfg.clip_obs,
+                        pair_switch_cooldown_steps=env_cfg.pair_switch_cooldown_steps,
+                        pair_switch_penalty=env_cfg.pair_switch_penalty,
                     )
                 print(
                     f"[CPU_EVAL] step={completed_steps:,} | score={eval_score:+.3f} (best={best_eval_score:+.3f}) | "
@@ -876,6 +993,8 @@ def train_mjx_ppo(
                 action_mode=env_cfg.action_mode,
                 activation=ppo_cfg.activation,
                 clip_obs=ppo_cfg.clip_obs,
+                pair_switch_cooldown_steps=env_cfg.pair_switch_cooldown_steps,
+                pair_switch_penalty=env_cfg.pair_switch_penalty,
             )
     finally:
         if is_main_thread:
