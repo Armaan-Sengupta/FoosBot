@@ -6,8 +6,10 @@ __pycache__/
 venv/
 dist/
 build/
-# CAD part folders keep their job scripts and images in build/ (tracked)
+# CAD part folders keep their images in build/ (tracked).
+# Do not commit SolidWorks bridge job scripts; they are local-only.
 !cad/**/build/
+cad/**/*.py
 .pytest_cache/
 
 # Sim / ML artifacts
