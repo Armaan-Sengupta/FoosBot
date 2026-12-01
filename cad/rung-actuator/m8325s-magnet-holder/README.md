@@ -44,3 +44,12 @@ The origin is the centre of the shaft-end face, and +Y points rearward toward th
 2. Glue the magnet into the pocket, flush to the bottom. Wipe off any glue that squeezes out the vent.
 3. Glue the stub into the shaft bore and press the collar flat on the shaft end. Spin the motor by hand and check the runout, eyeballing against the plate bore.
 4. Mount the HS04 and S1, then calibrate (a new magnet invalidates any old calibration).
+
+## Full assembly (`m8325s_full_assembly.SLDASM`)
+This assembly has the M8325s, ACC-MP01, ACC-HS04, the ODrive S1, this holder and the magnet. It uses the M8325s frame: z = 0 is the rear mounting face, and rear is −z. Components are fixed at the stack positions computed above. The referenced files sit beside the assembly so SolidWorks finds them.
+- `m8325s_motor_body.SLDASM`: ODrive's M8325.step (same import as the repo's purchased part). ODrive's own magnet holder and magnet are suppressed, and so are the leads and connector, which run straight back through the plate in the STEP.
+- `Enclosures Master Model - Pancake Motor Plate.SLDPRT` (ACC-MP01) and `odrive_s1_ref.SLDPRT` (ODrive S1) are byte-identical copies of the purchased parts. LFS dedupes them.
+- **`acc_hs04_approx.SLDPRT` is an approximation** taken from the S1 drawing, because the ODrive Onshape CAD needs a login. It's a 70 × 70 outline with ear notches, Ø4.3 holes on 60 × 60 and Ø3.4 holes on the S1 60 × 44 pattern. The **3.4 mm thickness is a pixel estimate** and the **Ø16 centre cutout is assumed**. The 1.8 mm between the HS top and the S1 PCB (thermal pad / standoffs) isn't modelled.
+- `odrive_magnet_d6x5.SLDPRT`: Ø6 × 5, seated on the 1.0 floor, so the magnet face is at z −6.7 and the MA702 face at −8.2 (1.5 mm gap).
+- **Checks:** every component's bounding box was checked against the stack math. The MA702-side parts of the S1 clear the HS by 0.5 mm. A full `check_interference` timed out on the 16 MB S1 model (the G15 is low on memory), so it wasn't run.
+- **Renders:** `build/m8325s_full_assembly_{iso,right,bottom}.png` and `build/m8325s_full_assembly_exploded{,_right}.png`. The exploded views are render only. The jobs are `build/m8325s_asm_prep_parts_job.py`, `m8325s_asm_job.py` and `asm_common.py`.
