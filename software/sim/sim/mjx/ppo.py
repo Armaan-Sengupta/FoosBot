@@ -667,11 +667,13 @@ def train_mjx_ppo(
                 )
                 ent_vel = jnp.mean(masked_gaussian_entropy(log_std, mask_8))
                 sw_f = mb_can_switch.astype(jnp.float32)
+                ent_pair_loss = jnp.mean(raw_ent_pair * sw_f)
                 ent_pair = jnp.sum(raw_ent_pair * sw_f) / jnp.maximum(jnp.sum(sw_f), 1.0)
                 ent = ent_vel
             else:
                 new_logp = gaussian_log_prob(out, log_std, mb_act)
                 ent = jnp.mean(gaussian_entropy(log_std))
+                ent_pair_loss = jnp.float32(0.0)
                 ent_pair = jnp.float32(0.0)
 
             log_ratio = new_logp - mb_old_logp
@@ -685,7 +687,7 @@ def train_mjx_ppo(
                 pg_loss
                 + ppo_cfg.vf_coef * v_loss
                 - ppo_cfg.ent_coef * ent
-                - (ppo_cfg.pair_ent_coef * ent_pair if is_vel_pair else 0.0)
+                - (ppo_cfg.pair_ent_coef * ent_pair_loss if is_vel_pair else 0.0)
             )
             return loss, (pg_loss, v_loss, ent, ent_pair, approx_kl)
 

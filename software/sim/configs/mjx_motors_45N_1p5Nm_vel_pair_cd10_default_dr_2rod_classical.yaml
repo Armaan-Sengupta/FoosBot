@@ -1,0 +1,77 @@
+# From-scratch GPU training under conservative motors (±45 N / ±1.5 N·m),
+# 1.0 mm ITSF rolling friction, explicit 6-pair + masked 8-D velocity output space,
+# 10-step (100 ms) pair-switch cooldown, switching penalty, motion penalty,
+# default domain randomization, and 2-rod-limited Classical opponents.
+
+model_variant: "v2"
+obs_mode: "full"
+task: "B"
+action_mode: "vel_pair"
+reset_mode: "random"
+frame_skip: 20
+max_episode_steps: 3000
+dead_ball_reserve_steps: 150
+v_slide_max: 1.5
+w_spin_max: 40.0
+max_active_rods: 0
+pair_switch_cooldown_steps: 10
+pair_switch_penalty: 0.002
+
+mjx_iterations: 4
+mjx_ls_iterations: 4
+
+# Reward configuration: OOB loss + airborne suppression + general motion penalty
+goal_home: 1.0
+goal_away: -1.0
+oob_fault_loss: true
+oob_extra_penalty: 0.35
+airborne_penalty: 0.015
+timeout_penalty: 0.50
+move_slide_penalty: 0.00015
+move_spin_penalty: 0.000005
+
+# Default domain randomization
+domain_rand: true
+obs_noise_ball_pos: 0.003
+obs_noise_ball_vel: 0.04
+obs_noise_rod_slide: 0.002
+obs_noise_rod_vel: 0.04
+ctrl_scale_jitter: 0.10
+
+seed: 142
+n_envs: 2048
+unroll_length: 32
+total_timesteps: 180000000
+n_epochs: 4
+num_minibatches: 16
+learning_rate: 3.0e-4
+lr_end: 2.0e-5
+gamma: 0.995
+gae_lambda: 0.95
+clip_range: 0.2
+vf_coef: 0.5
+ent_coef: 0.005
+pair_ent_coef: 0.01
+max_grad_norm: 0.5
+hidden_sizes: [512, 512, 256]
+activation: "silu"
+log_std_init: -0.7
+clip_obs: 10.0
+anneal_start: 0.0
+
+curriculum:
+  - [0.08, "zero"]
+  - [0.20, "scripted"]
+  - [0.35, "classical_easy"]
+  - [0.55, "classical_medium"]
+  - [0.75, "classical_hard"]
+  - [1.00, "self_play"]
+
+pool_update_every_steps: 4000000
+pool_max_size: 8
+self_play_classical_prob: 0.45
+
+log_every_updates: 10
+checkpoint_every_steps: 5000000
+eval_every_steps: 10000000
+eval_episodes: 8

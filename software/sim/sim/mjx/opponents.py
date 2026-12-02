@@ -102,6 +102,7 @@ def classical_lite_opponent(
     difficulty: str = "medium",
     v_slide_max: float = 1.5,
     w_spin_max: float = 40.0,
+    max_active_rods: int = 2,
 ) -> jax.Array:
     """Vectorized pure-JAX Classical AI opponent (easy | medium | hard)."""
     del rng
@@ -240,6 +241,21 @@ def classical_lite_opponent(
         actions.append(jnp.stack([s_cmd, w_cmd], axis=-1))
 
     vel_8d = jnp.concatenate(actions, axis=-1)
+    k_active = int(max_active_rods)
+    if 0 < k_active < 4:
+        vel_4x2 = vel_8d.reshape(vel_8d.shape[:-1] + (4, 2))
+        bx_pred = jnp.clip(bx + 0.12 * bvx, -0.58, 0.58)
+        dist_eff = jnp.minimum(jnp.abs(bx[..., None] - _ROD_XS), jnp.abs(bx_pred[..., None] - _ROD_XS))
+        incoming_threat = ((bvx < -0.35) & (bx < 0.0))[..., None]
+        def_bonus_vec = jnp.array([0.30, 0.15, 0.0, 0.0], dtype=jnp.float32)
+        def_bonus = jnp.where(incoming_threat, def_bonus_vec, 0.0)
+        cmd_mag = jnp.hypot(vel_4x2[..., 0], vel_4x2[..., 1])
+        tie_eps = jnp.array([4e-6, 3e-6, 2e-6, 1e-6], dtype=jnp.float32)
+        scores = -dist_eff + def_bonus + 0.02 * jnp.minimum(cmd_mag, 1.0) + tie_eps
+        kth = jnp.sort(scores, axis=-1)[..., 4 - k_active : 4 - k_active + 1]
+        active_mask = scores >= kth
+        vel_8d = jnp.where(active_mask[..., None], vel_4x2, 0.0).reshape(vel_8d.shape)
+
     return mirror_action_from_away(vel_8d)
 
 

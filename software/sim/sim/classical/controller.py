@@ -98,6 +98,7 @@ class ClassicalFoosballPolicy:
         v_slide_max: float = 1.5,
         w_spin_max: float = 40.0,
         obs_spin_encoding: str = "auto",
+        max_active_rods: int = 2,
     ) -> None:
         team_norm = str(team).strip().lower()
         if team_norm not in ("home", "away"):
@@ -115,6 +116,7 @@ class ClassicalFoosballPolicy:
         self.v_slide_max = max(float(v_slide_max), 1e-3)
         self.w_spin_max = max(float(w_spin_max), 1e-3)
         self.obs_spin_encoding = enc_norm
+        self.max_active_rods = int(max_active_rods)
 
         # Geometry defaults (overwritten cleanly by configure_from_model).
         self.rod_x: dict[str, dict[str, float]] = {
@@ -453,6 +455,26 @@ class ClassicalFoosballPolicy:
             fwd_mode = "receive_cock"
         action[6], action[7] = s_cmd, w_cmd
 
+        # Enforce human-like simultaneous rod limit (top-K by ball urgency in canonical frame).
+        if 0 < self.max_active_rods < 4:
+            rod_xs = (gk_x, def_x, mid_x, fwd_x)
+            bx_pred = float(np.clip(bx + 0.12 * bvx, -0.58, 0.58))
+            cmd_mags = [float(np.hypot(action[2 * i], action[2 * i + 1])) for i in range(4)]
+            tie_eps = (4e-6, 3e-6, 2e-6, 1e-6)
+            scores = np.empty(4, dtype=np.float64)
+            for i in range(4):
+                dist_eff = min(abs(bx - rod_xs[i]), abs(bx_pred - rod_xs[i]))
+                def_bonus = (0.30 if i == 0 else (0.15 if i == 1 else 0.0)) if (bvx < -0.35 and bx < 0.0) else 0.0
+                scores[i] = -dist_eff + def_bonus + 0.02 * min(cmd_mags[i], 1.0) + tie_eps[i]
+            top_indices = set(int(idx) for idx in np.argsort(scores)[-self.max_active_rods :])
+            active_mask = [i in top_indices for i in range(4)]
+            for i in range(4):
+                if not active_mask[i]:
+                    action[2 * i] = 0.0
+                    action[2 * i + 1] = 0.0
+        else:
+            active_mask = [True, True, True, True]
+
         # Mirror spin command sign back to world frame for away team.
         if self.team == "away":
             action[1::2] = -action[1::2]
@@ -463,6 +485,8 @@ class ClassicalFoosballPolicy:
             "team": self.team,
             "difficulty": self.difficulty,
             "open_goal_y": float(open_goal_y),
+            "max_active_rods": self.max_active_rods,
+            "active_rods": [ROD_NAMES[i] for i in range(4) if active_mask[i]],
             "rods": {
                 rod: {
                     "mode": modes[i],
