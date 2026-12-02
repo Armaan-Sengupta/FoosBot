@@ -2,7 +2,7 @@
 
 Practical guide to running, inspecting, training, and evaluating the MuJoCo foosball simulation, classical AI, and RL stack inside `software/sim/`.
 
-For high-level design rationale and the 1-month schedule, see [ideas.md](../rl/ideas.md) and [plan.md](../rl/plan.md). Legacy v1 and hardware specs live in [v1_env_spec.md](sim/docs/v1_env_spec.md), [calibration_checklist.md](sim/docs/calibration_checklist.md), and [hardware_hil.md](sim/docs/hardware_hil.md).
+For high-level design rationale, see [ideas.md](../rl/ideas.md). Legacy v1 and hardware specs live in [v1_env_spec.md](sim/docs/v1_env_spec.md), [calibration_checklist.md](sim/docs/calibration_checklist.md), and [hardware_hil.md](sim/docs/hardware_hil.md).
 
 ---
 
