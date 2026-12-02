@@ -105,6 +105,8 @@ class MJXEnvConfig:
     airborne_penalty: float = 0.0
     move_slide_penalty: float = 0.0
     move_spin_penalty: float = 0.0
+    no_contact_spin_penalty: float = 0.0
+    no_contact_spin_dist: float = 0.12
     min_shaping_scale: float = 0.05
 
     # EventDetector thresholds matching sim/events/detector.py
@@ -988,14 +990,18 @@ class MJXFoosballEnv:
         stall_steps = jnp.where(speed < self.cfg.stall_speed_threshold, state.stall_steps + 1, 0)
         ball_stalled = stall_steps >= self.cfg.stall_threshold_steps
 
-        spin_cmds = home_vel_8d[1::2] if self.control_rod_idx < 0 else home_vel_8d[2 * self.control_rod_idx + 1 : 2 * self.control_rod_idx + 2]
-        mean_spin = jnp.mean(jnp.abs(spin_cmds))
         if self.control_rod_idx >= 0:
+            rod_spin_cmd = jnp.abs(home_vel_8d[2 * self.control_rod_idx + 1])
             rod_dist = jnp.abs(ball_p[0] - self._home_rod_xs[self.control_rod_idx])
+            is_spinning_far = (rod_spin_cmd > self.cfg.spin_spam_threshold) & (rod_dist > self.cfg.spin_spam_ball_dist)
         else:
-            rod_dist = jnp.min(jnp.abs(ball_p[0] - self._home_rod_xs))
+            rod_spin_cmds = jnp.abs(home_vel_8d[1::2])
+            rod_dists = jnp.abs(ball_p[0] - self._home_rod_xs)
+            is_spinning_far = jnp.any(
+                (rod_spin_cmds > self.cfg.spin_spam_threshold) & (rod_dists > self.cfg.spin_spam_ball_dist)
+            )
         spin_spam_steps = jnp.where(
-            (mean_spin > self.cfg.spin_spam_threshold) & (rod_dist > self.cfg.spin_spam_ball_dist),
+            is_spinning_far,
             state.spin_spam_steps + 1,
             0,
         )
@@ -1045,14 +1051,20 @@ class MJXFoosballEnv:
         if self.control_rod_idx >= 0:
             r_sv = jnp.abs(home_rods_next[self.control_rod_idx, 2])
             r_wv = jnp.abs(home_rods_next[self.control_rod_idx, 3])
+            rod_far = (jnp.abs(ball_p[0] - self._home_rod_xs[self.control_rod_idx]) > self.cfg.no_contact_spin_dist) & (~rod_hits[self.control_rod_idx])
+            r_wv_far = jnp.where(rod_far, r_wv, jnp.float32(0.0))
         else:
             r_sv = jnp.sum(jnp.abs(home_rods_next[:, 2]))
             r_wv = jnp.sum(jnp.abs(home_rods_next[:, 3]))
+            rods_far = (jnp.abs(ball_p[0] - self._home_rod_xs) > self.cfg.no_contact_spin_dist) & (~rod_hits)
+            r_wv_far = jnp.sum(jnp.where(rods_far, jnp.abs(home_rods_next[:, 3]), jnp.float32(0.0)))
         delta_slide = r_sv * dt_ctrl
         delta_spin = r_wv * dt_ctrl
+        delta_far_spin = r_wv_far * dt_ctrl
         r_move = -(
             jnp.float32(abs(self.cfg.move_slide_penalty)) * delta_slide
             + jnp.float32(abs(self.cfg.move_spin_penalty)) * delta_spin
+            + jnp.float32(abs(self.cfg.no_contact_spin_penalty)) * delta_far_spin
         )
         r_switch = jnp.where(
             charged_switch,
