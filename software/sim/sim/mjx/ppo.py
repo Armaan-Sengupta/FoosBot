@@ -26,6 +26,7 @@ from sim.mjx.env import MJXEnvConfig, MJXEnvState, MJXFoosballEnv, PAIR_MASKS_8_
 from sim.mjx.opponents import (
     classical_lite_opponent,
     mlp_opponent,
+    sample_classical_style,
     scripted_opponent,
     zero_opponent,
 )
@@ -69,10 +70,11 @@ class MJXPPOConfig:
     # Optional list of [end_fraction, opponent_name] e.g. [[0.1, "zero"], [0.25, "scripted"], ...]
     curriculum: list[list[Any]] = field(default_factory=list)
 
-    # PFSP self-play pool
+    # PFSP self-play pool & opponent diversity
     pool_update_every_steps: int = 4_000_000
     pool_max_size: int = 8
     self_play_classical_prob: float = 0.20
+    opponent_style_rand: bool = False
 
     # Warm-start / BC-to-RL stabilization
     critic_warmup_updates: int = 0
@@ -368,13 +370,17 @@ def _run_cpu_eval(
     c_med.configure_from_model(probe.model)
     c_hard = ClassicalFoosballPolicy(team="away", difficulty="hard", obs_spin_encoding="sincos")
     c_hard.configure_from_model(probe.model)
+    c_hard_val = ClassicalFoosballPolicy(team="away", difficulty="hard_alt", obs_spin_encoding="sincos")
+    c_hard_val.configure_from_model(probe.model)
     probe.close()
 
     vs_scr = evaluate_matchup(adapter, CallablePolicyAdapter(ScriptedAwayPolicy(seed=0)), _make_full, n_episodes=n_episodes, base_seed=200)
     vs_med = evaluate_matchup(adapter, CallablePolicyAdapter(c_med), _make_full, n_episodes=n_episodes, base_seed=300)
     vs_hard = evaluate_matchup(adapter, CallablePolicyAdapter(c_hard), _make_full, n_episodes=n_episodes, base_seed=400)
+    vs_hard_val = evaluate_matchup(adapter, CallablePolicyAdapter(c_hard_val), _make_full, n_episodes=n_episodes, base_seed=500)
 
     gd_hard = (vs_hard["home_wins"] - vs_hard["away_wins"]) / max(1, vs_hard["n_episodes"])
+    gd_hard_val = (vs_hard_val["home_wins"] - vs_hard_val["away_wins"]) / max(1, vs_hard_val["n_episodes"])
     gd_med = (vs_med["home_wins"] - vs_med["away_wins"]) / max(1, vs_med["n_episodes"])
     gd_scr = (vs_scr["home_wins"] - vs_scr["away_wins"]) / max(1, vs_scr["n_episodes"])
     metrics = {
@@ -385,8 +391,18 @@ def _run_cpu_eval(
         "cpu_eval/vs_classical_hard_win_rate": float(vs_hard["home_win_rate"]),
         "cpu_eval/vs_classical_hard_goal_diff": float(gd_hard),
         "cpu_eval/vs_classical_hard_oob_h": float(vs_hard["oob_home_faults"] / max(1, vs_hard["n_episodes"])),
+        "cpu_eval/vs_classical_hard_val_win_rate": float(vs_hard_val["home_win_rate"]),
+        "cpu_eval/vs_classical_hard_val_goal_diff": float(gd_hard_val),
+        "cpu_eval/vs_classical_hard_val_oob_h": float(vs_hard_val["oob_home_faults"] / max(1, vs_hard_val["n_episodes"])),
     }
-    score = 0.5 * float(vs_hard["home_win_rate"]) + 0.3 * float(vs_med["home_win_rate"]) + 0.2 * float(vs_scr["home_win_rate"]) + 0.1 * gd_hard
+    score = (
+        0.35 * float(vs_hard["home_win_rate"])
+        + 0.25 * float(vs_hard_val["home_win_rate"])
+        + 0.25 * float(vs_med["home_win_rate"])
+        + 0.15 * float(vs_scr["home_win_rate"])
+        + 0.05 * gd_hard
+        + 0.05 * gd_hard_val
+    )
     return metrics, score
 
 
@@ -495,6 +511,8 @@ def train_mjx_ppo(
     env_keys = jax.random.split(k_envs, n_envs)
     v_reset = jax.jit(jax.vmap(env.reset))
     env_state, raw_obs = v_reset(env_keys)
+    rng, k_style_init = jax.random.split(rng)
+    opp_style = sample_classical_style(k_style_init, (n_envs,))
 
     v_get_obs_full = jax.vmap(env.get_obs_full)
     v_read_away_rods = jax.vmap(lambda d: env._read_rod_states(d, "away"))
@@ -507,6 +525,7 @@ def train_mjx_ppo(
         opp_params: dict[str, Any],
         opp_mean: jax.Array,
         opp_var: jax.Array,
+        cur_opp_style: jax.Array,
     ) -> tuple[jax.Array, jax.Array, jax.Array, jax.Array, jax.Array]:
         if not has_away:
             return (
@@ -519,6 +538,7 @@ def train_mjx_ppo(
 
         obs_50 = v_get_obs_full(state.data)
         away_rods = v_read_away_rods(state.data)
+        style_arg = cur_opp_style if ppo_cfg.opponent_style_rand else None
 
         def _br_zero(_):
             return zero_opponent(obs_50, opp_rng), state.away_strike_phase, state.away_cock_steps, state.away_active_pair, state.away_pair_cooldown
@@ -527,13 +547,13 @@ def train_mjx_ppo(
             return scripted_opponent(obs_50, opp_rng), state.away_strike_phase, state.away_cock_steps, state.away_active_pair, state.away_pair_cooldown
 
         def _br_easy(_):
-            return classical_lite_opponent(obs_50, opp_rng, difficulty="easy"), state.away_strike_phase, state.away_cock_steps, state.away_active_pair, state.away_pair_cooldown
+            return classical_lite_opponent(obs_50, opp_rng, difficulty="easy", opp_style=style_arg), state.away_strike_phase, state.away_cock_steps, state.away_active_pair, state.away_pair_cooldown
 
         def _br_med(_):
-            return classical_lite_opponent(obs_50, opp_rng, difficulty="medium"), state.away_strike_phase, state.away_cock_steps, state.away_active_pair, state.away_pair_cooldown
+            return classical_lite_opponent(obs_50, opp_rng, difficulty="medium", opp_style=style_arg), state.away_strike_phase, state.away_cock_steps, state.away_active_pair, state.away_pair_cooldown
 
         def _br_hard(_):
-            return classical_lite_opponent(obs_50, opp_rng, difficulty="hard"), state.away_strike_phase, state.away_cock_steps, state.away_active_pair, state.away_pair_cooldown
+            return classical_lite_opponent(obs_50, opp_rng, difficulty="hard", opp_style=style_arg), state.away_strike_phase, state.away_cock_steps, state.away_active_pair, state.away_pair_cooldown
 
         def _br_selfplay(_):
             if env_cfg.control_rod is not None:
@@ -578,11 +598,12 @@ def train_mjx_ppo(
         opp_mean: jax.Array,
         opp_var: jax.Array,
         freeze_actor: jax.Array,
-    ) -> tuple[dict[str, Any], Any, MJXEnvState, jax.Array, jax.Array, jax.Array, jax.Array, jax.Array, dict[str, jax.Array]]:
+        opp_style: jax.Array,
+    ) -> tuple[dict[str, Any], Any, MJXEnvState, jax.Array, jax.Array, jax.Array, jax.Array, jax.Array, jax.Array, dict[str, jax.Array]]:
         # 1. Rollout unroll_len steps
         def _rollout_step(carry, _):
-            st, r_obs, k_step = carry
-            k_act, k_pair, k_opp, k_next = jax.random.split(k_step, 4)
+            st, r_obs, k_step, cur_style = carry
+            k_act, k_pair, k_opp, k_style_step, k_next = jax.random.split(k_step, 5)
             n_obs = normalize_obs_jax(r_obs, obs_mean, obs_var, ppo_cfg.clip_obs)
             out, log_std, val = actor_critic_apply(params, n_obs, ppo_cfg.activation)
             std = jnp.exp(log_std)
@@ -604,17 +625,19 @@ def train_mjx_ppo(
                 can_switch = jnp.zeros((n_envs,), dtype=bool)
 
             away_vel, new_a_phase, new_a_csteps, new_a_pair, new_a_cd = _compute_away_action(
-                opp_id, st, k_opp, opp_params, opp_mean, opp_var
+                opp_id, st, k_opp, opp_params, opp_mean, opp_var, cur_style
             )
             next_st, next_r_obs, reward, done, step_metrics = v_step(
                 st, act, away_vel, anneal_progress, new_a_phase, new_a_csteps, new_a_pair, new_a_cd
             )
+            fresh_style = sample_classical_style(k_style_step, (n_envs,))
+            next_style = jnp.where(done[:, None], fresh_style, cur_style)
             transition = (r_obs, act, logp, val, reward, done, can_switch, step_metrics)
-            return (next_st, next_r_obs, k_next), transition
+            return (next_st, next_r_obs, k_next, next_style), transition
 
         rng, k_roll, k_ppo = jax.random.split(rng, 3)
-        (env_state, next_raw_obs, _), traj = jax.lax.scan(
-            _rollout_step, (env_state, raw_obs, k_roll), None, length=unroll_len
+        (env_state, next_raw_obs, _, opp_style), traj = jax.lax.scan(
+            _rollout_step, (env_state, raw_obs, k_roll, opp_style), None, length=unroll_len
         )
         traj_raw_obs, traj_act, traj_logp, traj_val, traj_rew, traj_done, traj_can_switch, traj_metrics = traj
 
@@ -762,7 +785,7 @@ def train_mjx_ppo(
             "approx_kl": approx_kl,
             "step_reward_mean": jnp.mean(traj_rew),
         }
-        return params, opt_state, env_state, next_raw_obs, obs_mean, obs_var, obs_count, rng, summary
+        return params, opt_state, env_state, next_raw_obs, obs_mean, obs_var, obs_count, rng, opp_style, summary
 
     # Signal handling for safe pause/resume
     stop_event = threading.Event()
@@ -856,7 +879,7 @@ def train_mjx_ppo(
             opp_id = jnp.int32(OPPONENT_IDS[opp_name_eff])
             anneal_j = jnp.float32(eff_anneal)
 
-            params, opt_state, env_state, raw_obs, obs_mean, obs_var, obs_count, rng, summary = train_one_update(
+            params, opt_state, env_state, raw_obs, obs_mean, obs_var, obs_count, rng, opp_style, summary = train_one_update(
                 params,
                 opt_state,
                 env_state,
@@ -871,6 +894,7 @@ def train_mjx_ppo(
                 opp_m,
                 opp_v,
                 freeze_actor,
+                opp_style,
             )
             # Block for accurate timing & logging on log steps
             update_idx += 1

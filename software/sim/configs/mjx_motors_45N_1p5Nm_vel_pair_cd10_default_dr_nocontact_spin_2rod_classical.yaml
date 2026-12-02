@@ -73,6 +73,7 @@ curriculum:
 pool_update_every_steps: 4000000
 pool_max_size: 8
 self_play_classical_prob: 0.45
+opponent_style_rand: true
 
 log_every_updates: 10
 checkpoint_every_steps: 5000000

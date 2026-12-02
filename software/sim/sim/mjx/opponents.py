@@ -95,6 +95,27 @@ def _hold_spin_jax(target_rel_spin: jax.Array, spin: jax.Array, spin_v: jax.Arra
     return jnp.clip(4.0 * err - 0.12 * spin_v, -max_cmd, max_cmd)
 
 
+def sample_classical_style(rng: jax.Array, batch_shape: tuple[int, ...]) -> jax.Array:
+    """Sample per-episode opponent style vectors (..., 6) for randomized classical play.
+
+    Dimensions:
+      0: kp_scale in [0.75, 1.25] (reaction speed / PD stiffness)
+      1: power_scale in [0.70, 1.15] (shot/clear power)
+      2: aim_bias in [-0.08, +0.08] (lateral goal aim preference)
+      3: aggression in [-0.20, +0.20] (negative = defensive camp, positive = upfield press)
+      4: strike_win_delta in [-0.012, +0.012] (early vs deep strike window timing)
+      5: lift_toggle in {0.0, 1.0} (front-rod lift tendency)
+    """
+    k1, k2, k3, k4, k5, k6 = jax.random.split(rng, 6)
+    kp_scale = jax.random.uniform(k1, batch_shape, minval=0.75, maxval=1.25, dtype=jnp.float32)
+    power_scale = jax.random.uniform(k2, batch_shape, minval=0.70, maxval=1.15, dtype=jnp.float32)
+    aim_bias = jax.random.uniform(k3, batch_shape, minval=-0.08, maxval=0.08, dtype=jnp.float32)
+    aggression = jax.random.uniform(k4, batch_shape, minval=-0.20, maxval=0.20, dtype=jnp.float32)
+    strike_win_delta = jax.random.uniform(k5, batch_shape, minval=-0.012, maxval=0.012, dtype=jnp.float32)
+    lift_toggle = (jax.random.uniform(k6, batch_shape, dtype=jnp.float32) > 0.5).astype(jnp.float32)
+    return jnp.stack([kp_scale, power_scale, aim_bias, aggression, strike_win_delta, lift_toggle], axis=-1)
+
+
 def classical_lite_opponent(
     obs_50d: jax.Array,
     rng: jax.Array,
@@ -103,6 +124,7 @@ def classical_lite_opponent(
     v_slide_max: float = 1.5,
     w_spin_max: float = 40.0,
     max_active_rods: int = 2,
+    opp_style: jax.Array | None = None,
 ) -> jax.Array:
     """Vectorized pure-JAX Classical AI opponent (easy | medium | hard)."""
     del rng
@@ -116,8 +138,30 @@ def classical_lite_opponent(
     else:
         raise ValueError(f"Unknown classical_lite difficulty {difficulty!r}")
 
-    kp = kp_phys / max(v_slide_max, 1e-3)
-    kd = kd_phys / max(v_slide_max, 1e-3)
+    kp_base = kp_phys / max(v_slide_max, 1e-3)
+    kd_base = kd_phys / max(v_slide_max, 1e-3)
+    if opp_style is not None:
+        kp_scale = opp_style[..., 0]
+        kp = kp_base * kp_scale
+        kd = kd_base * jnp.sqrt(jnp.maximum(kp_scale, 1e-3))
+        power_eff = jnp.clip(power * opp_style[..., 1], 0.25, 0.72)
+        aim_bias = opp_style[..., 2]
+        aggression = opp_style[..., 3]
+        strike_win_hi = 0.045 + opp_style[..., 4]
+        if diff == "hard":
+            use_lift_eff: Any = opp_style[..., 5] > 0.5
+        elif diff in ("med", "medium"):
+            use_lift_eff = opp_style[..., 5] > 0.7
+        else:
+            use_lift_eff = False
+    else:
+        kp = kp_base
+        kd = kd_base
+        power_eff = power
+        aim_bias = 0.0
+        aggression = None
+        strike_win_hi = 0.045
+        use_lift_eff = use_lift
 
     m_obs = mirror_obs_for_away(obs_50d)
     bx = m_obs[..., 0]
@@ -132,12 +176,14 @@ def classical_lite_opponent(
     slide_vs = rods_5[..., 3]
     spin_vs = rods_5[..., 4]
 
-    # Open goal corner selection for hard tier
+    # Open goal corner selection for hard tier (+ optional style aim bias)
     opp_gk_slide = m_obs[..., 26]
     if diff == "hard":
         open_goal_y = jnp.where(opp_gk_slide >= 0.0, -0.075, 0.075)
     else:
         open_goal_y = jnp.zeros_like(by)
+    if opp_style is not None:
+        open_goal_y = jnp.clip(open_goal_y + aim_bias, -0.095, 0.095)
 
     actions = []
     for r_idx in range(4):
@@ -168,11 +214,11 @@ def classical_lite_opponent(
         )
 
         # Should lift out of way if ball is coming fast from behind?
-        should_lift = use_lift & (r_idx >= 1) & (rel_x < -0.06) & (bvx > (0.35 + 0.08 * r_idx)) & (bz <= 0.045)
+        should_lift = use_lift_eff & (r_idx >= 1) & (rel_x < -0.06) & (bvx > (0.35 + 0.08 * r_idx)) & (bz <= 0.045)
 
         # Strike / approach zone
-        in_strike_win = (rel_x >= -0.03) & (rel_x <= 0.045)
-        approaching_front = (rel_x > 0.045) & (rel_x <= 0.20)
+        in_strike_win = (rel_x >= -0.03) & (rel_x <= strike_win_hi)
+        approaching_front = (rel_x > strike_win_hi) & (rel_x <= 0.20)
 
         # GK/DEF overlap coverage in defensive third for hard tier
         if r_idx == 1 and diff == "hard":
@@ -200,7 +246,7 @@ def classical_lite_opponent(
         s_cmd = jnp.clip(kp * (target_s - s) - kd * sv, -1.0, 1.0)
 
         # Spin logic: never back-kick when rel_x < -0.03, follow-through past vertical, or airborne
-        rod_power = min(power, 0.54) if (diff == "hard" and r_idx <= 1) else power
+        rod_power = jnp.minimum(power_eff, 0.54) if (diff == "hard" and r_idx <= 1) else power_eff
         low_bounce = (bz > 0.032) & (bz <= 0.055)
         high_air = bz > 0.055
         foot_ahead = (sp < -0.06)
@@ -252,6 +298,9 @@ def classical_lite_opponent(
         cmd_mag = jnp.hypot(vel_4x2[..., 0], vel_4x2[..., 1])
         tie_eps = jnp.array([4e-6, 3e-6, 2e-6, 1e-6], dtype=jnp.float32)
         scores = -dist_eff + def_bonus + 0.02 * jnp.minimum(cmd_mag, 1.0) + tie_eps
+        if aggression is not None:
+            aggr_vec = jnp.array([-0.50, -0.25, 0.50, 0.50], dtype=jnp.float32)
+            scores = scores + aggression[..., None] * aggr_vec
         kth = jnp.sort(scores, axis=-1)[..., 4 - k_active : 4 - k_active + 1]
         active_mask = scores >= kth
         vel_8d = jnp.where(active_mask[..., None], vel_4x2, 0.0).reshape(vel_8d.shape)
