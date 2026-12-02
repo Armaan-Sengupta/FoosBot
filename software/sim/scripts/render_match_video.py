@@ -399,10 +399,10 @@ def render_episodes(
             score_h += int(h_win)
             score_a += int(a_win)
             banner_text, accent = _outcome_banner(outcome)
-            renderer.update_scene(env.data, camera=cam)
+            renderer.update_scene(base_env.data, camera=cam)
             end_rgb = renderer.render()
-            bz_end = float(env.data.qpos[ball_qadr + 2]) * 1000.0
-            spd_end = float(np.linalg.norm(env.data.qvel[ball_vadr : ball_vadr + 3]))
+            bz_end = float(base_env.data.qpos[ball_qadr + 2]) * 1000.0
+            spd_end = float(np.linalg.norm(base_env.data.qvel[ball_vadr : ball_vadr + 3]))
             end_frame = _draw_hud(
                 end_rgb,
                 home_label=home_label,
