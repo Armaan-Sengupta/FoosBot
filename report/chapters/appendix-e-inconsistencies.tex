@@ -1,0 +1,23 @@
+\chapter{Specification Inconsistency Log}\label{app:specification-inconsistency-log}
+\begin{table}[htbp]
+\centering
+\caption{Values that disagree between sources (resolve before submission)}
+\label{tab:values-that-disagree-between}
+\small
+\begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X@{}}
+\toprule
+\textbf{Quantity} & \textbf{Values found} & \textbf{Where} \\
+\midrule
+Playfield size & 1.18 × 0.68 m; 1.20 × 0.68 m; 1179 × 680 mm; 1197 × 683 mm & FDP deck; simulation; FoosFighter code; T-3000 published \\
+Rod mass & 2 kg; a couple of pounds & Simulation and sizing; design log Sep 25 \\
+Ball diameter & 35 mm; 35–36 mm; 36 mm & Camera calc; FDP deck; simulation \\
+Pulley & 20T; 16T & Analysis and BOM; rung-actuator CAD \\
+Slide force / spin torque limits & 81 N / 3.32 N·m; ±45 N / ±1.5 N·m & Hardware analysis; RL constraint profile \\
+Rod inertia & 1.225×10⁻³; 6×10⁻⁴ kg·m² & Sponsor spec and analysis; RL constraint profile \\
+Classical difficulty levels & 4; Easy/Medium/Hard (+ Scripted) & FDP deck; RL review deck \\
+IR linear precision & 0.2–0.8 mm at 10–20 cm; not stated & FDP deck; Sharp datasheet \\
+Linear motors & 4 × 42BLS04; assorted 42BLS with at least one 105 W & FDP deck; ODrive \\
+\bottomrule
+\end{tabularx}
+\end{table}
+\actionreq{Delete Appendix~\ref{app:specification-inconsistency-log} before submission once every row is resolved.}

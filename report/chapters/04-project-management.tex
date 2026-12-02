@@ -1,0 +1,92 @@
+\chapter{Project Management}\label{ch:project-management}
+
+\section{Schedule}\label{sec:schedule}
+\begin{table}[htbp]
+\centering
+\caption{Schedule for manufacturing, commissioning, system testing and data collection}
+\label{tab:schedule-for-manufacturing-commissioning}
+\small
+\begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X@{}}
+\toprule
+\textbf{Phase} & \textbf{Task} & \textbf{Dates} & \textbf{Depends on} & \textbf{Owner} \\
+\midrule
+Manufacturing & Receive ODrive drives and motors; Studica slides, belts, encoders, IR sensors & Early Dec 2026 & Sponsor shipments & \tbd{assign} \\
+Manufacturing & Receive 3030 extrusion; print brackets, couplers, enclosures & Dec 2026 & Extrusion delivery (about Dec 10–12) & \tbd{assign} \\
+Manufacturing & Build one rod module & Dec 2026 & Parts above & \tbd{assign} \\
+Commissioning & Motor and drive bring-up; measure \ensuremath{K_{\mathrm{t}}}, set current limits (belt cap) & Dec 2026 – Jan 2027 & Rod module & \tbd{assign} \\
+Commissioning & Encoder and IR calibration; camera trial (JAI vs Cognex), lighting decision & Dec 2026 – Jan 2027 & Camera frame & \tbd{assign} \\
+System testing & Single-rod working (closed-loop tracking and kicking) & Jan 2027 & Commissioning & \tbd{assign} \\
+Manufacturing & Replicate on all 4 rods; Protocase aluminium brackets & Jan – Feb 2027 & Single-rod results & \tbd{assign} \\
+System testing & Full-table integration with classical controller & Feb 2027 & All modules & \tbd{assign} \\
+Data collection & Measure friction, COR, motor lag; sim-to-real validation of RL agent & Feb 2027 & Full table & \tbd{assign} \\
+Data collection & Player trials and tuning; repeatability tests & \tbd{date} & Full table & \tbd{assign} \\
+Demonstration & Symposium demo and documentation & \tbd{date} & All & All \\
+\bottomrule
+\end{tabularx}
+\end{table}
+\actionreq{Add owners and exact dates, mark dependencies and contingencies (e.g. fallback if the 20T pulley stalls the 42BLS: 16T on the same belt; fallback if a camera fails the trial), and replace the month-level Gantt chart with one at week resolution. Add the MTE 482 / symposium deadlines.}
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.8\linewidth,height=0.38\textheight,keepaspectratio]{figures/gantt}
+\caption{Project schedule at month resolution, derived from Table~\ref{tab:schedule-for-manufacturing-commissioning} (bars indicate planned windows, not exact dates).}
+\label{fig:gantt}
+\end{figure}
+
+\section{Budget}\label{sec:budget}
+The funding is \$1,800 CAD: \$600 course funding, \$1,000 seed funding and a \$200 donation from Gastronomous. Almost all major hardware is sponsored or loaned (Table~\ref{tab:sponsored-and-loaned-hardware}), so the expected spending is limited to small parts, shipping and contingency.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.8\linewidth,height=0.38\textheight,keepaspectratio]{figures/funding}
+\caption{Sources of the \$1,800 project budget.}
+\label{fig:funding}
+\end{figure}
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.8\linewidth,height=0.38\textheight,keepaspectratio]{figures/sponsors}
+\caption{Sponsor outreach results and secured hardware.}
+\label{fig:sponsors}
+\end{figure}
+\begin{table}[htbp]
+\centering
+\caption{Sponsored and loaned hardware}
+\label{tab:sponsored-and-loaned-hardware}
+\small
+\begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X@{}}
+\toprule
+\textbf{Sponsor} & \textbf{Contribution} \\
+\midrule
+ODrive Robotics & 8 used S1 drives, 4 M8325s motors, 42BLS motors, encoder magnets \\
+Studica & 4 × 250 mm linear slides, GT2 belts, belt clamps, 8 encoders, 8 IR sensors \\
+JAI / Integrys & GOX-2402M-USB camera with 6 mm lens (demo loan) \\
+Cognex & In-Sight 3801M camera (loan) \\
+UW ECE & Nebula training server (2 × RTX A4500 Ada) \\
+Protocase & Manufacturing sponsorship credit (materials included) \\
+Gastronomous & \$200 donation \\
+\bottomrule
+\end{tabularx}
+\end{table}
+\begin{table}[htbp]
+\centering
+\caption{Expected costs}
+\label{tab:expected-costs}
+\small
+\begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X@{}}
+\toprule
+\textbf{Item} & \textbf{Qty} & \textbf{Unit cost} & \textbf{Total} & \textbf{Source} \\
+\midrule
+GT2 20T pulley, 5 mm bore & 4 (+ spares) & \tbd{price} & \tbd{} & Amazon.ca listing~\cite{amazon_pulley} \\
+GT2 idler pulley & 4 & \tbd{price} & \tbd{} & Amazon.ca listing \\
+Mean Well LRS-350-24 supply (or LRS-600-24) & 1 & \tbd{price} & \tbd{} & Distributor quote \\
+Microcontroller, CAN transceiver, USB-UART & 1 & \tbd{price} & \tbd{} & Not yet selected \\
+3030 extrusion, T-nuts, fasteners & – & \tbd{price or sponsored?} & \tbd{} & Extrusion supplier \\
+Printing filament (PETG) & – & \tbd{} & \tbd{} & – \\
+Lighting (if needed) & – & \tbd{} & \tbd{} & – \\
+Shipping of donated ODrive hardware & 1 & \tbd{invoice} & \tbd{} & ODrive \\
+Polycarbonate guard sheet & – & \tbd{} & \tbd{} & – \\
+CSA re-inspection contingency & 1 & ≥ \$600 & \$600 & MESS advice \\
+Contingency & – & – & \tbd{} & – \\
+\bottomrule
+\end{tabularx}
+\end{table}
+\actionreq{Fill in Table~\ref{tab:expected-costs} from quotes and the team expense tracker, add a total versus the \$1,800 budget, and add the retail value of donated hardware (e.g. M8325s list price is \$149 USD on the ODrive shop~\cite{odrive_m8325s}) to show the true project cost.}

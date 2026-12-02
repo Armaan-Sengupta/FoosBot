@@ -1,0 +1,123 @@
+\chapter{Alternate Solutions and Design Selection}\label{ch:alternate-solutions-and-design}
+
+\section{Concept-Level Alternatives}\label{sec:concept-level-alternatives}
+Four product concepts were considered in the preliminary design:
+
+\begin{itemize}
+  \item Training goalie: one movable rod blocks shots. Simple (effectively one motor) but trains only offence, and a commercial product already exists.
+  \item Shooter bot: one or two actuated attacking rods that pass and shoot (4 DoF). More complex, still trains only half of the game and no ball control.
+  \item Record-and-feedback system: a camera records human-vs-human games and a model gives feedback and suggests drills. Minimal hardware, but needs two players and drills are not repeatable.
+  \item Complete opponent: a robot that can do everything a human player can, more precisely. Drills become repeatable, the whole game is trained, and the player can train alone, at the cost of complex mechanical and software systems.
+\end{itemize}
+\begin{table}[htbp]
+\centering
+\caption{Concept selection matrix (pass/fail against the core needs)}
+\label{tab:concept-selection-matrix-pass}
+\small
+\begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X@{}}
+\toprule
+\textbf{Criterion} & \textbf{Goalie} & \textbf{Shooter} & \textbf{Feedback} & \textbf{Full opponent} \\
+\midrule
+Can practise alone & Yes & Yes & No & Yes \\
+Trains all facets of the game & No & No & Yes & Yes \\
+Repeatable drills & Yes & Yes & No & Yes \\
+Modifiable difficulty and skill & Yes & Yes & No & Yes \\
+Result & – & – & – & Selected \\
+\bottomrule
+\end{tabularx}
+\end{table}
+The full opponent is the only concept that satisfies all four needs, so it was selected. Early in the project the team decided that the actuation be a self-contained unit that clamps or bolts onto the table rather than cutting it up. This makes the product retrofittable and lets actuation move between rows (for example, robot defenders on both sides so two people can practise offence), at the cost of being less ``invisible''. This was adopted as a constraint.
+
+\actionreq{The rubric asks for a rigorous weighted decision matrix (``well-justified weighting and scoring''). Table~\ref{tab:concept-selection-matrix-pass} is pass/fail. Agree on criterion weights and 1–5 scores as a team and convert Tables~\ref{tab:concept-selection-matrix-pass} and~\ref{tab:linear-actuation-comparison-relative} into weighted matrices, with a sentence justifying each weight.}
+
+\section{Linear (Translation) Actuation Alternatives}\label{sec:linear-translation-actuation-alternatives}
+Five ways of translating each rod over its 150 mm stroke at 1.5 m/s were evaluated (layouts A--D are shown in Figure~\ref{fig:concepts}):
+
+\begin{itemize}
+  \item A. Lead-screw drive. Simulations showed a NEMA 23 on a 5 mm lead was too slow, while a Studica Maverick at 1:1 on an 8 mm lead performed well. However, the configuration needed to reach our speed would spin the screw at about 6,100 rpm, far above the roughly 200 rpm guideline for lead screws because of friction heating. Rejected.
+  \item B. Ball-spline drive. Both motors stay fixed and a spline nut transmits torque while the rod slides. This keeps moving mass lowest, but ball splines are expensive. A 3D-printed hex shaft and hub was tested as a low-cost substitute (Section~\ref{sec:design-verification-and-proof}): the PLA hubs locked up as soon as torque was applied. HIWIN offered 50\% off ball splines, but this was not pursued once the moving-motor layout was shown to work. Rejected.
+  \item C. Timing-belt translation. A fixed motor drives a GT2 belt clamped to a carriage on a linear rail. Light, fast and cheap, but needs a stable rail and correct belt tension. Selected.
+  \item D. Rack and pinion. Owen's simulation showed both NEMA steppers and a 10:1 Maverick met the speed target, and it was briefly the leading option. Skygauge engineers advised that rack and pinion becomes heavy and recommended belts. Rejected in favour of C.
+  \item E. Commercial linear actuator. The fastest Progressive Automations actuator (PA-ST1, 0.15 m/s) would take about a second to cross the table, an order of magnitude too slow. Rejected.
+\end{itemize}
+Linkages were also discussed and rejected because their output speed is non-linear over the stroke.
+
+The four layouts shown in the preliminary design are compared below; the three rejected layouts are crossed out.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.8\linewidth,height=0.38\textheight,keepaspectratio]{figures/concepts}
+\caption{Candidate linear-actuation layouts A to D (lead screw, ball spline, timing belt, rack and pinion) from the preliminary design.}
+\label{fig:concepts}
+\end{figure}
+\begin{table}[htbp]
+\centering
+\caption{Linear actuation comparison (relative to the belt drive as datum; + better, 0 same, − worse)}
+\label{tab:linear-actuation-comparison-relative}
+\small
+\begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X@{}}
+\toprule
+\textbf{Criterion} & \textbf{A. Lead screw} & \textbf{B. Ball spline} & \textbf{C. Belt (datum)} & \textbf{D. Rack and pinion} & \textbf{E. Commercial actuator} \\
+\midrule
+Achievable speed at 1.5 m/s & − (rpm limit) & 0 & 0 & 0 & − (0.15 m/s) \\
+Moving mass on carriage & 0 & + (motors fixed) & 0 & − (heavy rack) & 0 \\
+Cost and availability (sponsored parts) & 0 & − (expensive) & 0 & 0 & − \\
+Backlash / precision & + & + & 0 & − & 0 \\
+Mechanical complexity & 0 & − & 0 & 0 & + \\
+Net & −1 (fails speed) & −1 & 0 & −2 & −2 (fails speed) \\
+\bottomrule
+\end{tabularx}
+\end{table}
+\actionreq{Table~\ref{tab:linear-actuation-comparison-relative} is drafted from documented test results and advice. The team must review each +/0/− and agree on the result (or replace with weighted 1–5 scores).}
+
+\section{Rotation Drive Alternatives}\label{sec:rotation-drive-alternatives}
+Rotation options were a geared motor through a timing belt, a 1:2 belt reduction on a pancake motor, and direct drive. A key finding from the dynamics analysis was that the motor's rotor inertia is reflected to the rod by the square of the gear ratio:
+
+\begin{align}
+J_{\mathrm{reflected}} &= G^{2} \cdot  J_{\mathrm{rotor}} \label{eq:j-reflected}
+\end{align}
+Comparing two similar geared motors, a 60:1 gearbox accelerated the rod more slowly than a 19.2:1 one, because at 60:1 the rotor inertia dominates (the motor takes as long to spin up disconnected as connected). We therefore limited reduction to below about 15:1 and preferred a stronger motor. With a high-torque pancake motor no reduction is needed at all, and a 1:2 stage was shown not to improve the speed/torque fit of the M8325s meaningfully while adding backlash, parts, mass and width. Direct drive also lets the ODrive S1's onboard magnetic encoder read rod angle directly. Direct drive was selected.
+
+For a motor torque \ensuremath{\tau_{\mathrm{m}}} driving a load inertia \ensuremath{J_{\mathrm{L}}} through a ratio G, the load acceleration is
+
+\begin{align}
+\alpha_{\mathrm{L}} &= G \cdot  \tau_{\mathrm{m}} / (J_{\mathrm{L}} + G^{2} \cdot  J_{\mathrm{rotor}}) \nonumber \\
+d\alpha_{\mathrm{L}}/\mathrm{dG} &= 0 \;\Longrightarrow\;  J_{\mathrm{L}} + G^{2} \cdot  J_{\mathrm{rotor}} - 2 G^{2} \cdot  J_{\mathrm{rotor}} = 0 \nonumber \\
+G* &= \sqrt{J_{\mathrm{L}} / J_{\mathrm{rotor}}} \label{eq:alpha-l}
+\end{align}
+so acceleration peaks at G* and falls for any larger ratio, as plotted below.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.8\linewidth,height=0.38\textheight,keepaspectratio]{figures/gearing}
+\caption{Normalised load acceleration versus gear ratio, showing the optimum ratio and the penalty for over-gearing.}
+\label{fig:gearing}
+\end{figure}
+Other rotation options rejected: the large Skygauge servos were about 30\% slower than our roughly 400 rpm target and cost about \$250 each; Dynamixel MX-28 servos were far too slow; the MESS NEMA steppers had only 0.9 N·m holding torque. Owen's first-pass stepper sizing (small steppers for rotation, about a NEMA 34 for linear) was attractive because steppers need no encoder, but was superseded by the BLDC/ODrive option.
+
+
+\section{Motor Selection History}\label{sec:motor-selection-history}
+The linear motor choice changed as sponsorship developed. The November 3 sizing note selected an ODrive D6374 150KV on a 15 mm-radius pulley (about 2.8× continuous torque margin). ODrive subsequently donated NEMA 17 brushless hall-sensor motors (42BLS series), and recommended against using the large M8325s on a small pulley because its rotor inertia would act like 4 kg or more of extra carriage mass (Section~\ref{sec:reflected-rotor-inertia}). The final linear motor is the donated 42BLS04 on a GT2 20-tooth pulley, and the M8325s is used only for rotation. The bus voltage moved from 48 V to 24 V on ODrive's advice, so the 42BLS runs at its rated voltage.
+
+
+\section{Rod Sensing Alternatives}\label{sec:rod-sensing-alternatives}
+Sensing options for rod position and angle were: limit switches plus a reference mark for homing (a rotational limit switch would block free 360° rotation), a laser time-of-flight sensor reading a ramp (EPFL), an active motion-capture system (PhaseSpace, which needs powered trackers and so cannot track the ball, but could replace 16 encoders), absolute encoders (Studica Cypher MAX), and IR range sensors. We selected a Cypher MAX encoder for rotation and a Sharp GP2Y0A21 IR range sensor for linear position on all eight rods, including the unpowered human-side rods so the human's play is recorded for replay.
+
+
+\section{Vision Alternatives}\label{sec:vision-alternatives}
+A global-shutter camera was judged essentially mandatory, because a rolling shutter distorts a ball moving at 3.6 m/s. Two sponsored cameras met the requirements and are both kept for a head-to-head trial: the JAI GOX-2402M-USB (raw 1920 × 1200 frames to our own detector) and the Cognex In-Sight 3801M (onboard processing that outputs ball position directly, tuned in Cognex's proprietary software). Skygauge's roughly 30 fps cameras, IR flood lighting with a reflective ball coating (rejected over wear of the coating), and an under-table camera (Catania/ST) were considered and not selected. A Microsoft Kinect was also prototyped (\texttt{software/\allowbreak{}testing/\allowbreak{}kinect} in the repository).
+
+\actionreq{State the selection criteria and decision date for JAI vs Cognex once the trial is done, or present the trial plan and pass/fail criteria here.}
+
+\section{Control Strategy Alternatives}\label{sec:control-strategy-alternatives}
+Two control layers were developed in parallel: a classical predictive controller and a reinforcement-learning (RL) agent. Within RL, four action spaces were compared from scratch over 20-game evaluations against the hard classical controller: position-PD targets (0 wins, 0-13-7 W-L-D), raw 100 Hz velocity (0-12-8), a hybrid of continuous slide with triggered spin (1-10-9), and discrete 10 Hz macro-skills (3-3-14). Velocity control initially failed because random exploration rarely finds a synchronised intercept-and-kick, but after imitation warm-starting it became the best-performing approach (Section~\ref{sec:software-and-control-design}), so position-PD and hybrid were dropped.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.8\linewidth,height=0.38\textheight,keepaspectratio]{figures/rl_tracks}
+\caption{Round-1 win rate of the four RL action spaces against the hard classical controller (20 games each).}
+\label{fig:rl_tracks}
+\end{figure}
+
+\section{Selected Design}\label{sec:selected-design}
+The selected design is a full opponent built from four identical bolt-on rod modules, each with a belt-driven linear carriage (42BLS04 + GT2 20T) carrying a direct-drive rotation motor (M8325s), an overhead global-shutter camera on a 3030 aluminium frame, 8 ODrive S1 drives on a 24 V bus, and a classical controller plus RL agent trained in MuJoCo.

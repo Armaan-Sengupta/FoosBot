@@ -1,0 +1,528 @@
+\chapter{Detailed Design and Analysis}\label{ch:detailed-design-and-analysis}
+
+\section{System Overview}\label{sec:system-overview}
+The system has three subsystems:
+
+\begin{itemize}
+  \item Perception: an overhead global-shutter camera (> 100 fps) measures ball position and velocity; encoders and IR sensors measure the angle and travel of all 8 rods.
+  \item Control: a computer runs ball tracking, the classical controller and the RL agent, which set a target position and angle for each robot rod; a low-level feedback controller drives each rod there; a safety layer enforces the E-stop, a watchdog, and a limit of at most 2 rods driven at once.
+  \item Actuation: 4 rod modules (8 DoF): 4 × ODrive M8325s for rotation and 4 × NEMA 17 BLDC (42BLS) for translation, each on its own ODrive S1.
+\end{itemize}
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.8\linewidth,height=0.38\textheight,keepaspectratio]{figures/elec}
+\caption{System electrical architecture (24 V bus, 8 ODrive S1 drives, sensors and control computer).}
+\label{fig:elec}
+\end{figure}
+
+\section{Mechanical Design}\label{sec:mechanical-design}
+
+\subsection{Rod module (rung actuator)}\label{sec:rod-module-rung-actuator}
+Each module mounts on the drive side of the table wall. A Studica 250 mm linear slide carries a carriage; a GT2 6 mm belt runs from a 20-tooth pulley on the fixed 42BLS motor around an idler and is clamped to the carriage with two belt clamps. The M8325s rides on the carriage and drives the rod through a printed coupler. The table's handles are removed (they are held by set screws), and the exposed rod end is used for the coupler.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.8\linewidth,height=0.38\textheight,keepaspectratio]{figures/rung}
+\caption{Rod module (rung actuator) assembly, isometric view.}
+\label{fig:rung}
+\end{figure}
+\actionreq{Add a dimensioned layout of the rod module (rail length vs 150 mm stroke, belt path, idler position, motor mount) and confirm the CAD pulley size. The rung-actuator CAD currently models a 16T pulley, while the analysis and BOM use 20T.}
+
+\subsection{Rotation coupler}\label{sec:rotation-coupler}
+A 3D-printed PETG coupler transmits torque from the M8325s face to the 5/8 in (15.85 mm) rod. ODrive specifies that torque must go through the motor face's M3 bolt circle (4 × M3 on Ø31 mm) and that the 3 × 6 mm centre pin is only for locating. The coupler bolts to that circle and is cross-bolted through the existing handle hole with a \#10 bolt (the handle hole is about 4.77 mm).
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.8\linewidth,height=0.38\textheight,keepaspectratio]{figures/coupler}
+\caption{M8325s-to-rod coupler in context.}
+\label{fig:coupler}
+\end{figure}
+\actionreq{Add a strength check for the coupler: shear stress in the \#10 cross bolt and bearing stress in the PETG at the rod hole at peak torque (3.32 N·m continuous, 6.64 N·m peak), with PETG strength from a cited datasheet.}
+
+\subsection{Encoder and drive mounting}\label{sec:encoder-and-drive-mounting}
+The ODrive S1 mounts directly on each motor and reads a diametric magnet on the rear shaft with its onboard encoder. Printed enclosures hold the Cypher MAX encoder, S1 and magnet together on both motors: a single base-and-lid enclosure on the M8325s, and a bracket with a hex adapter, stop shelf and M3 clamp bosses on the 42BLS rear shaft.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.8\linewidth,height=0.38\textheight,keepaspectratio]{figures/m8325}
+\caption{M8325s with Cypher MAX, ODrive S1 and magnet enclosure.}
+\label{fig:m8325}
+\end{figure}
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.8\linewidth,height=0.38\textheight,keepaspectratio]{figures/bls42}
+\caption{42BLS with Cypher MAX and ODrive S1 on the rear shaft.}
+\label{fig:bls42}
+\end{figure}
+\actionreq{Confirm the 42BLS rear-shaft diameter (Ø5 mm assumed in CAD) and the ACC-HS04 heatsink geometry (approximated in CAD) when the ODrive shipment arrives.}
+\actionreq{Clarify the sensing architecture: the deck says Cypher MAX encoders measure rotation on all 8 rods and IR sensors measure linear position, but the 42BLS CAD mounts a Cypher MAX on the linear motor's rear shaft (which would measure the powered rods' linear position through the pulley). State which sensor is used for what on powered vs unpowered rods.}
+
+\subsection{Table bracket and camera frame}\label{sec:table-bracket-and-camera}
+The camera sits on a 3030 aluminium extrusion frame (uprights, crossbar and top bar). Table-side L-brackets replace the washers on the cabinet's 3/8 in-16 ASTM A307 bolts and keep the extrusion flat on the side that clears the rod and upper bolt cluster, satisfying the no-drilling constraint. Brackets are printed first and will be CNC-machined in 6061 aluminium by Protocase. The JAI camera mounts with 3 × M3 screws (short screws only, as JAI warns longer screws can damage the boards) through a printed bracket to the top beam; the Cognex mounts on a 110 × 110 × 8 mm 6061 plate and must be grounded through its mounting points.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.8\linewidth,height=0.38\textheight,keepaspectratio]{figures/bracket}
+\caption{Table-side 3030 bracket on the cabinet bolts.}
+\label{fig:bracket}
+\end{figure}
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.8\linewidth,height=0.38\textheight,keepaspectratio]{figures/jai}
+\caption{JAI GOX-2402M mount on the 3030 top beam.}
+\label{fig:jai}
+\end{figure}
+\actionreq{Bolt spacings on the table-side bracket are partly photo estimates. Caliper them before machining and note it here. Add a frame stiffness or vibration check (camera on a tall extrusion).}
+
+\subsection{IR sensor targets}\label{sec:ir-sensor-targets}
+Each IR sensor reads a target disc on its rod. Sharp's application note shows the sensitive zone is a nearly parallel strip about 5.4 cm wide (not a cone), so the discs are sized to that band. For the unpowered rods the sensors sit on the table wall and a printed tail extends the disc past the shaft end into the sensor's range.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.8\linewidth,height=0.38\textheight,keepaspectratio]{figures/irtail}
+\caption{Rod-tail IR target extension.}
+\label{fig:irtail}
+\end{figure}
+\actionreq{The goalie and 2-bar discs on the powered side overlap. Document the chosen alternative flag design.}
+
+\section{Linear Axis Analysis}\label{sec:linear-axis-analysis}
+
+\subsection{Kinematics}\label{sec:kinematics}
+With the design speed v = 1.5 m/s and acceleration a = 27 m/s²:
+
+\begin{align}
+t_{\mathrm{acc}} &= v / a \nonumber \\
+t_{\mathrm{acc}} &= 1.5\,\mathrm{m/s} / 27\,\mathrm{m/s^{2}} \nonumber \\
+t_{\mathrm{acc}} &= 0.056\,\mathrm{s} \label{eq:t-acc}
+\end{align}
+\begin{align}
+d_{\mathrm{acc}} &= v^{2} / (2a) \nonumber \\
+d_{\mathrm{acc}} &= (1.5\,\mathrm{m/s})^{2} / (2 \times  27\,\mathrm{m/s^{2}}) \nonumber \\
+d_{\mathrm{acc}} &= 2.25 / 54\,\mathrm{m} \nonumber \\
+d_{\mathrm{acc}} &= 0.042\,\mathrm{m} = 42\,\mathrm{mm} \label{eq:d-acc}
+\end{align}
+Accelerating and decelerating together take 2 × 41.7 = 83 mm, which is less than the 150 mm stroke, so the rod reaches full speed. A full-stroke move is 56 ms accelerating, 67 mm cruising (44 ms) and 56 ms decelerating:
+
+\begin{align}
+t_{\mathrm{full}} &= 2 t_{\mathrm{acc}} + (s - 2 d_{\mathrm{acc}}) / v \nonumber \\
+t_{\mathrm{full}} &= 2(0.056\,\mathrm{s}) + (0.150\,\mathrm{m} - 0.083\,\mathrm{m}) / (1.5\,\mathrm{m/s}) \nonumber \\
+t_{\mathrm{full}} &= 0.112\,\mathrm{s} + 0.044\,\mathrm{s} \nonumber \\
+t_{\mathrm{full}} &= 0.156\,\mathrm{s} \label{eq:t-full}
+\end{align}
+
+\subsection{Moving mass and force}\label{sec:moving-mass-and-force}
+The moving mass is the rod (2 kg estimate, also used in the simulation), the M8325s (0.84 kg~\cite{odrive_motors}) and the carriage, giving m ≈ 3 kg. The peak belt force is
+
+\begin{align}
+F &= m \cdot  a \nonumber \\
+F &= 3\,\mathrm{kg} \times  27\,\mathrm{m/s^{2}} \nonumber \\
+F &= 81\,\mathrm{N} \label{eq:f}
+\end{align}
+\actionreq{The 2 kg rod mass and 3 kg total moving mass are estimates. The design log records that a rod ``weighs a couple of pounds'' (about 1 kg), which conflicts with 2 kg. Weigh a rod, the carriage and the motor and update every number in Section~\ref{sec:linear-axis-analysis}.}
+
+\subsection{Pulley, speed and torque}\label{sec:pulley-speed-and-torque}
+A GT2 belt has a 2 mm pitch, so a 20-tooth pulley moves 40 mm of belt per revolution and has a pitch radius of
+
+\begin{align}
+r &= N\cdot p / (2\pi ) \nonumber \\
+r &= (20 \times  2\,\mathrm{mm}) / (2\pi ) \nonumber \\
+r &= 40\,\mathrm{mm} / 6.283 \nonumber \\
+r &= 6.37\,\mathrm{mm} \label{eq:r}
+\end{align}
+which agrees with the 12.72 mm pitch diameter listed by Gates for a 20-groove 2MGT sprocket~\cite{gates_manual}. The motor speed and torque needed are
+
+\begin{align}
+n &= v / (N\cdot p) \nonumber \\
+n &= 1.5\,\mathrm{m/s} / 0.040\,\mathrm{m/rev} \nonumber \\
+n &= 37.5\,\mathrm{rev/s} \nonumber \\
+n &= 37.5 \times  60 = 2250\,\mathrm{rpm} \label{eq:n}
+\end{align}
+\begin{align}
+\tau_{\mathrm{min}} &= F \cdot  r \nonumber \\
+\tau_{\mathrm{min}} &= 81\,\mathrm{N} \times  0.00637\,\mathrm{m} \nonumber \\
+\tau_{\mathrm{min}} &= 0.52\,\mathrm{N{\cdot}m} \label{eq:tau-min}
+\end{align}
+The 42BLS04 datasheet lists 0.25 N·m rated and 0.75 N·m peak torque at 4000 rpm rated speed and 24 V~\cite{altek_42bls}. The margins are
+
+\begin{align}
+M_\tau  &= \tau_{\mathrm{peak}} / \tau_{\mathrm{min}} \nonumber \\
+M_\tau  &= 0.75\,\mathrm{N{\cdot}m} / 0.52\,\mathrm{N{\cdot}m} \nonumber \\
+M_\tau  &= 1.4 \label{eq:m-tau}
+\end{align}
+\begin{align}
+M_{\mathrm{n}} &= n_{\mathrm{rated}} / n \nonumber \\
+M_{\mathrm{n}} &= 4000\,\mathrm{rpm} / 2250\,\mathrm{rpm} \nonumber \\
+M_{\mathrm{n}} &= 1.8\quad\text{(belt speed at rated speed: 4000/60 × 0.040 = 2.67 m/s)} \label{eq:m-n}
+\end{align}
+
+\subsection{Continuous torque}\label{sec:continuous-torque}
+For typical play the rod is not at full acceleration. Assuming a typical move at 10 m/s² and a 1.3× friction and inefficiency factor (both assumptions from the Nov 3 sizing note):
+
+\begin{align}
+\tau_{\mathrm{cont}} &= 1.3 \cdot  m \cdot  a_{\mathrm{typ}} \cdot  r \nonumber \\
+\tau_{\mathrm{cont}} &= 1.3 \times  3\,\mathrm{kg} \times  10\,\mathrm{m/s^{2}} \times  0.00637\,\mathrm{m} \nonumber \\
+\tau_{\mathrm{cont}} &= 0.25\,\mathrm{N{\cdot}m} \label{eq:tau-cont}
+\end{align}
+This equals the 42BLS04's 0.25 N·m rated torque, so with a 3 kg moving mass the continuous margin is essentially zero (with the earlier 2 kg estimate it was 0.17 N·m, 1.5× margin).
+
+\actionreq{The 10 m/s² typical acceleration and the 1.3 friction factor are assumptions. Measure carriage friction and estimate a duty cycle from simulation logs (the sim reports about 25–30 m of slide travel per game), then recheck motor heating against the 0.25 N·m rating.}
+
+\subsection{Reflected rotor inertia}\label{sec:reflected-rotor-inertia}
+The rotor's inertia appears as extra translating mass at the belt:
+
+\begin{align}
+m_{\mathrm{eq}} &= J_{\mathrm{rotor}} / r^{2} \nonumber \\
+m_{\mathrm{eq}} &= 9.6\times 10^{-6}\,\mathrm{kg{\cdot}m^{2}} / (0.00637\,\mathrm{m})^{2} \nonumber \\
+m_{\mathrm{eq}} &= 9.6\times 10^{-6} / 4.06\times 10^{-5}\,\mathrm{kg} \nonumber \\
+m_{\mathrm{eq}} &= 0.24\,\mathrm{kg} \label{eq:m-eq}
+\end{align}
+using 96 g·cm² for the 42BLS04~\cite{altek_42bls}. Including it, the torque for 27 m/s² becomes
+
+\begin{align}
+\tau_{\mathrm{tot}} &= (m + m_{\mathrm{eq}}) \cdot  a \cdot  r \nonumber \\
+\tau_{\mathrm{tot}} &= (3\,\mathrm{kg} + 0.24\,\mathrm{kg}) \times  27\,\mathrm{m/s^{2}} \times  0.00637\,\mathrm{m} \nonumber \\
+\tau_{\mathrm{tot}} &= 0.56\,\mathrm{N{\cdot}m} \label{eq:tau-tot}
+\end{align}
+which is still below the 0.59 N·m belt cap in Section~\ref{sec:belt-capacity}. This is why the M8325s was not used for the linear axis: ODrive estimated its rotor would act like 4 kg or more on a small pulley, so most of its torque would go into spinning itself.
+
+\actionreq{Add the M8325s rotor inertia from a cited source to quantify ODrive's ``4 kg or more'' estimate.}
+
+\subsection{Belt capacity}\label{sec:belt-capacity}
+The belt is a Studica GT2 2 mm pitch, 6 mm wide open belt~\cite{studica_belt}, clamped to the carriage. It was checked against the Gates PowerGrip GT3/2MGT ratings in the Gates Light Power and Precision Drive Design Manual~\cite{gates_manual}. From the 6 mm, 20-groove column of the 2MGT rated-torque table (manual p. 18), the rating is 5.39 lb·in at 2000 rpm and 5.11 lb·in at 2400 rpm. Interpolating to 2250 rpm:
+
+\begin{align}
+\tau_{\mathrm{belt}} &= \tau (2000) - \left[(2250 - 2000) / (2400 - 2000)\right] \times  \left[\tau (2000) - \tau (2400)\right] \nonumber \\
+\tau_{\mathrm{belt}} &= 5.39 - (250 / 400) \times  (5.39 - 5.11)\,\mathrm{lb{\cdot}in} \nonumber \\
+\tau_{\mathrm{belt}} &= 5.39 - 0.625 \times  0.28 = 5.22\,\mathrm{lb{\cdot}in} \nonumber \\
+\tau_{\mathrm{belt}} &= 5.22\,\mathrm{lb{\cdot}in} \times  0.1130\,\mathrm{N{\cdot}m/(lb{\cdot}in)} \nonumber \\
+\tau_{\mathrm{belt}} &= 0.59\,\mathrm{N{\cdot}m} \label{eq:tau-belt}
+\end{align}
+\begin{align}
+\tau_{\mathrm{min}} &< \tau_{\mathrm{belt}} \nonumber \\
+0.52\,\mathrm{N{\cdot}m} &< 0.59\,\mathrm{N{\cdot}m}\quad\text{(OK, margin 0.59 / 0.52 = 1.13×)} \label{eq:tau-min-2}
+\end{align}
+The rated working tension for 2MGT 6 mm long-length belting on a 20-groove sprocket is 39 lb = 173 N (Table~6 of~\cite{gates_manual}):
+
+\begin{align}
+F &< T_{\mathrm{a}} \nonumber \\
+81\,\mathrm{N} &< 173\,\mathrm{N}\quad\text{(OK, margin 173 / 81 = 2.1×)} \label{eq:f-2}
+\end{align}
+The torque ratings assume 6 or more teeth in mesh on the small sprocket~\cite{gates_manual}. With 180° of wrap on the 20T pulley:
+
+\begin{align}
+\mathrm{TIM} &= (\theta  / 360^{\circ}) \cdot  N \nonumber \\
+\mathrm{TIM} &= (180^{\circ} / 360^{\circ}) \times  20 \nonumber \\
+\mathrm{TIM} &= 10 \ge  6\quad\text{(OK, no de-rating)} \label{eq:tim}
+\end{align}
+Because the motor's 0.75 N·m peak exceeds the belt's 0.59 N·m rating, the drive's current limit is set so the motor cannot exceed the belt rating. The acceleration available at the cap (rotor inertia neglected) is
+
+\begin{align}
+a_{\mathrm{cap}} &= \tau_{\mathrm{belt}} / (r \cdot  m) \nonumber \\
+a_{\mathrm{cap}} &= 0.59\,\mathrm{N{\cdot}m} / (0.00637\,\mathrm{m} \times  3\,\mathrm{kg}) \nonumber \\
+a_{\mathrm{cap}} &= 0.59 / 0.0191 \nonumber \\
+a_{\mathrm{cap}} &= 31\,\mathrm{m/s^{2}}\quad\text{(39 m/s² uncapped at 0.75 N·m)} \label{eq:a-cap}
+\end{align}
+\actionreq{Apply the Gates belt-length correction factor (the torque table must be multiplied by it) for our belt length, and confirm the wrap angle from the final idler position. Confirm whether the open long-length belting rating (Table~6 of \cite{gates_manual}) or the endless-belt rating is the correct basis for a clamped carriage belt.}
+\actionreq{Convert the 0.59 N·m cap into an ODrive current limit using the measured 42BLS torque constant (the datasheet torque constant is not yet confirmed for the donated units).}
+
+\subsection{Linear motor fleet}\label{sec:linear-motor-fleet}
+ODrive donated an assortment of 42BLS motors, with at least one 105 W unit (42BLS04). The smaller members of the family are 42BLS02 (0.38 N·m peak) and 42BLS03 (0.56 N·m peak)~\cite{altek_42bls}. A 42BLS02 cannot meet the 0.52 N·m requirement, and a 42BLS03 meets it with only 1.08× margin.
+
+\actionreq{Read the labels on the donated 42BLS motors when they arrive. If fewer than four are 42BLS04, assign the largest motors to the heaviest rods (goalie and 5-bar) and state the reduced acceleration for the others, or source additional 42BLS04s.}
+
+\section{Rotation Axis Analysis}\label{sec:rotation-axis-analysis}
+
+\subsection{Torque requirement}\label{sec:torque-requirement}
+Reaching 40 rad/s in 100 ms requires
+
+\begin{align}
+\alpha  &= \Delta \omega  / \Delta t \nonumber \\
+\alpha  &= 40\,\mathrm{rad/s} / 0.100\,\mathrm{s} \nonumber \\
+\alpha  &= 400\,\mathrm{rad/s^{2}} \label{eq:alpha}
+\end{align}
+\begin{align}
+\tau_{\mathrm{min}} &= J \cdot  \alpha  \nonumber \\
+\tau_{\mathrm{min}} &= 1.225\times 10^{-3}\,\mathrm{kg{\cdot}m^{2}} \times  400\,\mathrm{rad/s^{2}} \nonumber \\
+\tau_{\mathrm{min}} &= 0.49\,\mathrm{N{\cdot}m} \label{eq:tau-min-3}
+\end{align}
+The rod-and-men inertia of 1.225×10⁻³ kg·m² is an estimate (the value sent to motor sponsors). Team estimates ranged from 5×10⁻⁴ to 2.5×10⁻³ kg·m² depending on how the men are counted; at the upper estimate the requirement is 1.0 N·m. A 1 N·m design target therefore covers the full range.
+
+\actionreq{Measure the rod inertia (e.g. bifilar/trifilar pendulum or CAD mass properties of the measured rod and men) and update.}
+
+\subsection{Motor capability}\label{sec:motor-capability}
+From ODrive's motor characteristics for the M8325s 100KV~\cite{odrive_motors}: \ensuremath{K_{\mathrm{t}}} = 0.083 N·m/A, 40 A continuous (free air), 80 A peak for 3 s, 24 mΩ phase resistance.
+
+\begin{align}
+\tau_{\mathrm{cont}} &= K_{\mathrm{t}} \cdot  I_{\mathrm{cont}} \nonumber \\
+\tau_{\mathrm{cont}} &= 0.083\,\mathrm{N{\cdot}m/A} \times  40\,\mathrm{A} \nonumber \\
+\tau_{\mathrm{cont}} &= 3.32\,\mathrm{N{\cdot}m}\quad\text{(3.32 / 0.49 = 6.8× the requirement)} \label{eq:tau-cont-2}
+\end{align}
+\begin{align}
+\tau_{\mathrm{peak}} &= K_{\mathrm{t}} \cdot  I_{\mathrm{peak}} \nonumber \\
+\tau_{\mathrm{peak}} &= 0.083\,\mathrm{N{\cdot}m/A} \times  80\,\mathrm{A} \nonumber \\
+\tau_{\mathrm{peak}} &= 6.64\,\mathrm{N{\cdot}m} \label{eq:tau-peak}
+\end{align}
+At 24 V, the S1 can deliver the motor's full 80 A peak, since the S1's current is only derated above roughly 34–36 V~\cite{odrive_forum}. The ideal no-load speed is
+
+\begin{align}
+\omega_{\mathrm{free}} &= K_{\mathrm{v}} \cdot  V_{\mathrm{bus}} \nonumber \\
+\omega_{\mathrm{free}} &= 100\,\mathrm{rpm/V} \times  24\,\mathrm{V} \nonumber \\
+\omega_{\mathrm{free}} &= 2400\,\mathrm{rpm} \nonumber \\
+\omega_{\mathrm{free}} &= 2400 \times  2\pi  / 60 = 251\,\mathrm{rad/s}\quad\text{(251 / 40 = 6.3×)} \label{eq:omega-free}
+\end{align}
+ODrive's torque-speed model also scales the bus voltage by the drive's maximum modulation depth, typically 0.78 for the S1~\cite{odrive_motors}, giving about 0.78 × 251 = 196 rad/s (4.9×), still well above 40 rad/s. With full continuous torque the time to 40 rad/s is
+
+\begin{align}
+t &= J \cdot  \omega  / \tau  \nonumber \\
+t &= 1.225\times 10^{-3}\,\mathrm{kg{\cdot}m^{2}} \times  40\,\mathrm{rad/s} / 3.32\,\mathrm{N{\cdot}m} \nonumber \\
+t &= 0.049 / 3.32\,\mathrm{s} \nonumber \\
+t &= 15\,\mathrm{ms} \label{eq:t}
+\end{align}
+Current and copper loss at the 0.49 N·m requirement:
+
+\begin{align}
+I &= \tau  / K_{\mathrm{t}} \nonumber \\
+I &= 0.49\,\mathrm{N{\cdot}m} / 0.083\,\mathrm{N{\cdot}m/A} \nonumber \\
+I &= 5.9\,\mathrm{A} \label{eq:i}
+\end{align}
+\begin{align}
+P_{\mathrm{cu}} &= 1.5 \cdot  I^{2} \cdot  R \nonumber \\
+P_{\mathrm{cu}} &= 1.5 \times  (5.9\,\mathrm{A})^{2} \times  0.024\,\mathrm{\Omega} \nonumber \\
+P_{\mathrm{cu}} &= 1.3\,\mathrm{W} \label{eq:p-cu}
+\end{align}
+(the 3/2 factor converts phase-neutral resistance to total, per ODrive~\cite{odrive_forum}).
+
+The donated M8325s are prototypes that ODrive says may be closer to 120KV. Using \ensuremath{K_{\mathrm{t}}} ≈ 8.27 / \ensuremath{K_{\mathrm{v}}}, that gives \ensuremath{K_{\mathrm{t}}} ≈ 0.069 N·m/A (2.76 N·m continuous), still 5.6× the requirement.
+
+\actionreq{Measure \ensuremath{K_{\mathrm{v}}} / \ensuremath{K_{\mathrm{t}}} of the donated M8325s and enter it in the ODrive configuration; update the numbers above.}
+\actionreq{Add a ball-impact check. The foot tip at 40 rad/s moves at ω·\ensuremath{r_{\mathrm{foot}}} (rod-to-foot distance about 73 mm on a T-3000 per published measurements, to be measured on our table), about 2.9 m/s, versus the 3.6 m/s measured ball speed. State the expected ball speed after impact (coefficient of restitution, to be measured) and whether 40 rad/s is enough for a hard shot.}
+
+\section{Electrical and Power Design}\label{sec:electrical-and-power-design}
+
+\subsection{Peak power}\label{sec:peak-power}
+\begin{align}
+P_{\mathrm{lin}} &= F \cdot  v \nonumber \\
+P_{\mathrm{lin}} &= 81\,\mathrm{N} \times  1.5\,\mathrm{m/s} \nonumber \\
+P_{\mathrm{lin}} &= 122\,\mathrm{W}\quad\text{(per linear axis, peak)} \label{eq:p-lin}
+\end{align}
+\begin{align}
+P_{\mathrm{rot}} &= \tau  \cdot  \omega  \nonumber \\
+P_{\mathrm{rot}} &= 0.49\,\mathrm{N{\cdot}m} \times  40\,\mathrm{rad/s} \nonumber \\
+P_{\mathrm{rot}} &= 20\,\mathrm{W}\quad\text{(per rotation axis, peak)} \label{eq:p-rot}
+\end{align}
+The software drives at most two rods hard at once, which also makes the robot play more like a person:
+
+\begin{align}
+P_{\mathrm{peak}} &= 2 \times  (P_{\mathrm{lin}} + P_{\mathrm{rot}}) \nonumber \\
+P_{\mathrm{peak}} &= 2 \times  (122\,\mathrm{W} + 20\,\mathrm{W}) \nonumber \\
+P_{\mathrm{peak}} &= 284\,\mathrm{W} \mathrm{mechanical} \label{eq:p-peak}
+\end{align}
+Normal play is expected to draw under 100 W. If all eight motors stalled simultaneously the draw could approach 1000 W, so the supply's current limit and the software two-rod limit cap it.
+
+
+\subsection{Power supply}\label{sec:power-supply}
+The supply is a Mean Well LRS-350-24 (24 V, 14.6 A, 350 W)~\cite{meanwell_lrs350}, which covers the 284 W two-rod mechanical peak with 66 W to spare.
+
+\actionreq{The 66 W margin ignores motor and drive losses. At an assumed 85\% efficiency the electrical peak is 284 / 0.85 ≈ 334 W (95\% of the supply rating). Either justify the efficiency with data, rely on the two-rod limit plus ODrive bus-current limits, or move to the LRS-600-24 (25 A). Note that claiming 350 W fixes the CSA certification scope.}
+
+\subsection{Power distribution and protection}\label{sec:power-distribution-and-protection}
+The 24 V supply feeds a parallel bus to the 8 ODrive S1 drives (12–48 V input~\cite{odrive_s1}). A hardware E-stop interrupts the +24 V feed only; ground runs directly to the bus. Each S1 has a brake resistor (2 Ω, 50 W unit included with the S1) to absorb regenerated energy when a rod decelerates.
+
+\actionreq{Confirm the brake resistor decision (it was removed from the FDP diagram for clarity; the hazard form assumes one per S1). Add a regenerative energy check per stop: ½ m v² = ½ × 3 × 1.5² = 3.4 J per linear stop.}
+
+\subsection{Communication and sensors}\label{sec:communication-and-sensors}
+The control computer connects over UART to a microcontroller, which talks to the S1 drives over CAN (the S1 has CAN onboard; the MCU needs a transceiver) and reads the 8 IR sensors through its ADC.
+
+\actionreq{The microcontroller has not been selected. Choose it (ADC channels ≥ 8, CAN, UART/USB) and justify. Add wire gauges and fusing for the 24 V bus at 14.6 A.}
+
+\subsection{Electrical safety and certification}\label{sec:electrical-safety-and-certification}
+A live demonstration requires CSA approval and an MME clinic safety inspection with a power tree diagram. MESS advised that only one CSA attempt is free and a retry costs at least about \$600 CAD, so the design uses certified off-the-shelf supply and drives and keeps all custom wiring at 24 V.
+
+\actionreq{Confirm CSA status of each purchased electrical component (LRS-350-24, S1, motors).}
+
+\section{Sensing Design}\label{sec:sensing-design}
+
+\subsection{Camera field of view and resolution}\label{sec:camera-field-of-view}
+The JAI GOX-2402M-USB has a 1920 × 1200 Sony IMX392 global-shutter sensor with 3.45 µm pixels (6.6 × 4.1 mm active area) and runs up to 162 fps~\cite{jai_gox2402}. With the supplied 6 mm lens (JCH-C118-0620C) at a mounting height h above the playfield, the pinhole model gives
+
+\begin{align}
+\mathrm{FOV}_{\mathrm{w}} &= h \cdot  s_{\mathrm{w}} / f \nonumber \\
+\mathrm{FOV}_{\mathrm{w}} &= 1.15\,\mathrm{m} \times  6.6\,\mathrm{mm} / 6\,\mathrm{mm} \nonumber \\
+\mathrm{FOV}_{\mathrm{w}} &= 1.27\,\mathrm{m} \label{eq:fov-w}
+\end{align}
+\begin{align}
+\mathrm{FOV}_{\mathrm{h}} &= h \cdot  s_{\mathrm{h}} / f \nonumber \\
+\mathrm{FOV}_{\mathrm{h}} &= 1.15\,\mathrm{m} \times  4.1\,\mathrm{mm} / 6\,\mathrm{mm} \nonumber \\
+\mathrm{FOV}_{\mathrm{h}} &= 0.79\,\mathrm{m} \label{eq:fov-h}
+\end{align}
+so the 1.27 × 0.79 m field covers the 1.18 × 0.68 m playfield. The resolution on the table is
+
+\begin{align}
+\mathrm{res} &= \mathrm{FOV}_{\mathrm{w}} / N_{\mathrm{px}} \nonumber \\
+\mathrm{res} &= 1265\,\mathrm{mm} / 1920\,\mathrm{px} \nonumber \\
+\mathrm{res} &= 0.66\,\mathrm{mm/px} \nonumber \\
+\mathrm{ball} &= 35\,\mathrm{mm} / 0.66\,\mathrm{mm/px} \approx  53\,\mathrm{px} \label{eq:res}
+\end{align}
+which exceeds the 30–50 px target.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.8\linewidth,height=0.38\textheight,keepaspectratio]{figures/fov}
+\caption{Camera geometry and field of view.}
+\label{fig:fov}
+\end{figure}
+\actionreq{The 1.15 m camera height must match the frame CAD (uprights). Confirm and cite the CAD. The ball diameter is given as 35 mm here, 35–36 mm in the deck and 36 mm in the simulation; measure our ball.}
+The Cognex In-Sight 3801M has a 1440 × 1080 global-shutter sensor with 3.45 µm pixels and runs up to 125 fps at full resolution~\cite{cognex_is3800}. Over the same field it would give about 1265 / 1440 = 0.88 mm/px (about 40 px across the ball), depending on its lens.
+
+\actionreq{Record the Cognex lens focal length and compute its field of view at the same height.}
+
+\subsection{Frame rate and motion blur}\label{sec:frame-rate-and-motion}
+At 3.6 m/s the ball moves 3.6 / 162 = 22 mm per frame on the JAI and 3.6 / 125 = 29 mm on the Cognex, less than one ball diameter, so it cannot jump past a detection window between frames. To keep motion blur under one pixel, the exposure must satisfy
+
+\begin{align}
+t_{\mathrm{exp}} &\le  \mathrm{res} / v_{\mathrm{ball}} \nonumber \\
+t_{\mathrm{exp}} &\le  (0.66\,\mathrm{mm/px}) / (3600\,\mathrm{mm/s}) \nonumber \\
+t_{\mathrm{exp}} &\le  183\,\mathrm{\mu s} \label{eq:t-exp}
+\end{align}
+This short exposure is why bright, even lighting is needed. Cognex strongly recommended flooding the table with bright white light, and our first Cognex trial confused the printed dots on the playfield with the ball until edge filtering was tuned.
+
+\actionreq{Decide whether extra lighting is needed (open item from the FDP), specify it, and add the lux requirement for a ≤ 183 µs exposure.}
+
+\subsection{Rod angle sensing}\label{sec:rod-angle-sensing}
+The Cypher MAX produces 512 cycles per revolution, or 2048 counts per revolution with quadrature decoding~\cite{studica_cypher}:
+
+\begin{align}
+\Delta \theta  &= 360^{\circ} / \mathrm{CPR} \nonumber \\
+\Delta \theta  &= 360^{\circ} / 2048 \nonumber \\
+\Delta \theta  &= 0.176^{\circ} \mathrm{per} \mathrm{count}\quad\text{(< 0.5° requirement, OK)} \label{eq:deltatheta}
+\end{align}
+Its absolute PWM output is accurate only to ±1.2°~\cite{studica_cypher}, which does not meet 0.5° on its own, so the absolute output is used only to find the rod angle at power-up and the incremental output (and the S1 onboard encoder on the powered rods) is used during play.
+
+\actionreq{Confirm this use of absolute vs incremental outputs is the intended design.}
+
+\subsection{Rod linear position sensing}\label{sec:rod-linear-position-sensing}
+The linear position of each rod is read with a Sharp GP2Y0A21YK0F IR range sensor (sold by Studica as the 10–80 cm IR Range Sensor)~\cite{sharp_gp2y0a21}. Accuracy drops with distance, so the sensor is placed so the target stays in the near part of its range.
+
+\actionreq{The deck claims 0.2–0.8 mm precision over 10–20 cm. Find the source or measure it; the Sharp datasheet does not state this. Also check the sensor's measurement period (Sharp datasheet: about 38 ms per reading). At 1.5 m/s a powered rod moves about 57 mm between readings, so IR cannot close the linear position loop on its own; state that the motor encoder does this on the powered rods and IR is used for unpowered rods and absolute referencing.}
+
+\section{Software and Control Design}\label{sec:software-and-control-design}
+
+\subsection{Control architecture}\label{sec:control-architecture}
+The high-level controller (classical or RL) sets a target position and angle for each robot rod at 100 Hz. A low-level feedback controller on each ODrive drives the rod to that target. A safety layer between them enforces software travel limits, the E-stop, a watchdog, and the two-rod limit. The policy receives the ball position and velocity from the camera and rod angle and travel from the encoders and IR sensors; it acts only through the rods, like a human.
+
+
+\subsection{Simulation}\label{sec:simulation}
+The table is modelled in MuJoCo~\cite{todorov2012mujoco} with a Gymnasium interface. A single procedural table specification generates identical CPU (MuJoCo) and GPU (MJX) models, so policies trained on GPU can be validated on CPU. The model has 8 rods in the standard 1-2-5-3 lineup, a 36 mm, 25 g ball, a 0.5 ms physics step and 100 Hz control. Ball physics were calibrated after replays showed unrealistic bounce: the initial model had floor/wall bounce coefficients of 0.684/0.683, and the calibrated v2.1 model uses 0.339/0.655, which cut drawn matches from 60\% to 25\%. A 1.5 s dead-ball reserve rule follows ITSF practice. Training runs on UW ECE's Nebula server (2 × RTX A4500 Ada); the GPU simulates 1,024–2,048 tables in parallel at about 7,100–7,900 steps/s.
+
+\actionreq{Cite the ITSF rule used for the dead-ball reserve, and justify the calibrated bounce coefficients with a measurement on the real table (coefficient of restitution drop test).}
+
+\subsection{Classical controller}\label{sec:classical-controller}
+The classical controller forward-integrates the ball state (x, y, vₓ, \ensuremath{v_{\mathrm{y}}}) with wall reflections and rolling deceleration to predict when and where the ball reaches each rod, then commands primitives: defend, block lane, pass, clear, or timed kick. Easy, medium and hard presets give adjustable difficulty. It serves as the benchmark opponent, the imitation teacher, a sparring partner during self-play, and the low-level executor for macro-skill policies. An audit found that the hard controller committed 4–11 out-of-bounds faults per 20 games; removing upswing uppercuts, tightening the kick window and adding an airborne guard cut this to zero.
+
+\actionreq{The FDP lists ``4 classical levels'' while the RL review lists Easy/Medium/Hard plus Scripted. Reconcile the number of difficulty levels.}
+
+\subsection{Reinforcement-learning agent}\label{sec:reinforcement-learning-agent}
+The agent is trained with PPO~\cite{schulman2017ppo} using Stable-Baselines3~\cite{raffin2021sb3} and a GPU implementation. Velocity control was unlocked by behavioural cloning plus two rounds of DAgger~\cite{ross2011dagger} on more than 1 million classical-controller transitions ([512, 512, 256] SiLU MLP), followed by a critic warm-up and mixed self-play (60–65\% opponent pool, 35–40\% classical opponents). Reward shaping penalises last-touch out-of-bounds as a full loss and airborne balls. With unconstrained actuators the round-5 agent won 19-1-0 (95\%) against the hard classical controller and 88.8\% over 80 games.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.8\linewidth,height=0.38\textheight,keepaspectratio]{figures/rlwin}
+\caption{RL win rate against the hard classical controller over training rounds.}
+\label{fig:rlwin}
+\end{figure}
+
+\subsection{Hardware-realistic retraining}\label{sec:hardware-realistic-retraining}
+The 95\% agent was then tested zero-shot as realistic limits were added: conservative motor limits (slide ±45 N, spin ±1.5 N·m, down from ±120 N and ±10 N·m), higher ITSF-like friction, and a two-rod limit. Its win rate fell from 95\% to 85\%, 50\% and 20\% respectively. Retraining for 180 million steps under all constraints recovered a 40\% win rate (8-6-6, goals 8-6, zero own out-of-bounds) and cut rod slide travel by 17\%.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.8\linewidth,height=0.38\textheight,keepaspectratio]{figures/rlpre}
+\caption{Zero-shot win rate as hardware constraints were added.}
+\label{fig:rlpre}
+\end{figure}
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.8\linewidth,height=0.38\textheight,keepaspectratio]{figures/rlstr}
+\caption{Win rate after retraining under hardware constraints.}
+\label{fig:rlstr}
+\end{figure}
+\actionreq{Spec inconsistency: the simulation caps slide force at ±45 N and spin torque at ±1.5 N·m, while the hardware analysis needs 81 N (and allows up to the 92 N belt cap) and the M8325s gives 3.32 N·m. The sim slide inertia (0.18 kg) and spin inertia (6×10⁻⁴ kg·m²) also differ from the 3 kg and 1.225×10⁻³ kg·m² used in Sections~\ref{sec:linear-axis-analysis}–\ref{sec:rotation-axis-analysis}. Align the simulation limits with the hardware numbers or explain the deliberate conservatism.}
+
+\section{Response-Time Budget}\label{sec:response-time-budget}
+\begin{table}[htbp]
+\centering
+\caption{Estimated response-time budget (ball event to rod at target)}
+\label{tab:estimated-response-time-budget}
+\small
+\begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X@{}}
+\toprule
+\textbf{Stage} & \textbf{Estimate} & \textbf{Basis} \\
+\midrule
+Camera frame period & 6.2 ms (JAI, 162 fps) / 8.0 ms (Cognex, 125 fps) & Datasheets~\cite{jai_gox2402},~\cite{cognex_is3800} \\
+Image processing and state estimation & To be measured & – \\
+Control loop period & 10 ms & 100 Hz control \\
+Full 150 mm linear move & 156 ms & Section~\ref{sec:kinematics} \\
+Rotation 0 → 40 rad/s & 15 ms & Section~\ref{sec:motor-capability} \\
+Total excluding processing & ≈ 172 ms & Sum of linear path (rotation overlaps) \\
+\bottomrule
+\end{tabularx}
+\end{table}
+The estimate leaves about 78 ms for image processing, communication and drive latency within the 250 ms constraint. A full-stroke move is the worst case; most moves are shorter.
+
+\actionreq{Measure processing latency for both cameras and the CAN command latency, and update Table~\ref{tab:estimated-response-time-budget}.}
+
+\section{Design Verification and Proof of Concept}\label{sec:design-verification-and-proof}
+
+\subsection{Hex hub sliding test}\label{sec:hex-hub-sliding-test}
+To test whether the rotation motor could stay fixed, 3D-printed PLA hex hubs were tested sliding along a printed hex shaft while transmitting torque, at 1, 2 and 3 mm clearances (\texttt{cad/\allowbreak{}testing/\allowbreak{}hex-shaft-sliding-test}). The hubs locked up as soon as torque was applied. The fixed-motor concept was abandoned on October 15 in favour of a moving rotation motor on a belt carriage.
+
+\actionreq{Add photos of the hex-hub test and any torque or clearance measurements.}
+
+\subsection{Vision trial}\label{sec:vision-trial}
+The Cognex camera tracked the ball on the table after edge filtering stopped it from detecting the printed dots on the playfield as the ball. This showed that Cognex onboard processing is viable and can track the ball at speed. Ball coordinates were logged from recorded footage (\texttt{camera-tracking/\allowbreak{}ball\_\allowbreak{}xy.csv} in the repository).
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.8\linewidth,height=0.38\textheight,keepaspectratio]{figures/balltrack}
+\caption{Ball detections logged by the Cognex job on recorded footage (image coordinates, coloured by detection order).}
+\label{fig:balltrack}
+\end{figure}
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.8\linewidth,height=0.38\textheight,keepaspectratio]{figures/vision}
+\caption{Hex-hub sliding test and Cognex vision trial as presented at the FDP.}
+\label{fig:vision}
+\end{figure}
+\actionreq{State the frame rate and calibration (pixels to mm) of the logged track, and add a detection rate or position error figure.}
+
+\subsection{Specification compliance}\label{sec:specification-compliance}
+\begin{table}[htbp]
+\centering
+\caption{Design versus specifications}
+\label{tab:design-versus-specifications}
+\small
+\begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X@{}}
+\toprule
+\textbf{Specification} & \textbf{Target} & \textbf{Design value} & \textbf{Status} \\
+\midrule
+Ball speed handled & 3.6 m/s & > 100 fps: ball moves ≤ 36 mm per frame (22 mm at 162 fps) & Partial (camera only) \\
+Response time & < 250 ms & ≈ 172 ms + processing (Table~\ref{tab:estimated-response-time-budget}) & Pending measurement \\
+Rod rotation speed & ≥ 40 rad/s & 251 rad/s ideal, ≈196 rad/s with S1 modulation, at 24 V & Met by analysis \\
+Rotation torque & 0.49 N·m & 3.32 N·m continuous (6.8×) & Met by analysis \\
+Rod linear speed & ≥ 1.2 m/s (design 1.5) & 1.5 m/s at 2250 rpm; 2.67 m/s at rated speed & Met by analysis \\
+Rod linear acceleration & 27 m/s² & ≈31 m/s² at the belt cap (39 uncapped), 3 kg & Met by analysis \\
+Belt load & – & 81 N < 173 N; 0.52 < 0.59 N·m; 10 teeth in mesh & Met by analysis \\
+Shot repeatability & ±2 mm & Not yet measured & Pending single-rod demo \\
+Difficulty & Adjustable & Classical presets; RL 40\% vs Hard (sim, constrained) & Sim yes; real pending \\
+Camera coverage & 1.18 × 0.68 m, 30–50 px ball & 1.27 × 0.79 m, ≈53 px & Met by analysis \\
+Rod angle sensing & 0.5° & 0.176° incremental & Met by analysis \\
+Rod linear sensing & 1 mm & Unverified & Pending measurement \\
+Non-destructive retrofit & No drilling & Brackets on existing cabinet bolts & Met by design \\
+Budget & ≤ \$1,800 & \$0 spent; parts donated or loaned & On track \\
+\bottomrule
+\end{tabularx}
+\end{table}
+\actionreq{Add a test plan for each ``Pending'' row (method, equipment, pass criterion, date), e.g. ±2 mm repeatability measured from camera tracks of 20 repeated shots.}
+
+\section{Summary of Final Design and Expected Performance}\label{sec:summary-of-final-design}
+FoosBot is a bolt-on kit of four rod modules, an overhead camera frame and a 24 V drive system. Each module translates its rod at up to 1.5 m/s and about 31 m/s² (belt-limited) and spins it to 40 rad/s in about 15 ms, comfortably exceeding the measured human values. The expected response time is about 172 ms plus processing, within the 250 ms target. The camera resolves the ball at about 53 px and 22 mm of travel per frame. The limiting elements are the 6 mm belt's tooth rating, the continuous rating of the linear motor at 3 kg, and supply margin under worst-case two-rod peaks; all three are addressed by current limits and the two-rod rule, and are flagged for measurement during commissioning.

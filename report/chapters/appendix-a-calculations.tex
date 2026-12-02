@@ -1,0 +1,35 @@
+\appendix
+\chapter{Detailed Calculations}\label{app:detailed-calculations}
+\begin{table}[htbp]
+\centering
+\caption{Constants and their sources}
+\label{tab:constants-and-their-sources}
+\small
+\begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X@{}}
+\toprule
+\textbf{Symbol} & \textbf{Value} & \textbf{Source} \\
+\midrule
+\ensuremath{v_{\mathrm{ball}}} & 3.6 m/s & Measured, game video on our table \\
+v, a (linear) & 1.5 m/s design (1.2 measured), 27 m/s² & Measured, game video; design margin \\
+ω (rotation) & 40 rad/s design (37.7 measured) & Measured, game video (Eq.~\eqref{eq:omega-meas}) \\
+s (stroke) & 150 mm & Rod travel \\
+m (moving mass) & ≈ 3 kg (2 kg rod + 0.84 kg motor + carriage) & Estimate; M8325s mass from ODrive~\cite{odrive_motors} \tbd{weigh} \\
+J (rod) & 1.225×10⁻³ kg·m² & Estimate \tbd{measure} \\
+p, N (pulley) & 2 mm, 20 teeth & GT2 standard; BOM pulley~\cite{amazon_pulley} \\
+42BLS04 & 0.25 N·m rated, 0.75 N·m peak, 4000 rpm, 105 W, 96 g·cm², 0.80 kg & Altek datasheet~\cite{altek_42bls} \\
+M8325s & 100 KV, \ensuremath{K_{\mathrm{t}}} 0.083 N·m/A, 40 A cont, 80 A peak (3 s), 24 mΩ, 0.84 kg & ODrive docs~\cite{odrive_motors} \\
+Belt rating & 0.59 N·m at 2250 rpm (20T, 6 mm); \ensuremath{T_{\mathrm{a}}} = 39 lb = 173 N & Gates manual~\cite{gates_manual} \\
+Min teeth in mesh & 6 & Gates manual~\cite{gates_manual} \\
+S1 modulation depth & 0.78 & ODrive docs~\cite{odrive_motors} \\
+LRS-350-24 & 24 V, 14.6 A, 350 W & Mean Well~\cite{meanwell_lrs350} \\
+JAI GOX-2402M & 1920 × 1200, 3.45 µm, 6.6 × 4.1 mm, 162 fps & JAI~\cite{jai_gox2402} \\
+Cognex IS3801M & 1440 × 1080, 3.45 µm, 125 fps & Cognex~\cite{cognex_is3800} \\
+Cypher MAX & 2048 counts/rev (quadrature), ±1.2° absolute & Studica~\cite{studica_cypher} \\
+Sharp GP2Y0A21 & 10–80 cm & Sharp~\cite{sharp_gp2y0a21} \\
+Camera height h & 1.15 m & Frame design \tbd{confirm} \\
+\bottomrule
+\end{tabularx}
+\end{table}
+All derivations are shown in Sections~\ref{sec:derivation-of-motion-requirements}, \ref{sec:linear-axis-analysis}, \ref{sec:rotation-axis-analysis}, \ref{sec:electrical-and-power-design} and \ref{sec:sensing-design}.
+
+\actionreq{Optionally add the motor-sizing scripts in tools/ (\texttt{motor\_\allowbreak{}sizing.py}, \texttt{motor\_\allowbreak{}sizing\_\allowbreak{}linear.py}) and their output plots (geared rotation comparison: 60:1 vs 19.2:1) as figures.}

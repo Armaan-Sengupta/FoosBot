@@ -1,0 +1,134 @@
+\chapter{Introduction and Problem Formulation}\label{ch:introduction-and-problem-formulation}
+
+\section{Background and Motivation}\label{sec:background-and-motivation}
+Table football (foosball) is played competitively under International Table Soccer Federation (ITSF) rules, with eight rods (four per side) carrying the goalkeeper, defence (2-bar), midfield (5-bar) and attack (3-bar) men. At a high level the game is very fast: we measured hard shots at 3.6 m/s on our table, which crosses the 1.2 m playfield in about a third of a second.
+
+Practice at this level has four barriers. Partner access: practice depends on another player's time. Skill match: the available opponent may not match the drill being practised. Repeatability: a rally or shot cannot be reproduced exactly. Feedback: fast plays are hard to assess afterwards.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.8\linewidth,height=0.38\textheight,keepaspectratio]{figures/barriers}
+\caption{The four barriers to effective practice for competitive players (FDP slide 3).}
+\label{fig:barriers}
+\end{figure}
+Robotic foosball has been attempted before, including a 2002 UW capstone that tracked the ball with lasers, the 2018 UW FoosFighter capstone (whose table we now use), EPFL's table (rod rotation sensed with a laser time-of-flight sensor and a curved ramp), a Catania/STMicroelectronics design with an under-table camera, and designs using RC-servo linkages that proved too slow. The consistent lesson from these projects is that ball tracking and actuator speed are the hard problems. Commercial products exist for single-rod goalie training, but none provides a complete opponent.
+
+\actionreq{Add citations (URLs or papers) for each prior foosball robot named above (EPFL, Catania/ST, FoosFighter, IEEE NeuroFoosball, commercial goalie trainer). Only the FoosFighter repository (\texttt{github.com/\allowbreak{}sarimzafar/\allowbreak{}foosfighter}) is confirmed so far.}
+The project began as one of three directions considered (an under-table air-hockey robot, the OpenCAL printer, and an autonomous foosball table). Foosball was selected in September 2026. The table is a competition table loaned by Prof. James Tung (Neural Rehabilitation Engineering Lab), most likely a Tornado T-3000. Two longer-term extensions motivated the platform choice: gamified rehabilitation for patients with spinal or nervous-system injuries, and a physical ``AI gym'' for studying how learned agents behave outside simulation. Both depend on first building a competitive training robot, which is the scope of this report.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.8\linewidth,height=0.38\textheight,keepaspectratio]{figures/table}
+\caption{Full-size foosball table that FoosBot retrofits (CAD model of a competition table).}
+\label{fig:table}
+\end{figure}
+\actionreq{Confirm the table model (no logo or serial plate found yet) before stating it as fact.}
+The table's dimensions were compared against published Tornado T-3000 figures and two candidate CAD models, to decide whether an existing model could be reused.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.8\linewidth,height=0.38\textheight,keepaspectratio]{figures/tablecmp}
+\caption{Playfield and rod-position comparison of candidate table models against published Tornado T-3000 dimensions.}
+\label{fig:tablecmp}
+\end{figure}
+
+\section{Needs Assessment}\label{sec:needs-assessment}
+The training workflow we are designing for has four needs, identified in the preliminary design:
+
+\begin{itemize}
+  \item Drill choice: shooting, passing, defence, or full games.
+  \item Skill level: the challenge must be adjustable to match the player.
+  \item Historical replay: ball and rod motion should be reviewable after play, in simulation.
+  \item Accurate repetition: the same scenario must be replayable with high precision.
+\end{itemize}
+
+\section{Problem Statement}\label{sec:problem-statement}
+``Enable repeatable, challenging practice, at a professional level, without needing a second player.'' The solution must play from the robot side of an existing table, using only the rods (the same input space as a human), and it must be removable without damaging the table.
+
+
+\section{Objectives, Constraints and Criteria}\label{sec:objectives-constraints-and-criteria}
+Table~\ref{tab:engineering-specifications} lists the engineering specifications. Constraints are pass/fail; criteria are used to compare designs and judge how well the final design performs.
+
+\begin{table}[htbp]
+\centering
+\caption{Engineering specifications}
+\label{tab:engineering-specifications}
+\small
+\begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X@{}}
+\toprule
+\textbf{Type} & \textbf{Specification} & \textbf{Target} & \textbf{Basis} \\
+\midrule
+Constraint & Ball speed handled & 3.6 m/s (≈13 km/h) & Measured in play on our table (Section~\ref{sec:derivation-of-motion-requirements}) \\
+Constraint & Response time (ball event to rod motion complete) & < 250 ms & Typical human reaction time \\
+Constraint & Rod rotation speed & ≥ 40 rad/s, reached in ≤ 100 ms & 37.7 rad/s measured in play, rounded up \\
+Constraint & Rod linear speed and acceleration & ≥ 1.2 m/s measured, design 1.5 m/s at 27 m/s² & Measured in play, with margin on speed \\
+Constraint & Linear stroke & 150 mm & Rod travel on the table \\
+Constraint & Non-destructive retrofit & No drilling; mounts to existing cabinet bolts & Kit must fit an existing table \\
+Constraint & Same input space as a human & Acts only through the rods & Fair play; transferable to any table \\
+Constraint & Safe player interaction & E-stop, watchdog, at most 2 rods driven at once, guards & Players' hands are near moving rods \\
+Constraint & Budget & ≤ \$1,800 CAD & \$600 course + \$1,000 seed + \$200 Gastronomous \\
+Criterion & Shot repeatability & ±2 mm on the ball's path & Same drill every time \\
+Criterion & Difficulty & Adjustable; at the top level skilled players cannot win & Matches player ability \\
+Criterion & Rod angle sensing & Within 0.5° on every rod & Needed for replay and for state estimation \\
+Criterion & Rod linear position sensing & Within 1 mm on every rod & Needed for replay and for state estimation \\
+Criterion & Camera coverage & Full 1.18 × 0.68 m playfield, 30–50 px across the ball & Reliable detection at speed \\
+\bottomrule
+\end{tabularx}
+\end{table}
+\actionreq{The response-time constraint is ``faster than human reaction time (250 ms)''. Add a citation for the 250 ms figure, and define exactly what interval is measured (camera frame to rod at target?).}
+\actionreq{Inconsistent playfield size: the deck uses 1.18 × 0.68 m, the simulation uses 1.20 × 0.68 m, the FoosFighter code uses 1179 × 680 mm and the published T-3000 caliper figures are 1197 × 683 mm. Measure our table and use one value everywhere.}
+
+\section{Derivation of Motion Requirements from Measured Play}\label{sec:derivation-of-motion-requirements}
+The motion targets come from video of a game recorded on the POETS table. Ball speed was measured at 3.6 m/s, rod translation at 1.2 m/s with about 27 m/s² acceleration. Rod rotation was measured from the number of frames needed for a known swing:
+
+\begin{align}
+\omega_{\mathrm{meas}} &= \Delta \theta  / \Delta t \nonumber \\
+\Delta \theta  &= 108^{\circ} \times  \pi /180 = 1.885\,\mathrm{rad} \nonumber \\
+\Delta t &= 3\,\mathrm{frames} / 60\,\mathrm{fps} = 0.050\,\mathrm{s} \nonumber \\
+\omega_{\mathrm{meas}} &= 1.885\,\mathrm{rad} / 0.050\,\mathrm{s} = 37.7\,\mathrm{rad/s} \approx  360\,\mathrm{rpm} \label{eq:omega-meas}
+\end{align}
+The design targets round these up: 40 rad/s reached within 100 ms (so the rod is at shooting speed well inside the response budget), and 1.5 m/s linear (25\% above the measured 1.2 m/s) at the measured 27 m/s².
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.8\linewidth,height=0.38\textheight,keepaspectratio]{figures/measured}
+\caption{Measured human play versus the design targets.}
+\label{fig:measured}
+\end{figure}
+\actionreq{Document the measurement method for 3.6 m/s, 1.2 m/s and 27 m/s² (video frame rate, scale reference, number of samples, and who measured). Add the video frames or a plot to Appendix~\ref{app:detailed-calculations}.}
+The time available to react is short. At 3.6 m/s the ball crosses the playfield in
+
+\begin{align}
+t_{\mathrm{cross}} &= L / v_{\mathrm{ball}} \nonumber \\
+t_{\mathrm{cross}} &= 1.20\,\mathrm{m} / 3.6\,\mathrm{m/s} \nonumber \\
+t_{\mathrm{cross}} &= 0.33\,\mathrm{s} \label{eq:t-cross}
+\end{align}
+and covers the 150 mm between adjacent rods in
+
+\begin{align}
+t_{\mathrm{rod}} &= d_{\mathrm{rod}} / v_{\mathrm{ball}} \nonumber \\
+t_{\mathrm{rod}} &= 0.150\,\mathrm{m} / 3.6\,\mathrm{m/s} \nonumber \\
+t_{\mathrm{rod}} &= 42\,\mathrm{ms} \label{eq:t-rod}
+\end{align}
+The robot therefore cannot simply follow the ball; it must predict where the ball will reach each rod, which drives the predictive controller design in Section~\ref{sec:software-and-control-design}.
+
+
+\section{Patent and Prior-Art Review}\label{sec:patent-and-prior-art}
+The patent search covered ball tracking, rod actuation, and simulation-to-real training.
+
+\begin{table}[htbp]
+\centering
+\caption{Relevant patents}
+\label{tab:relevant-patents}
+\small
+\begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X@{}}
+\toprule
+\textbf{Patent / publication} & \textbf{Relevant claim} & \textbf{Implication for FoosBot} \\
+\midrule
+WO2001041884A1 & Ball tracking with multiple cameras; tracks position in 3D, manages occlusions, captures statistics & Our single overhead camera avoids the multi-camera claims, but occlusion of the ball under rods/men remains an open risk. Statistics capture overlaps with our replay feature. \\
+DE 102 12 475 B4 & Axial and rotational motion of foosball rods while moving low masses & Directly relevant to our rod module. Our design moves the rotation motor with the rod (belt carriage), and we must confirm our architecture does not fall within its claims before any commercialisation. \\
+US11941719B2 & Building connections between simulation and real data & Describes moving between simulated and real performance; relevant to our sim-to-real workflow (domain randomisation, system identification). Research use is unaffected. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+\actionreq{Patent review is graded on depth (``critically analyzes its impact on the design''). Verify the three entries (titles, assignees, claim numbers, status/expiry), add at least 2–3 more (e.g. commercial goalie-trainer products, ball-spline rod drives, camera-tracked table games), and state for each whether FoosBot infringes, designs around, or is unaffected.}
