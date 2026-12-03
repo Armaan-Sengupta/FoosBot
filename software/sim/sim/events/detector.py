@@ -136,17 +136,22 @@ class EventDetector:
             return False
         return float(post_vel[0]) > self.save_min_post_vx
 
+    def _resolve_rod_xs(
+        self,
+        controlled_rod_x: float | Sequence[float] | np.ndarray | None,
+    ) -> tuple[float, ...]:
+        if controlled_rod_x is None:
+            return self.default_rod_xs
+        if isinstance(controlled_rod_x, (int, float, np.floating, np.integer)):
+            return (float(controlled_rod_x),)
+        return tuple(float(x) for x in controlled_rod_x)
+
     def _nearest_rod_distance_x(
         self,
         ball_x: float,
         controlled_rod_x: float | Sequence[float] | np.ndarray | None,
     ) -> float:
-        if controlled_rod_x is None:
-            rod_xs = self.default_rod_xs
-        elif isinstance(controlled_rod_x, (int, float, np.floating, np.integer)):
-            rod_xs = (float(controlled_rod_x),)
-        else:
-            rod_xs = tuple(float(x) for x in controlled_rod_x)
+        rod_xs = self._resolve_rod_xs(controlled_rod_x)
         if not rod_xs:
             return 0.0
         return min(abs(ball_x - rx) for rx in rod_xs)
@@ -237,9 +242,26 @@ class EventDetector:
             self._stall_steps = 0
         ball_stalled = self._stall_steps >= self.stall_threshold_steps
 
-        mean_spin = self._mean_abs_spin_cmd(action)
-        rod_dist = self._nearest_rod_distance_x(float(pos[0]), controlled_rod_x)
-        if mean_spin > self.spin_spam_threshold and rod_dist > self.spin_spam_ball_dist:
+        rod_xs = self._resolve_rod_xs(controlled_rod_x)
+        if action is not None:
+            action_arr = np.asarray(action, dtype=np.float64).ravel()
+            spin_cmds = np.abs(action_arr[1::2]) if action_arr.size >= 2 else np.empty(0, dtype=np.float64)
+        else:
+            spin_cmds = np.empty(0, dtype=np.float64)
+
+        ball_x = float(pos[0])
+        if spin_cmds.size == len(rod_xs) and len(rod_xs) > 0:
+            is_spinning_far = any(
+                (float(sc) > self.spin_spam_threshold) and (abs(ball_x - rx) > self.spin_spam_ball_dist)
+                for sc, rx in zip(spin_cmds, rod_xs)
+            )
+        else:
+            is_spinning_far = (
+                self._mean_abs_spin_cmd(action) > self.spin_spam_threshold
+                and self._nearest_rod_distance_x(ball_x, controlled_rod_x) > self.spin_spam_ball_dist
+            )
+
+        if is_spinning_far:
             self._spin_spam_steps += 1
         else:
             self._spin_spam_steps = 0

@@ -160,6 +160,9 @@ class NumpyMLPPolicyAdapter(PolicyAdapter):
         self.pair_switch_penalty = (
             float(data["pair_switch_penalty"]) if "pair_switch_penalty" in data else 0.002
         )
+        self.inactive_rod_settle_max_cmd = (
+            float(data["inactive_rod_settle_max_cmd"]) if "inactive_rod_settle_max_cmd" in data else 0.0
+        )
 
     @staticmethod
     def _infer_n_layers(data: Any) -> int:

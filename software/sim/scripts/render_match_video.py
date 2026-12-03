@@ -70,6 +70,7 @@ def _make_env(max_active_rods: int = 0, home_adapter: NumpyMLPPolicyAdapter | No
             mode="vel_pair",
             pair_switch_cooldown_steps=int(getattr(home_adapter, "pair_switch_cooldown_steps", 10)),
             pair_switch_penalty=float(getattr(home_adapter, "pair_switch_penalty", 0.002)),
+            inactive_rod_settle_max_cmd=float(getattr(home_adapter, "inactive_rod_settle_max_cmd", 0.0)),
         )
     return base
 

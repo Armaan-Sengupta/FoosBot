@@ -592,6 +592,7 @@ class VelPairActionWrapper(gym.Wrapper):
         *,
         pair_switch_cooldown_steps: int = 10,
         pair_switch_penalty: float = 0.002,
+        inactive_rod_settle_max_cmd: float = 0.0,
     ) -> None:
         super().__init__(env)
         base = env.unwrapped
@@ -599,6 +600,19 @@ class VelPairActionWrapper(gym.Wrapper):
             raise ValueError("VelPairActionWrapper requires full-table 4-rod control (control_rod=None).")
         self.pair_switch_cooldown_steps = max(0, int(pair_switch_cooldown_steps))
         self.pair_switch_penalty = abs(float(pair_switch_penalty))
+        self.inactive_rod_settle_max_cmd = max(0.0, float(inactive_rod_settle_max_cmd))
+        self._w_spin_max = float(getattr(base, "w_spin_max", 40.0))
+        team = str(getattr(base, "agent_team", "home"))
+        self._spin_adrs: dict[int, tuple[int, int]] = {}
+        model = getattr(base, "model", None)
+        if model is not None:
+            for i, rod in enumerate(ROD_NAMES):
+                r_jid = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, f"{team}_{rod}_spin")
+                if r_jid >= 0:
+                    self._spin_adrs[i] = (
+                        int(model.jnt_qposadr[r_jid]),
+                        int(model.jnt_dofadr[r_jid]),
+                    )
 
         base_obs_space = env.observation_space
         assert isinstance(base_obs_space, spaces.Box)
@@ -659,6 +673,24 @@ class VelPairActionWrapper(gym.Wrapper):
             next_cooldown = max(self._pair_cooldown - 1, 0)
 
         masked_vel = (vel_8d * PAIR_MASKS_8[eff_pair]).astype(np.float32)
+        if self.inactive_rod_settle_max_cmd > 0.0:
+            max_cmd = self.inactive_rod_settle_max_cmd
+            base = self.env.unwrapped
+            data = getattr(base, "data", None)
+            w_spin_max = max(self._w_spin_max, 1e-6)
+            active_mask = PAIR_MASKS_4[eff_pair]
+            for i in range(len(ROD_NAMES)):
+                if active_mask[i] != 0.0:
+                    continue
+                if data is not None and i in self._spin_adrs:
+                    rq, rv = self._spin_adrs[i]
+                    spin = float(data.qpos[rq])
+                    spin_v = float(data.qvel[rv])
+                else:
+                    spin, spin_v = 0.0, 0.0
+                w_des = 8.0 * wrap_pi(-spin) - 0.08 * spin_v
+                masked_vel[2 * i] = 0.0
+                masked_vel[2 * i + 1] = float(np.clip(w_des / w_spin_max, -max_cmd, max_cmd))
         self._active_pair = eff_pair
         self._pair_cooldown = next_cooldown
         self._step_count += 1

@@ -347,6 +347,7 @@ def mlp_opponent(
     away_active_pair: jax.Array | None = None,
     away_pair_cooldown: jax.Array | None = None,
     pair_switch_cooldown_steps: int = 10,
+    inactive_rod_settle_max_cmd: float = 0.0,
 ) -> tuple[jax.Array, jax.Array, jax.Array, jax.Array, jax.Array]:
     """Run a frozen full-table policy as symmetric away opponent in self-play."""
     m_obs = mirror_obs_for_away(obs_50d)
@@ -374,7 +375,21 @@ def mlp_opponent(
             jnp.int32(max(0, int(pair_switch_cooldown_steps))),
             jnp.maximum(cd - 1, 0),
         )
-        masked_home = vel_home * PAIR_MASKS_8_JAX[eff_pair]
+        if inactive_rod_settle_max_cmd > 0.0:
+            m_rod_states = away_rod_states * jnp.array([1.0, -1.0, 1.0, -1.0], dtype=away_rod_states.dtype)
+            m_spin = m_rod_states[..., 1]
+            m_spin_v = m_rod_states[..., 3]
+            max_cmd = jnp.float32(abs(inactive_rod_settle_max_cmd))
+            settle_spin = jnp.clip(
+                (8.0 * wrap_pi_jax(-m_spin) - 0.08 * m_spin_v) / jnp.float32(max(float(w_spin_max), 1e-6)),
+                -max_cmd,
+                max_cmd,
+            )
+            settle_8d = jnp.stack([jnp.zeros_like(settle_spin), settle_spin], axis=-1).reshape(*batch_shape, 8)
+            mask_8 = PAIR_MASKS_8_JAX[eff_pair]
+            masked_home = jnp.where(mask_8 > 0.5, vel_home, settle_8d).astype(jnp.float32)
+        else:
+            masked_home = (vel_home * PAIR_MASKS_8_JAX[eff_pair]).astype(jnp.float32)
         return (
             mirror_action_from_away(masked_home),
             away_strike_phase,

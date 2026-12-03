@@ -69,6 +69,7 @@ class MJXEnvConfig:
     max_active_rods: int = 0
     pair_switch_cooldown_steps: int = 10
     pair_switch_penalty: float = 0.002
+    inactive_rod_settle_max_cmd: float = 0.0
     domain_rand: bool = False
 
     # MJX solver tuning (kept close to CPU implicitfast/pyramidal)
@@ -822,7 +823,20 @@ class MJXFoosballEnv:
                 jnp.int32(max(0, int(self.cfg.pair_switch_cooldown_steps))),
                 jnp.maximum(state.pair_cooldown - 1, 0),
             )
-            home_vel_8d = (vel_raw * PAIR_MASKS_8_JAX[eff_pair]).astype(jnp.float32)
+            if self.cfg.inactive_rod_settle_max_cmd > 0.0:
+                max_cmd = jnp.float32(abs(self.cfg.inactive_rod_settle_max_cmd))
+                h_spin = home_rod_states[:, 1]
+                h_spin_v = home_rod_states[:, 3]
+                settle_spin = jnp.clip(
+                    (8.0 * wrap_pi_jax(-h_spin) - 0.08 * h_spin_v) / jnp.float32(max(float(self.cfg.w_spin_max), 1e-6)),
+                    -max_cmd,
+                    max_cmd,
+                )
+                settle_8d = jnp.stack([jnp.zeros((4,), dtype=jnp.float32), settle_spin], axis=-1).reshape(8)
+                mask_8 = PAIR_MASKS_8_JAX[eff_pair]
+                home_vel_8d = jnp.where(mask_8 > 0.5, vel_raw, settle_8d).astype(jnp.float32)
+            else:
+                home_vel_8d = (vel_raw * PAIR_MASKS_8_JAX[eff_pair]).astype(jnp.float32)
             new_h_phase = state.home_strike_phase
             new_h_csteps = state.home_cock_steps
         else:
@@ -922,7 +936,7 @@ class MJXFoosballEnv:
         if self.cfg.dead_ball_reserve_steps > 0 and self.control_rod_idx < 0:
             speed_xy = jnp.hypot(ball_v[0], ball_v[1])
             min_dx = jnp.min(jnp.abs(ball_p[0] - self._all_rod_xs))
-            is_dead = (~home_goal) & (~away_goal) & (~oob) & (((speed_xy < 0.04) & (min_dx > 0.045)) | (speed_xy < 0.02))
+            is_dead = (~home_goal) & (~away_goal) & (~oob) & (((speed_xy < 0.05) & (min_dx > 0.045)) | (speed_xy < 0.03))
             dead_ball_steps = jnp.where(is_dead, state.dead_ball_steps + 1, 0)
             do_reserve = dead_ball_steps >= self.cfg.dead_ball_reserve_steps
 

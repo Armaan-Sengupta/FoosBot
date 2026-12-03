@@ -875,7 +875,7 @@ class FoosballEnv(gym.Env):
             speed_xy = float(np.hypot(ball_vel[0], ball_vel[1]))
             all_xs = [float(self.model.body_pos[bid][0]) for bid in self._rod_body_ids.values()]
             min_dx = min((abs(float(ball[0]) - rx) for rx in all_xs), default=0.0)
-            if (speed_xy < 0.04 and min_dx > 0.045) or speed_xy < 0.02:
+            if (speed_xy < 0.05 and min_dx > 0.045) or speed_xy < 0.03:
                 self._dead_ball_steps += 1
             else:
                 self._dead_ball_steps = 0

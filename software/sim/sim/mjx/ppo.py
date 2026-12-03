@@ -229,6 +229,7 @@ def save_policy_npz(
     clip_obs: float = 10.0,
     pair_switch_cooldown_steps: int = 10,
     pair_switch_penalty: float = 0.002,
+    inactive_rod_settle_max_cmd: float = 0.0,
 ) -> None:
     """Export actor/critic weights + normalization stats to a NumPy .npz checkpoint."""
     actor = jax.device_get(params["actor"])
@@ -244,6 +245,7 @@ def save_policy_npz(
         "action_mode": np.array(action_mode),
         "pair_switch_cooldown_steps": np.int32(pair_switch_cooldown_steps),
         "pair_switch_penalty": np.float32(pair_switch_penalty),
+        "inactive_rod_settle_max_cmd": np.float32(inactive_rod_settle_max_cmd),
     }
     for i, layer in enumerate(actor):
         payload[f"w_{i}"] = np.asarray(layer["w"], dtype=np.float32)
@@ -362,6 +364,7 @@ def _run_cpu_eval(
                 mode="vel_pair",
                 pair_switch_cooldown_steps=env_cfg.pair_switch_cooldown_steps,
                 pair_switch_penalty=env_cfg.pair_switch_penalty,
+                inactive_rod_settle_max_cmd=env_cfg.inactive_rod_settle_max_cmd,
             )
         return wrap_action_mode(base, mode=env_cfg.action_mode)
 
@@ -574,6 +577,7 @@ def train_mjx_ppo(
                 away_active_pair=state.away_active_pair,
                 away_pair_cooldown=state.away_pair_cooldown,
                 pair_switch_cooldown_steps=env_cfg.pair_switch_cooldown_steps,
+                inactive_rod_settle_max_cmd=env_cfg.inactive_rod_settle_max_cmd,
             )
 
         return jax.lax.switch(
@@ -812,6 +816,7 @@ def train_mjx_ppo(
             clip_obs=ppo_cfg.clip_obs,
             pair_switch_cooldown_steps=env_cfg.pair_switch_cooldown_steps,
             pair_switch_penalty=env_cfg.pair_switch_penalty,
+            inactive_rod_settle_max_cmd=env_cfg.inactive_rod_settle_max_cmd,
         )
         r_payload = {
             "completed_timesteps": int(completed),
@@ -995,6 +1000,7 @@ def train_mjx_ppo(
                         clip_obs=ppo_cfg.clip_obs,
                         pair_switch_cooldown_steps=env_cfg.pair_switch_cooldown_steps,
                         pair_switch_penalty=env_cfg.pair_switch_penalty,
+                        inactive_rod_settle_max_cmd=env_cfg.inactive_rod_settle_max_cmd,
                     )
                 print(
                     f"[CPU_EVAL] step={completed_steps:,} | score={eval_score:+.3f} (best={best_eval_score:+.3f}) | "
@@ -1021,6 +1027,7 @@ def train_mjx_ppo(
                 clip_obs=ppo_cfg.clip_obs,
                 pair_switch_cooldown_steps=env_cfg.pair_switch_cooldown_steps,
                 pair_switch_penalty=env_cfg.pair_switch_penalty,
+                inactive_rod_settle_max_cmd=env_cfg.inactive_rod_settle_max_cmd,
             )
     finally:
         if is_main_thread:
