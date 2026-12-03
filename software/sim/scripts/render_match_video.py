@@ -28,8 +28,10 @@ from sim.classical.controller import ClassicalFoosballPolicy
 from sim.envs.env import FoosballEnv
 from sim.envs.scripted import ScriptedAwayPolicy
 from sim.eval.adapter import CallablePolicyAdapter, NumpyMLPPolicyAdapter, _attach_away_adapter
+from sim.physics.visual_actuators import CAMERA_PRESETS, VisualActuatorScene, apply_camera_preset
 
 SIM_ROOT = Path(__file__).resolve().parent.parent
+TABLE_V2_XML = SIM_ROOT / "sim" / "mujoco_models" / "table_v2.xml"
 DEFAULT_CKPT = SIM_ROOT / "runs" / "round5_gpu1" / "r5_vel_dr_robust" / "best_policy.npz"
 DEFAULT_OUT_DIR = SIM_ROOT / "runs" / "videos"
 WIDTH = 640
@@ -75,14 +77,22 @@ def _make_env(max_active_rods: int = 0, home_adapter: NumpyMLPPolicyAdapter | No
     return base
 
 
-def _make_camera() -> mujoco.MjvCamera:
+def _make_camera(
+    model: mujoco.MjModel | None = None,
+    preset: str = "top_angled",
+    distance: float | None = None,
+    elevation: float | None = None,
+    azimuth: float | None = None,
+) -> mujoco.MjvCamera:
     cam = mujoco.MjvCamera()
-    mujoco.mjv_defaultCamera(cam)
-    cam.type = mujoco.mjtCamera.mjCAMERA_FREE
-    cam.lookat[:] = [0.0, 0.0, 0.04]
-    cam.distance = 1.42
-    cam.elevation = -48.0
-    cam.azimuth = 90.0
+    apply_camera_preset(
+        cam,
+        model,
+        preset=preset,
+        distance=distance,
+        elevation=elevation,
+        azimuth=azimuth,
+    )
     return cam
 
 
@@ -312,6 +322,11 @@ def render_episodes(
     intro_frames: int = 24,
     outro_frames: int = 48,
     save_check_frame_path: Path | None = None,
+    show_actuators: bool = True,
+    camera_preset: str = "top_angled",
+    cam_distance: float | None = None,
+    cam_elevation: float | None = None,
+    cam_azimuth: float | None = None,
 ) -> list[Image.Image]:
     """Render selected episodes into RGB PIL frames with HUD overlay."""
     env = _make_env(max_active_rods=max_active_rods, home_adapter=home_adapter)
@@ -323,8 +338,16 @@ def render_episodes(
     ball_qadr = int(base_env.model.jnt_qposadr[ball_jnt])
     ball_vadr = int(base_env.model.jnt_dofadr[ball_jnt])
 
-    renderer = mujoco.Renderer(base_env.model, height=HEIGHT, width=WIDTH)
-    cam = _make_camera()
+    vis_scene = VisualActuatorScene(TABLE_V2_XML) if show_actuators else None
+    render_model = vis_scene.model if vis_scene is not None else base_env.model
+    renderer = mujoco.Renderer(render_model, height=HEIGHT, width=WIDTH)
+    cam = _make_camera(
+        render_model,
+        preset=camera_preset,
+        distance=cam_distance,
+        elevation=cam_elevation,
+        azimuth=cam_azimuth,
+    )
     small_font, big_font = _load_fonts()
 
     frames: list[Image.Image] = []
@@ -332,13 +355,17 @@ def render_episodes(
     score_a = 0
     saved_check = False
 
+    def _render_frame() -> np.ndarray:
+        render_data = vis_scene.sync(base_env.data) if vis_scene is not None else base_env.data
+        renderer.update_scene(render_data, camera=cam)
+        return renderer.render()
+
     try:
         for idx, ep in enumerate(episodes, start=1):
             home_adapter.reset(ep.seed)
             away_adapter.reset(ep.seed)
             obs, info = env.reset(seed=ep.seed)
-            renderer.update_scene(base_env.data, camera=cam)
-            first_rgb = renderer.render()
+            first_rgb = _render_frame()
             bz0 = float(base_env.data.qpos[ball_qadr + 2]) * 1000.0
             intro_frame = _draw_hud(
                 first_rgb,
@@ -368,8 +395,7 @@ def render_episodes(
                 steps += 1
                 done = bool(terminated or truncated)
                 if steps % capture_every == 0 or done:
-                    renderer.update_scene(base_env.data, camera=cam)
-                    rgb = renderer.render()
+                    rgb = _render_frame()
                     bz_mm = float(base_env.data.qpos[ball_qadr + 2]) * 1000.0
                     bspd = float(np.linalg.norm(base_env.data.qvel[ball_vadr : ball_vadr + 3]))
                     last_rendered_frame = _draw_hud(
@@ -400,8 +426,7 @@ def render_episodes(
             score_h += int(h_win)
             score_a += int(a_win)
             banner_text, accent = _outcome_banner(outcome)
-            renderer.update_scene(base_env.data, camera=cam)
-            end_rgb = renderer.render()
+            end_rgb = _render_frame()
             bz_end = float(base_env.data.qpos[ball_qadr + 2]) * 1000.0
             spd_end = float(np.linalg.norm(base_env.data.qvel[ball_vadr : ball_vadr + 3]))
             end_frame = _draw_hud(
@@ -528,6 +553,21 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--mp4-only", action="store_true", help="Skip WebP/GIF encoding and export MP4 files only.")
     parser.add_argument("--copy-highlight", type=Path, default=None, help="Optional destination to copy highlight GIF.")
     parser.add_argument("--check-frame", type=Path, default=None, help="Optional path to save a QA PNG frame.")
+    parser.add_argument(
+        "--actuators",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="Render visual-only CAD actuators and timing belts on home rods (default: enabled).",
+    )
+    parser.add_argument(
+        "--camera-preset",
+        choices=tuple(CAMERA_PRESETS.keys()),
+        default="top_angled",
+        help="Camera framing preset (default: top_angled; use showcase to frame the actuators).",
+    )
+    parser.add_argument("--cam-distance", type=float, default=None, help="Override camera distance (meters).")
+    parser.add_argument("--cam-elevation", type=float, default=None, help="Override camera elevation (degrees).")
+    parser.add_argument("--cam-azimuth", type=float, default=None, help="Override camera azimuth (degrees).")
     return parser
 
 
@@ -583,6 +623,11 @@ def main(argv: list[str] | None = None) -> None:
         intro_frames=intro_frames,
         outro_frames=outro_frames,
         save_check_frame_path=args.check_frame,
+        show_actuators=bool(args.actuators),
+        camera_preset=args.camera_preset,
+        cam_distance=args.cam_distance,
+        cam_elevation=args.cam_elevation,
+        cam_azimuth=args.cam_azimuth,
     )
     mp4_reel_path = args.out_dir / f"{args.prefix}_{n_reel}games_3d.mp4"
     save_mp4(reel_frames, mp4_reel_path, fps=fps)
@@ -607,6 +652,11 @@ def main(argv: list[str] | None = None) -> None:
         max_active_rods=args.max_active_rods,
         intro_frames=max(4, int(round(0.4 * fps))),
         outro_frames=outro_frames,
+        show_actuators=bool(args.actuators),
+        camera_preset=args.camera_preset,
+        cam_distance=args.cam_distance,
+        cam_elevation=args.cam_elevation,
+        cam_azimuth=args.cam_azimuth,
     )
     mp4_hl_path = args.out_dir / f"{args.prefix}_win_highlight.mp4"
     save_mp4(hl_frames, mp4_hl_path, fps=fps)
