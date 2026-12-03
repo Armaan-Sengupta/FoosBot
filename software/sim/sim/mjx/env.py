@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import math
 from pathlib import Path
 from typing import Any, NamedTuple
 
@@ -107,6 +108,9 @@ class MJXEnvConfig:
     move_spin_penalty: float = 0.0
     no_contact_spin_penalty: float = 0.0
     no_contact_spin_dist: float = 0.12
+    upright_rod_penalty: float = 0.0
+    upright_rod_angle_deg: float = 65.0
+    upright_rod_anneal_end: float = 0.50
     min_shaping_scale: float = 0.05
 
     # EventDetector thresholds matching sim/events/detector.py
@@ -1071,6 +1075,19 @@ class MJXFoosballEnv:
             -jnp.float32(abs(self.cfg.pair_switch_penalty)),
             jnp.float32(0.0),
         )
+        thresh_rad = jnp.float32(math.radians(abs(self.cfg.upright_rod_angle_deg)))
+        home_spins = wrap_pi_jax(
+            home_rods_next[self.control_rod_idx, 1]
+            if self.control_rod_idx >= 0
+            else home_rods_next[:, 1]
+        )
+        upright_rod_s = jnp.sum((jnp.abs(home_spins) > thresh_rad).astype(jnp.float32)) * dt_ctrl
+        early_upright_scale = jnp.clip(
+            1.0 - ap / jnp.float32(max(float(self.cfg.upright_rod_anneal_end), 1e-6)),
+            0.0,
+            1.0,
+        )
+        r_upright = -jnp.float32(abs(self.cfg.upright_rod_penalty)) * early_upright_scale * upright_rod_s
 
         reward = (
             r_progress
@@ -1091,6 +1108,7 @@ class MJXFoosballEnv:
             + r_airborne
             + r_move
             + r_switch
+            + r_upright
         ).astype(jnp.float32)
 
         terminated = home_goal | away_goal | oob
