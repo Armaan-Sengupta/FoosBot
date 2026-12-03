@@ -16,6 +16,12 @@ from pathlib import Path
 import mujoco
 import numpy as np
 
+from sim.physics.visual_actuators import (
+    CAMERA_PRESETS,
+    VisualActuatorScene,
+    apply_camera_preset,
+)
+
 MODELS_DIR = Path(__file__).resolve().parent.parent / "sim" / "mujoco_models"
 MODEL_PATHS: dict[str, Path] = {
     "v2": MODELS_DIR / "table_v2.xml",
@@ -111,6 +117,18 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Leave the ball resting at center instead of dropping it on launch.",
     )
+    parser.add_argument(
+        "--actuators",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="Overlay 3D CAD actuators (default: enabled for v2, disabled otherwise).",
+    )
+    parser.add_argument(
+        "--camera-preset",
+        choices=tuple(CAMERA_PRESETS),
+        default=None,
+        help="Named free-camera framing preset (top_angled|showcase|actuator_closeup|broadcast).",
+    )
     return parser
 
 
@@ -125,6 +143,11 @@ def main(argv: list[str] | None = None) -> None:
     else:
         mujoco.mj_forward(model, data)
 
+    use_actuators = (args.model == "v2") if args.actuators is None else bool(args.actuators)
+    vis_scene = VisualActuatorScene(model_path) if use_actuators else None
+    display_model = vis_scene.model if vis_scene is not None else model
+    display_data = vis_scene.sync(data) if vis_scene is not None else data
+
     from mujoco import viewer as mj_viewer
 
     state = {
@@ -136,28 +159,35 @@ def main(argv: list[str] | None = None) -> None:
         handle_key(keycode, state)
 
     print(
-        f"Viewing {args.model} ({model_path.name}). "
+        f"Viewing {args.model} ({model_path.name}, actuators={'on' if use_actuators else 'off'}). "
         "Keys: [Enter] drop ball, [Esc] free camera, [[]/[]] cycle cameras, [Space] pause, [Backspace] reset."
     )
-    with mj_viewer.launch_passive(model, data, key_callback=_on_key) as viewer:
-        configure_camera(viewer.cam, model, args.camera)
-        prev_time = float(data.time)
+    with mj_viewer.launch_passive(display_model, display_data, key_callback=_on_key) as viewer:
+        if args.camera_preset is not None:
+            apply_camera_preset(viewer.cam, display_model, args.camera_preset)
+        else:
+            configure_camera(viewer.cam, display_model, args.camera)
+        prev_time = float(display_data.time)
         dt = float(model.opt.timestep)
 
         while viewer.is_running():
             step_start = time.perf_counter()
             with viewer.lock():
-                if state["drop_requested"] or float(data.time) < prev_time:
+                if state["drop_requested"] or float(display_data.time) < prev_time:
                     state["drop_requested"] = False
                     drop_ball(model, data)
+                    if vis_scene is not None:
+                        vis_scene.sync(data)
 
                 if not state["paused"]:
                     # Advance roughly one display frame (~16 ms) per sync cycle.
                     steps = max(1, int(round(1.0 / (60.0 * dt))))
                     for _ in range(steps):
                         mujoco.mj_step(model, data)
+                    if vis_scene is not None:
+                        vis_scene.sync(data)
 
-                prev_time = float(data.time)
+                prev_time = float(display_data.time)
             viewer.sync()
 
             elapsed = time.perf_counter() - step_start
