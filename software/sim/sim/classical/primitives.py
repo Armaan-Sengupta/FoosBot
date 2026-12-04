@@ -248,6 +248,7 @@ def timed_kick(
     restitution: float = 0.65,
     max_bounces: int = 4,
     ball_z: float = 0.018,
+    allow_back_unstick: bool = False,
 ) -> tuple[float, float]:
     """Align behind the ball, cock figure back on approach, and whip forward in strike zone.
 
@@ -260,6 +261,8 @@ def timed_kick(
     rel_vx = float(ball_vx) * dir_sign
     rel_spin = _wrap_pi(float(rod_spin)) * dir_sign
     foot_rx = _foot_rel_x(rel_spin)
+    speed_xy = math.hypot(float(ball_vx), float(ball_vy))
+    is_slow = (speed_xy < 0.12) and (float(ball_z) <= 0.035)
 
     figs = np.asarray(figure_ys, dtype=np.float64).reshape(-1)
     if figs.size == 0:
@@ -325,6 +328,26 @@ def timed_kick(
         return _sanitize_cmd(slide_cmd, spin_cmd)
 
     # 1. Ball is behind the rod: never back-kick into own half!
+    #    Non-GK rods may gently nudge a dead ball trapped right behind the rod back into play.
+    if allow_back_unstick and is_slow and speed_xy < 0.08 and -0.060 <= rel_x < -0.025:
+        offset_y = 0.012 if float(ball_y) < 0.0 else -0.012
+        unstick_y = float(np.clip(float(ball_y) + offset_y, -y_bound, y_bound))
+        slide_cmd, _ = track_y(
+            unstick_y,
+            rod_slide,
+            figs,
+            slide_limit,
+            rod_slide_vel=rod_slide_vel,
+            kp=kp,
+            kd=kd,
+        )
+        spin_cmd = (
+            _hold_spin(0.95, rod_spin, rod_spin_vel, dir_sign, max_cmd=0.45)
+            if rel_spin < 0.85
+            else -dir_sign * 0.35
+        )
+        return _sanitize_cmd(slide_cmd, spin_cmd)
+
     if rel_x < -0.03:
         if rel_x > -0.10 and rel_vx > 0.05:
             # Ball is rolling forward from behind; lift clear over top so it enters strike zone.
@@ -336,10 +359,26 @@ def timed_kick(
         spin_cmd = _hold_spin(0.55, rod_spin, rod_spin_vel, dir_sign, max_cmd=0.6)
         return _sanitize_cmd(slide_cmd, spin_cmd)
 
-    # 2. Strike x-window: [-0.03, +0.06] relative to rod along kick direction.
-    if -0.03 <= rel_x <= 0.06:
+    # 2. Strike x-window: [-0.03, +0.06] (extended to +0.062 for slow balls) along kick direction.
+    if -0.03 <= rel_x <= (0.062 if is_slow else 0.06):
         # If foot is currently swung ahead of the ball, dodge cleanly or arrest follow-through without uppercutting.
         if rel_spin < -0.06 or (foot_rx > rel_x + 0.008 and lat_err < 0.045):
+            if is_slow:
+                dodge_y = float(np.clip(float(ball_y) + (0.048 if ball_y <= 0.0 else -0.048), -y_bound, y_bound))
+                slide_cmd, _ = track_y(
+                    dodge_y,
+                    rod_slide,
+                    figs,
+                    slide_limit,
+                    rod_slide_vel=rod_slide_vel,
+                    kp=kp,
+                    kd=kd,
+                )
+                if lat_err < 0.036:
+                    spin_cmd = _hold_spin(-0.15, rod_spin, rod_spin_vel, dir_sign, max_cmd=0.25)
+                else:
+                    spin_cmd = _hold_spin(0.72, rod_spin, rod_spin_vel, dir_sign, max_cmd=0.80)
+                return _sanitize_cmd(slide_cmd, spin_cmd)
             if foot_rx > rel_x + 0.008 and lat_err < 0.045:
                 if lat_err < 0.038:
                     dodge_y = float(ball_y) + (0.045 if ball_y < 0.0 else -0.045)
@@ -361,6 +400,9 @@ def timed_kick(
         strike_lat_tol = _BALL_RADIUS + _FOOT_HALF_Y + 0.002  # 0.030 m
         if rel_x <= 0.045 and lat_err <= strike_lat_tol and foot_rx <= rel_x + 0.006:
             return _sanitize_cmd(slide_cmd, -dir_sign * pwr)
+        if is_slow and rel_x <= 0.062 and lat_err <= 0.036 and foot_rx <= rel_x + 0.012:
+            poke_pwr = min(pwr, 0.55) if rel_x > 0.045 else pwr
+            return _sanitize_cmd(slide_cmd, -dir_sign * poke_pwr)
 
         # Still sliding into lateral alignment: hold cocked behind ball.
         cock_angle = 0.72 if rel_x < 0.015 else 0.55

@@ -148,6 +148,8 @@ class FoosballEnv(gym.Env):
         frame_skip: int = 20,
         max_episode_steps: int = 3000,
         dead_ball_reserve_steps: int = 150,
+        dead_ball_unreachable_steps: int | None = None,
+        dead_ball_reachable_steps: int | None = None,
         oob_fault_loss: bool = True,
         task: str = "B",
         constraint: str = "none",
@@ -179,6 +181,12 @@ class FoosballEnv(gym.Env):
         self.frame_skip = frame_skip
         self.max_episode_steps = max_episode_steps
         self.dead_ball_reserve_steps = max(0, int(dead_ball_reserve_steps))
+        self.dead_ball_unreachable_steps = (
+            max(0, int(dead_ball_unreachable_steps)) if dead_ball_unreachable_steps is not None else 50
+        )
+        self.dead_ball_reachable_steps = (
+            max(0, int(dead_ball_reachable_steps)) if dead_ball_reachable_steps is not None else 200
+        )
         self.max_active_rods = max(0, int(max_active_rods))
         self.move_slide_penalty = float(move_slide_penalty)
         self.move_spin_penalty = float(move_spin_penalty)
@@ -359,6 +367,23 @@ class FoosballEnv(gym.Env):
             for rod in ROD_NAMES
             if ("home", rod) in self._rod_body_ids
         ]
+        self._team_reach_rods: dict[str, list[tuple[float, np.ndarray, float, float]]] = {
+            "home": [],
+            "away": [],
+        }
+        for team in ("home", "away"):
+            for rod in ROD_NAMES:
+                if (team, rod) not in self._rod_body_ids:
+                    continue
+                rod_x = float(self.model.body_pos[self._rod_body_ids[(team, rod)]][0])
+                fig_ys = self._figure_ys(team, rod)
+                sj_name = f"{team}_{rod}_slide"
+                if sj_name in self._joint_ids:
+                    lo, hi = self.model.jnt_range[self._joint_ids[sj_name]]
+                    slide_lo, slide_hi = float(lo), float(hi)
+                else:
+                    slide_lo, slide_hi = 0.0, 0.0
+                self._team_reach_rods[team].append((rod_x, fig_ys, slide_lo, slide_hi))
         self.event_detector = EventDetector(
             away_goal_x=float(half[0]),
             home_goal_x=-float(half[0]),
@@ -370,6 +395,7 @@ class FoosballEnv(gym.Env):
         self._ep_touch_count = 0
         self._dead_ball_steps = 0
         self._ep_dead_reserves = 0
+        self._ep_home_stall_faults = 0
         self._ep_slide_m = 0.0
         self._ep_spin_rad = 0.0
         self._viewer = None
@@ -632,6 +658,19 @@ class FoosballEnv(gym.Env):
     def _rod_x(self, team: str, rod: str) -> float:
         return float(self.model.body_pos[self._rod_body_ids[(team, rod)]][0])
 
+    def _is_ball_reachable(self, ball_pos: np.ndarray, team: str) -> bool:
+        """Return whether ``team`` can geometrically reach ``ball_pos`` with any rod."""
+        if float(ball_pos[2]) > 0.055:
+            return False
+        bx = float(ball_pos[0])
+        by = float(ball_pos[1])
+        for rod_x, fig_ys, slide_lo, slide_hi in self._team_reach_rods.get(team, ()):
+            if abs(bx - rod_x) <= 0.060:
+                reach_ys = fig_ys + np.clip(by - fig_ys, slide_lo, slide_hi)
+                if float(np.min(np.abs(by - reach_ys))) <= 0.024:
+                    return True
+        return False
+
     def _lane_room(self, rod_x: float, travel_sign: float, clearance: float) -> float:
         """Open distance on the side the ball travels from, short of the next rod."""
         xs = sorted(float(self.model.body_pos[bid][0]) for bid in self._rod_body_ids.values())
@@ -665,7 +704,9 @@ class FoosballEnv(gym.Env):
         # Stay between the two 3-rod lines (x = +/-0.09) so the ball does not spawn inside a figure.
         ball_xy = self.np_random.uniform(low=[-0.04, -0.10], high=[0.04, 0.10])
         ball_v = np.zeros(6)
-        ball_v[:2] = self.np_random.uniform(-0.3, 0.3, size=2)
+        vx_sign = float(self.np_random.choice(np.array([-1.0, 1.0])))
+        ball_v[0] = vx_sign * float(self.np_random.uniform(0.18, 0.38))
+        ball_v[1] = float(self.np_random.uniform(-0.35, 0.35))
         for name, jid in self._joint_ids.items():
             if not name.endswith("_slide"):
                 continue
@@ -804,6 +845,7 @@ class FoosballEnv(gym.Env):
         self._ep_touch_count = 0
         self._dead_ball_steps = 0
         self._ep_dead_reserves = 0
+        self._ep_home_stall_faults = 0
         self._ep_slide_m = 0.0
         self._ep_spin_rad = 0.0
         self.constraint_tracker.reset()
@@ -865,6 +907,7 @@ class FoosballEnv(gym.Env):
         away_goal = self._in_goal(ball, self._goal_away_pos, self._goal_away_size)
         oob = self._oob(ball)
 
+        home_stall_fault = False
         if (
             self.dead_ball_reserve_steps > 0
             and self.control_rod is None
@@ -873,13 +916,19 @@ class FoosballEnv(gym.Env):
             and not oob
         ):
             speed_xy = float(np.hypot(ball_vel[0], ball_vel[1]))
-            all_xs = [float(self.model.body_pos[bid][0]) for bid in self._rod_body_ids.values()]
-            min_dx = min((abs(float(ball[0]) - rx) for rx in all_xs), default=0.0)
-            if (speed_xy < 0.05 and min_dx > 0.045) or speed_xy < 0.03:
+            home_reach = self._is_ball_reachable(ball, "home")
+            away_reach = False if self.model_variant == "single_rod" else self._is_ball_reachable(ball, "away")
+            any_reach = home_reach or away_reach
+            is_dead = (speed_xy < 0.035) if any_reach else (speed_xy < 0.05)
+            reserve_limit = self.dead_ball_reachable_steps if any_reach else self.dead_ball_unreachable_steps
+            if is_dead:
                 self._dead_ball_steps += 1
             else:
                 self._dead_ball_steps = 0
-            if self._dead_ball_steps >= self.dead_ball_reserve_steps:
+            if reserve_limit > 0 and self._dead_ball_steps >= reserve_limit:
+                home_stall_fault = bool(home_reach)
+                if home_stall_fault:
+                    self._ep_home_stall_faults += 1
                 side = float(self.np_random.choice(np.array([-1.0, 1.0]))) if self.np_random is not None else 1.0
                 rx = self._uniform(-0.03, 0.03) if self.np_random is not None else 0.0
                 rvx = self._uniform(-0.15, 0.15) if self.np_random is not None else 0.0
@@ -966,6 +1015,8 @@ class FoosballEnv(gym.Env):
             "touched": float(self._ep_touch_count > 0),
             "touch_count": float(self._ep_touch_count),
             "dead_ball_reserves": float(self._ep_dead_reserves),
+            "home_reachable_stall_fault": float(home_stall_fault),
+            "home_stall_faults": float(self._ep_home_stall_faults),
             "ep_slide_m": float(self._ep_slide_m),
             "ep_spin_rad": float(self._ep_spin_rad),
             "anneal_scale": float(anneal_scale),

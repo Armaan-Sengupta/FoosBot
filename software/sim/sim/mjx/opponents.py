@@ -216,9 +216,15 @@ def classical_lite_opponent(
         # Should lift out of way if ball is coming fast from behind?
         should_lift = use_lift_eff & (r_idx >= 1) & (rel_x < -0.06) & (bvx > (0.35 + 0.08 * r_idx)) & (bz <= 0.045)
 
+        ball_speed_xy = jnp.hypot(bvx, bvy)
+        is_slow = (ball_speed_xy < 0.12) & (bz <= 0.035)
+        slow_dead = (ball_speed_xy < 0.08) & (bz <= 0.035)
+
         # Strike / approach zone
-        in_strike_win = (rel_x >= -0.03) & (rel_x <= strike_win_hi)
-        approaching_front = (rel_x > strike_win_hi) & (rel_x <= 0.20)
+        strike_win_eff = jnp.where(is_slow, jnp.maximum(strike_win_hi, 0.062), strike_win_hi)
+        in_strike_win = (rel_x >= -0.03) & (rel_x <= strike_win_eff)
+        approaching_front = (rel_x > strike_win_eff) & (rel_x <= 0.20)
+        foot_ahead = sp < -0.06
 
         # GK/DEF overlap coverage in defensive third for hard tier
         if r_idx == 1 and diff == "hard":
@@ -242,6 +248,16 @@ def classical_lite_opponent(
             dodge_y = by + jnp.where(by <= 0.0, 0.05, -0.05)
             desired_y = jnp.where(rel_x < -0.025, dodge_y, desired_y)
 
+        dodge_slow_y = jnp.clip(by + jnp.where(by <= 0.0, 0.048, -0.048), -0.322, 0.322)
+        desired_y = jnp.where(is_slow & in_strike_win & foot_ahead, dodge_slow_y, desired_y)
+
+        if r_idx >= 1:
+            back_unstick = slow_dead & (rel_x >= -0.060) & (rel_x < -0.025)
+            unstick_y = jnp.clip(by + jnp.where(by < 0.0, 0.012, -0.012), -0.322, 0.322)
+            desired_y = jnp.where(back_unstick, unstick_y, desired_y)
+        else:
+            back_unstick = jnp.zeros_like(is_slow)
+
         target_s = _best_slide_for_y_jax(r_idx, desired_y, s)
         s_cmd = jnp.clip(kp * (target_s - s) - kd * sv, -1.0, 1.0)
 
@@ -249,11 +265,23 @@ def classical_lite_opponent(
         rod_power = jnp.minimum(power_eff, 0.54) if (diff == "hard" and r_idx <= 1) else power_eff
         low_bounce = (bz > 0.032) & (bz <= 0.055)
         high_air = bz > 0.055
-        foot_ahead = (sp < -0.06)
         lat_cap = 0.042 if diff == "hard" else 0.035
-        whip_ready = in_strike_win & (lat_err <= lat_cap) & (~foot_ahead) & (bz <= 0.032)
+        normal_whip = (rel_x >= -0.03) & (rel_x <= strike_win_hi) & (lat_err <= lat_cap) & (~foot_ahead) & (bz <= 0.032)
+        slow_whip = in_strike_win & is_slow & (rel_x <= 0.062) & (lat_err <= 0.036) & (sp >= -0.06) & (bz <= 0.032)
+        whip_ready = normal_whip | slow_whip
+        whip_power = jnp.where(is_slow & (rel_x > 0.045), jnp.minimum(rod_power, 0.55), rod_power)
         follow_through_arrest = in_strike_win & foot_ahead
         arrest_cmd = _hold_spin_jax(-0.22, sp, wv, max_cmd=0.35)
+        follow_cmd = jnp.where(
+            is_slow,
+            jnp.where(
+                lat_err < 0.036,
+                _hold_spin_jax(-0.15, sp, wv, max_cmd=0.25),
+                _hold_spin_jax(0.72, sp, wv, max_cmd=0.80),
+            ),
+            arrest_cmd,
+        )
+        unstick_spin = jnp.where(sp < 0.85, _hold_spin_jax(0.95, sp, wv, max_cmd=0.45), -0.35)
         cock_cmd = _hold_spin_jax(jnp.where(in_strike_win, 0.65, 0.55), sp, wv, max_cmd=0.85)
         defend_spin_cmd = _hold_spin_jax(0.22, sp, wv, max_cmd=0.45)
         lift_target = jnp.where(sp <= 0.1, -0.5 * jnp.pi, 0.5 * jnp.pi)
@@ -263,15 +291,19 @@ def classical_lite_opponent(
             should_lift,
             lift_cmd,
             jnp.where(
-                rel_x < -0.03,
-                jnp.where((rel_x > -0.10) & (bvx > 0.05), lift_cmd, _hold_spin_jax(0.55, sp, wv, 0.6)),
+                back_unstick,
+                unstick_spin,
                 jnp.where(
-                    whip_ready,
-                    -rod_power,
+                    rel_x < -0.03,
+                    jnp.where((rel_x > -0.10) & (bvx > 0.05), lift_cmd, _hold_spin_jax(0.55, sp, wv, 0.6)),
                     jnp.where(
-                        follow_through_arrest,
-                        arrest_cmd,
-                        jnp.where(in_strike_win | approaching_front, cock_cmd, defend_spin_cmd),
+                        whip_ready,
+                        -whip_power,
+                        jnp.where(
+                            follow_through_arrest,
+                            follow_cmd,
+                            jnp.where(in_strike_win | approaching_front, cock_cmd, defend_spin_cmd),
+                        ),
                     ),
                 ),
             ),
@@ -297,7 +329,12 @@ def classical_lite_opponent(
         def_bonus = jnp.where(incoming_threat, def_bonus_vec, 0.0)
         cmd_mag = jnp.hypot(vel_4x2[..., 0], vel_4x2[..., 1])
         tie_eps = jnp.array([4e-6, 3e-6, 2e-6, 1e-6], dtype=jnp.float32)
-        scores = -dist_eff + def_bonus + 0.02 * jnp.minimum(cmd_mag, 1.0) + tie_eps
+        unstick_bonus = jnp.where(
+            slow_dead[..., None] & (jnp.abs(bx[..., None] - _ROD_XS) <= 0.062),
+            0.15,
+            0.0,
+        )
+        scores = -dist_eff + def_bonus + unstick_bonus + 0.02 * jnp.minimum(cmd_mag, 1.0) + tie_eps
         if aggression is not None:
             aggr_vec = jnp.array([-0.50, -0.25, 0.50, 0.50], dtype=jnp.float32)
             scores = scores + aggression[..., None] * aggr_vec

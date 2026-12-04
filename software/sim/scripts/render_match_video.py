@@ -61,7 +61,8 @@ def _make_env(max_active_rods: int = 0, home_adapter: NumpyMLPPolicyAdapter | No
         reset_mode="random",
         away_policy="scripted",
         max_episode_steps=4000,
-        dead_ball_reserve_steps=150,
+        dead_ball_unreachable_steps=50,
+        dead_ball_reachable_steps=200,
         oob_fault_loss=True,
         max_active_rods=0 if is_vp else max_active_rods,
     )

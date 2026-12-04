@@ -64,6 +64,8 @@ class MJXEnvConfig:
     frame_skip: int = 20
     max_episode_steps: int = 3000
     dead_ball_reserve_steps: int = 150
+    dead_ball_unreachable_steps: int = 50
+    dead_ball_reachable_steps: int = 200
     v_slide_max: float = 1.5
     w_spin_max: float = 40.0
     max_active_rods: int = 0
@@ -101,6 +103,8 @@ class MJXEnvConfig:
     oob_penalty: float = 0.25
     timeout_penalty: float = 0.50
     stall_penalty: float = 0.005
+    reachable_stall_fault_penalty: float = 0.0
+    stall_penalty_reachable_only: bool = True
     spin_spam_penalty: float = 0.002
     own_goal_penalty: float = 0.30
     oob_extra_penalty: float = 0.0
@@ -402,6 +406,7 @@ class MJXFoosballEnv:
         away_valid = []
         home_slide_lims = []
         home_rod_xs = []
+        away_rod_xs = []
 
         for idx, rod in enumerate(ROD_NAMES):
             # Home
@@ -436,6 +441,7 @@ class MJXFoosballEnv:
             arj = mujoco.mj_name2id(mj_model, mujoco.mjtObj.mjOBJ_JOINT, f"away_{rod}_spin")
             asa = mujoco.mj_name2id(mj_model, mujoco.mjtObj.mjOBJ_ACTUATOR, f"away_{rod}_slide_act")
             ara = mujoco.mj_name2id(mj_model, mujoco.mjtObj.mjOBJ_ACTUATOR, f"away_{rod}_spin_act")
+            abid = mujoco.mj_name2id(mj_model, mujoco.mjtObj.mjOBJ_BODY, f"away_{rod}_rod")
             if asj >= 0 and arj >= 0:
                 away_sq.append(int(mj_model.jnt_qposadr[asj]))
                 away_rq.append(int(mj_model.jnt_qposadr[arj]))
@@ -444,6 +450,7 @@ class MJXFoosballEnv:
                 away_sact.append(int(asa))
                 away_ract.append(int(ara))
                 away_valid.append(True)
+                away_rod_xs.append(float(mj_model.body_pos[abid][0]))
             else:
                 away_sq.append(0)
                 away_rq.append(0)
@@ -452,6 +459,7 @@ class MJXFoosballEnv:
                 away_sact.append(0)
                 away_ract.append(0)
                 away_valid.append(False)
+                away_rod_xs.append(float(-DEFAULT_ROD_XS_ARR[idx]))
 
         self._home_sq = jnp.asarray(home_sq, dtype=jnp.int32)
         self._home_rq = jnp.asarray(home_rq, dtype=jnp.int32)
@@ -462,6 +470,7 @@ class MJXFoosballEnv:
         self._home_valid = jnp.asarray(home_valid, dtype=bool)
         self._home_slide_lims = jnp.asarray(home_slide_lims, dtype=jnp.float32)
         self._home_rod_xs = jnp.asarray(home_rod_xs, dtype=jnp.float32)
+        self._away_rod_xs = jnp.asarray(away_rod_xs, dtype=jnp.float32)
         all_rod_xs_list: list[float] = []
         for team in ("home", "away"):
             for rod in ROD_NAMES:
@@ -509,6 +518,26 @@ class MJXFoosballEnv:
         self._fig_ys_pad = jnp.asarray(DEFAULT_FIGURE_YS_PAD, dtype=jnp.float32)
         self._fig_valid = jnp.asarray(DEFAULT_FIGURE_VALID, dtype=bool)
         self._fig_counts = jnp.asarray(DEFAULT_FIGURE_COUNTS, dtype=jnp.int32)
+
+    def _is_ball_reachable_jax(
+        self,
+        ball_p: jax.Array,
+        rod_xs: jax.Array,
+        rod_mask: jax.Array | None = None,
+    ) -> jax.Array:
+        """Return scalar bool indicating whether any masked rod can reach ``ball_p``."""
+        in_z = ball_p[2] <= 0.055
+        in_x = jnp.abs(ball_p[0] - rod_xs) <= 0.060
+        clipped_y = self._fig_ys_pad + jnp.clip(
+            ball_p[1] - self._fig_ys_pad,
+            self._home_slide_lims[:, 0:1],
+            self._home_slide_lims[:, 1:2],
+        )
+        in_y = jnp.min(jnp.where(self._fig_valid, jnp.abs(ball_p[1] - clipped_y), 1e9), axis=1) <= 0.024
+        rod_reach = in_x & in_y
+        if rod_mask is not None:
+            rod_reach = rod_reach & rod_mask
+        return in_z & jnp.any(rod_reach)
 
     def _read_rod_states(self, data: mjx.Data, team: str) -> jax.Array:
         """Return (4, 4) float32: [slide, wrapped_spin, slide_v, spin_v]."""
@@ -664,8 +693,10 @@ class MJXFoosballEnv:
         # Default: random center spawn
         ball_x = jax.random.uniform(k1, (), minval=-0.04, maxval=0.04)
         ball_y = jax.random.uniform(k2, (), minval=-0.10, maxval=0.10)
-        vx = jax.random.uniform(k3, (), minval=-0.3, maxval=0.3)
-        vy = jax.random.uniform(k4, (), minval=-0.3, maxval=0.3)
+        k3s, k3m = jax.random.split(k3, 2)
+        vx_sign = jnp.where(jax.random.uniform(k3s, ()) < 0.5, -1.0, 1.0)
+        vx = vx_sign * jax.random.uniform(k3m, (), minval=0.18, maxval=0.38)
+        vy = jax.random.uniform(k4, (), minval=-0.35, maxval=0.35)
         slide_jitter = jax.random.uniform(k5, (n_slides,), minval=-1.0, maxval=1.0) * self._all_slide_spans
         ball_v = jnp.array([vx, vy, 0.0, 0.0, 0.0, 0.0], dtype=jnp.float32)
         return jnp.array([ball_x, ball_y], dtype=jnp.float32), ball_v, slide_jitter
@@ -931,14 +962,36 @@ class MJXFoosballEnv:
             | (ball_p[2] > 0.35)
         )
 
-        # ITSF dead-ball auto-reserve when stranded in unreachable gaps
+        # ITSF dead-ball auto-reserve when stranded in unreachable gaps or stalled in reach
         k_res, k_reset, k_obs, k_next = jax.random.split(state.rng, 4)
+        home_mask = (
+            (jnp.arange(4) == self.control_rod_idx)
+            if self.control_rod_idx >= 0
+            else self._home_valid
+        )
+        home_reach = self._is_ball_reachable_jax(ball_p, self._home_rod_xs, rod_mask=home_mask)
+        if self.cfg.model_variant == "single_rod":
+            away_reach = jnp.bool_(False)
+        else:
+            away_reach = self._is_ball_reachable_jax(ball_p, self._away_rod_xs, rod_mask=self._away_valid)
+        any_reach = home_reach | away_reach
+
         if self.cfg.dead_ball_reserve_steps > 0 and self.control_rod_idx < 0:
             speed_xy = jnp.hypot(ball_v[0], ball_v[1])
-            min_dx = jnp.min(jnp.abs(ball_p[0] - self._all_rod_xs))
-            is_dead = (~home_goal) & (~away_goal) & (~oob) & (((speed_xy < 0.05) & (min_dx > 0.045)) | (speed_xy < 0.03))
+            limit = jnp.where(
+                any_reach,
+                jnp.int32(self.cfg.dead_ball_reachable_steps),
+                jnp.int32(self.cfg.dead_ball_unreachable_steps),
+            )
+            is_dead = (
+                (~home_goal)
+                & (~away_goal)
+                & (~oob)
+                & jnp.where(any_reach, speed_xy < 0.035, speed_xy < 0.05)
+            )
             dead_ball_steps = jnp.where(is_dead, state.dead_ball_steps + 1, 0)
-            do_reserve = dead_ball_steps >= self.cfg.dead_ball_reserve_steps
+            do_reserve = (limit > 0) & (dead_ball_steps >= limit)
+            home_stall_fault = do_reserve & home_reach
 
             def _do_reserve(d: mjx.Data) -> mjx.Data:
                 k1, k2, k3, k4 = jax.random.split(k_res, 4)
@@ -963,6 +1016,7 @@ class MJXFoosballEnv:
             ball_v = data_next.qvel[self._ball_vadr : self._ball_vadr + 3]
         else:
             dead_ball_steps = jnp.int32(0)
+            home_stall_fault = jnp.bool_(False)
 
         is_timeout = (step_count >= self.cfg.max_episode_steps) & (~home_goal) & (~away_goal) & (~oob)
 
@@ -1055,7 +1109,13 @@ class MJXFoosballEnv:
         else:
             r_oob = jnp.where(oob, -abs(self.cfg.oob_penalty), 0.0)
         r_timeout = jnp.where(is_timeout, -abs(self.cfg.timeout_penalty), 0.0)
-        r_stall = jnp.where(ball_stalled, -abs(self.cfg.stall_penalty), 0.0)
+        stall_cond = (ball_stalled & home_reach) if self.cfg.stall_penalty_reachable_only else ball_stalled
+        r_stall = jnp.where(stall_cond, -abs(self.cfg.stall_penalty), 0.0)
+        r_stall_fault = jnp.where(
+            home_stall_fault,
+            -jnp.float32(abs(self.cfg.reachable_stall_fault_penalty)),
+            jnp.float32(0.0),
+        )
         r_spam = jnp.where(spin_spam, -abs(self.cfg.spin_spam_penalty), 0.0)
         r_own = jnp.where(own_goal, -abs(self.cfg.own_goal_penalty), 0.0)
         r_airborne = jnp.where(
@@ -1117,6 +1177,7 @@ class MJXFoosballEnv:
             + r_oob
             + r_timeout
             + r_stall
+            + r_stall_fault
             + r_spam
             + r_own
             + r_airborne
@@ -1210,5 +1271,6 @@ class MJXFoosballEnv:
             "ep_slide_m": state.ep_slide_m + delta_slide,
             "ep_spin_rad": state.ep_spin_rad + delta_spin,
             "ep_pair_switches": ep_pair_switches.astype(jnp.float32),
+            "home_reachable_stall_fault": home_stall_fault.astype(jnp.float32),
         }
         return next_state, next_obs, reward, done, metrics

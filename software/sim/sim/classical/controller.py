@@ -295,6 +295,8 @@ class ClassicalFoosballPolicy:
         kp = prof.kp_slide_phys / self.v_slide_max
         kd = prof.kd_slide_phys / self.v_slide_max
         clear_power = min(prof.power, 0.54)
+        speed_xy = math.hypot(bvx, bvy)
+        slow_dead = (speed_xy < 0.08) and (bz <= 0.035)
 
         opp_gk_slide = opp_rods[0][0]
         opp_def_slide = opp_rods[1][0]
@@ -365,14 +367,17 @@ class ClassicalFoosballPolicy:
             s_cmd, _ = track_y(0.0, def_slide, def_figs, def_lim, rod_slide_vel=def_sv, kp=0.5 * kp, kd=kd)
             _, w_cmd = lift_out_of_way(def_spin, rod_spin_vel=def_wv)
             def_mode = "lift_clear"
-        elif -0.025 <= (bx - def_x) <= 0.065 and def_lat <= 0.045:
+        elif (
+            (-0.025 <= (bx - def_x) <= 0.065 and def_lat <= 0.045)
+            or (slow_dead and -0.060 <= (bx - def_x) <= 0.062)
+        ):
             clear_aim = (0.006 if by >= 0.0 else -0.006) if prof.corner_aim else 0.0
             s_cmd, w_cmd = timed_kick(
                 bx, by, bvx, bvy, def_x, def_slide, def_spin, def_figs,
                 direction=1.0, power=clear_power, slide_limit=def_lim,
                 rod_slide_vel=def_sv, rod_spin_vel=def_wv, aim_y_offset=clear_aim,
                 kp=kp, kd=kd, y_bound=self.y_bound, max_bounces=prof.max_bounces,
-                ball_z=bz,
+                ball_z=bz, allow_back_unstick=True,
             )
             def_mode = "clear_kick"
         else:
@@ -405,7 +410,11 @@ class ClassicalFoosballPolicy:
             s_cmd, _ = track_y(by, mid_slide, mid_figs, mid_lim, rod_slide_vel=mid_sv, kp=0.5 * kp, kd=kd)
             _, w_cmd = lift_out_of_way(mid_spin, rod_spin_vel=mid_wv)
             mid_mode = "lift_clear"
-        elif -0.03 <= mid_rel_x <= 0.16 or (mid_pred is not None and mid_pred.will_reach):
+        elif (
+            -0.03 <= mid_rel_x <= 0.16
+            or (slow_dead and -0.060 <= mid_rel_x <= 0.062)
+            or (mid_pred is not None and mid_pred.will_reach)
+        ):
             aim_gain = 0.035 if prof.alt_bank_aim else 0.025
             aim_lim = 0.013 if prof.alt_bank_aim else 0.008
             mid_pwr = min(prof.power, 0.52) if prof.alt_bank_aim else prof.power
@@ -415,7 +424,7 @@ class ClassicalFoosballPolicy:
                 direction=1.0, power=mid_pwr, slide_limit=mid_lim,
                 rod_slide_vel=mid_sv, rod_spin_vel=mid_wv, aim_y_offset=aim_offset,
                 kp=kp, kd=kd, y_bound=self.y_bound, max_bounces=prof.max_bounces,
-                ball_z=bz,
+                ball_z=bz, allow_back_unstick=True,
             )
             mid_mode = "timed_kick"
         elif mid_rel_x > 0.16:
@@ -451,7 +460,11 @@ class ClassicalFoosballPolicy:
             s_cmd, _ = track_y(0.0, fwd_slide, fwd_figs, fwd_lim, rod_slide_vel=fwd_sv, kp=0.5 * kp, kd=kd)
             _, w_cmd = lift_out_of_way(fwd_spin, rod_spin_vel=fwd_wv)
             fwd_mode = "lift_clear"
-        elif -0.03 <= fwd_rel_x <= 0.18 or (fwd_pred is not None and fwd_pred.will_reach):
+        elif (
+            -0.03 <= fwd_rel_x <= 0.18
+            or (slow_dead and -0.060 <= fwd_rel_x <= 0.062)
+            or (fwd_pred is not None and fwd_pred.will_reach)
+        ):
             aim_gain = 0.042 if prof.alt_bank_aim else 0.03
             aim_lim = 0.013 if prof.alt_bank_aim else 0.009
             aim_offset = float(np.clip((by - open_goal_y) * aim_gain, -aim_lim, aim_lim)) if prof.corner_aim else 0.0
@@ -460,7 +473,7 @@ class ClassicalFoosballPolicy:
                 direction=1.0, power=prof.power, slide_limit=fwd_lim,
                 rod_slide_vel=fwd_sv, rod_spin_vel=fwd_wv, aim_y_offset=aim_offset,
                 kp=kp, kd=kd, y_bound=self.y_bound, max_bounces=prof.max_bounces,
-                ball_z=bz,
+                ball_z=bz, allow_back_unstick=True,
             )
             fwd_mode = "shoot_kick"
         elif fwd_rel_x > 0.18:
@@ -504,7 +517,8 @@ class ClassicalFoosballPolicy:
                 dist_eff = min(abs(bx - rod_xs[i]), abs(bx_pred - rod_xs[i]))
                 def_bonus = (0.30 if i == 0 else (0.15 if i == 1 else 0.0)) if (bvx < -0.35 and bx < 0.0) else 0.0
                 press_bonus = prof.press_bias if (i >= 2 and bx > -0.15 and bvx > -0.50) else 0.0
-                scores[i] = -dist_eff + def_bonus + press_bonus + 0.02 * min(cmd_mags[i], 1.0) + tie_eps[i]
+                unstick_bonus = 0.15 if (slow_dead and abs(bx - rod_xs[i]) <= 0.062) else 0.0
+                scores[i] = -dist_eff + def_bonus + press_bonus + unstick_bonus + 0.02 * min(cmd_mags[i], 1.0) + tie_eps[i]
             top_indices = set(int(idx) for idx in np.argsort(scores)[-self.max_active_rods :])
             active_mask = [i in top_indices for i in range(4)]
             for i in range(4):
