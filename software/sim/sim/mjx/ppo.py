@@ -20,6 +20,7 @@ import optax
 from sim.actions.wrappers import wrap_action_mode
 from sim.classical.controller import ClassicalFoosballPolicy
 from sim.envs.env import FoosballEnv
+from sim.envs.scripted import ScriptedAwayPolicy
 from sim.eval.adapter import CallablePolicyAdapter, NumpyMLPPolicyAdapter, evaluate_matchup
 from sim.mjx.env import MJXEnvConfig, MJXEnvState, MJXFoosballEnv, PAIR_MASKS_8_JAX
 from sim.mjx.opponents import (
@@ -304,6 +305,8 @@ def _run_cpu_eval(
     checkpoint_path: Path,
     env_cfg: MJXEnvConfig,
     n_episodes: int = 8,
+    *,
+    progress: float = 1.0,
 ) -> tuple[dict[str, float], float]:
     """Evaluate exported GPU checkpoint on CPU MuJoCo FoosballEnv for true parity."""
     adapter = NumpyMLPPolicyAdapter(checkpoint_path, clip_obs=10.0)
@@ -403,6 +406,14 @@ def _run_cpu_eval(
         + 0.05 * gd_hard
         + 0.05 * gd_hard_val
     )
+    scripted_weight = 0.05 * max(0.0, 1.0 - float(progress) / 0.30)
+    if scripted_weight > 0.0:
+        n_scr = max(1, int(n_episodes) // 2)
+        vs_scr = evaluate_matchup(adapter, CallablePolicyAdapter(ScriptedAwayPolicy(seed=0)), _make_full, n_episodes=n_scr, base_seed=200)
+        gd_scr = (vs_scr["home_wins"] - vs_scr["away_wins"]) / max(1, vs_scr["n_episodes"])
+        metrics["cpu_eval/vs_scripted_win_rate"] = float(vs_scr["home_win_rate"])
+        metrics["cpu_eval/vs_scripted_goal_diff"] = float(gd_scr)
+        score += scripted_weight * float(vs_scr["home_win_rate"])
     return metrics, score
 
 
@@ -980,7 +991,7 @@ def train_mjx_ppo(
 
             if (completed_steps - last_eval_step) >= int(ppo_cfg.eval_every_steps) or completed_steps >= ppo_cfg.total_timesteps:
                 _save_all(completed_steps, progress, current_opp_name)
-                eval_metrics, eval_score = _run_cpu_eval(latest_npz, env_cfg, n_episodes=int(ppo_cfg.eval_episodes))
+                eval_metrics, eval_score = _run_cpu_eval(latest_npz, env_cfg, n_episodes=int(ppo_cfg.eval_episodes), progress=progress)
                 for ek, ev in eval_metrics.items():
                     writer.add_scalar(ek, ev, completed_steps)
                 writer.flush()
