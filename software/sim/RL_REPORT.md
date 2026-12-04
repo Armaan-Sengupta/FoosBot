@@ -1,7 +1,7 @@
 # FoosBot RL Training & Physics Calibration: Complete Experimental Report
 
-**Branch:** `rl/mjx-gpu-training` (head commit `769d898`, updated `2026-11-27`)  
-**Scope:** End-to-end experimental record of **Rounds 1 → 6**, **Draw & Ball-Physics Forensics (`v2.0 → v2.1`)**, **Zero-OOB `Classical Hard` Overhaul**, and all head-to-head CPU MuJoCo tournament benchmarks across GPU MJX (`vel`) and CPU SB3 (`macro`) pipelines.
+**Branch:** `rl/constrained-2rod-pair-velocity` (updated `2026-12-04`)  
+**Scope:** End-to-end experimental record of **Rounds 1 → 8** and **Round 9 Preparation**, covering Draw & Ball-Physics Forensics (`v2.0 → v2.1`), Zero-OOB `Classical Hard` Overhaul, Constrained Two-Rod Velocity-Pair Control, Anti-Stall Fixes, Linear Motor Hardware Verification, and all CPU MuJoCo benchmarks across GPU MJX (`vel` / `vel_pair`) and CPU SB3 (`macro`) pipelines.
 
 ---
 
@@ -178,7 +178,7 @@ With `R4_GPU0` already at `16–4–0` (`3/4` losses were self-OOBs, only `1` go
 
 ---
 
-## 8. 3D Video Playouts & Exports (`R5_GPU1_vel_dr_robust` vs. Zero-OOB `Classical Hard`)
+### 7.5 Round 5 3D Video Playouts & Exports (`19–1–0` vs. Zero-OOB `Classical Hard`)
 
 Rendered headlessly with MuJoCo EGL (`640×480 @ 25 fps`) via [`scripts/render_match_video.py`](scripts/render_match_video.py) (`seeds 1000..1019`, reproducing `19–1–0`, `oobH=0, oobA=3`):
 - **5-Game Showcase Reel (`seeds [1013, 1006, 1014, 1017, 1003]`):** Quick `0.98 s` opener (`s1013`), `11.97 s` rocket (`6.14 m/s`, `s1014`), the lone `19.05 s` Hard goal (`s1017`), and closing wins (`runs/videos/r5_gpu1_vs_hard_5games_3d.webp` & `.gif`).
@@ -186,8 +186,67 @@ Rendered headlessly with MuJoCo EGL (`640×480 @ 25 fps`) via [`scripts/render_m
 
 ---
 
-## 9. Recommended Next Steps
+## 8. Round 6: Hardware Realism & Constrained Two-Rod Control (`d6a9524` → `31ba98f`)
 
-1. **Physical Table Calibration (`sim/physics/table_spec.py`):** Measure `20 cm` bounce height (`e_floor`), side-wall rebound (`e_wall`), `1 m/s` roll distance (`floor_friction`), actual ball mass, and rod motor latency/backlash; drop into `PhysicsConfig` and re-evaluate/fine-tune `R5_GPU1` with latency DR.
-2. **Real-Time Deployment Runtime (`software/control/`):** Export `runs/round5_gpu1/r5_vel_dr_robust/best_policy.npz` — `NumpyMLPPolicyAdapter` runs `[512, 512, 256]` SiLU inference in pure NumPy well inside a `10 ms` (`100 Hz`) real-time loop.
-3. **Optional Future RL Upgrades (if pushing Macro further):** Port `macro` execution to JAX/MJX (or widen GK deflection angles in `primitives.py`) with `ent_coef >= 0.01` to eliminate GK own-goals without premature entropy collapse.
+To close the sim-to-real gap from the unconstrained 95% Round 5 policy, we stacked three physical robot constraints onto `table_v2` and tested the Round 5 champion zero-shot before retraining directly under hardware limits:
+
+1. **Conservative Motor Limits (`d6a9524`):** Capped linear slide force from `±120 N` down to `±45 N` (with `0.18 kg` reflected armature inertia and `slide_kv = 35`) and rotational spin torque from `±10 N·m` down to `±1.5 N·m` (`0.0006 kg·m²` spin inertia, `spin_kv = 0.25`).
+2. **Higher ITSF Table Friction & Visible-Spin Ball (`29a07ac`, `ea27608`):** Enabled `condim = 6` rolling contact friction (`1.0 mm` floor/player rolling friction, `0.8 mm` ball rolling friction) and added a high-contrast checkerboard ball texture, slowing glides and weak bank shots.
+3. **Max 2 Simultaneous Moving Home Rods (`d13554e`):** Enforced the two-rod power-budget limit per step (`max_active_rods = 2`).
+
+| Realism Cascade Step (Round 5 Champion Zero-Shot vs. Classical Hard) | Win Rate | Record (W–L–D) | Home OOB Faults | Takeaway |
+| :--- | :---: | :---: | :---: | :--- |
+| Unconstrained Baseline (`±120 N`, `±10 N·m`, 4 rods) | `95%` | `19–1–0` | `0` | Peak speed and simultaneous multi-rod positioning |
+| + Conservative Motor Limits (`±45 N`, `±1.5 N·m`) | `85%` | `17–0–3` | `0` | Harder to whip rapid shots; Classical Hard mirrors drop to `3–4–3` |
+| + Higher ITSF Surface Friction (`1.0 mm` rolling) | `50%` | `10–2–8` | `0` | Slow rollers stall; passes lose glide across the playfield |
+| + Max 2 Simultaneous Moving Rods Cap | `20%` | `4–6–10` | `0` | Broke 4-rod defensive timing and exposed `30.03 m/game` frantic thrashing |
+
+**Motion-Penalty Retraining (`d13554e`, `31ba98f`):** High slide penalties (`0.002` / `0.001` per meter) overpowered sparse `±1.0` goal returns and stalled learning around `38M` steps (`35%` / `25%` vs. Classical Hard). Lowering the regularization to light motion costs (`0.00015` slide, `0.000005` spin) with a 60-update critic warmup preserved goal-seeking gradients over 180M steps, doubling constrained two-rod wins against Classical Hard from **`20% → 40%` (`8–6–6`, `0` Home OOB faults)** and **`53–9–18` (`66.3%`) across 80 CPU games** (`95%` Scripted, `70%` Easy, `60%` Medium, `40%` Hard) while cutting rod slide travel by **17%** (`30.03 m → 24.94 m`).
+
+---
+
+## 9. Round 7: Explicit Two-Rod Velocity-Pair Control, Anti-Spin & Style Randomization (`eab97b6` → `a917b80`)
+
+Round 6 still relied on masking 8 continuous rod commands down to 2 rods post-hoc, making discrete rod selection implicit. Round 7 moved to clean hardware-native action and anti-exploit shaping:
+
+1. **Explicit Velocity-Pair Control (`eab97b6`):** Added the `vel_pair` action space (discrete selection among the 6 two-rod pairs + 8-D continuous slide/spin velocity masked to the active pair), a `10`-step pair-switch cooldown, and `pair_switch_penalty = 0.002`.
+2. **Consistent Two-Rod Classical Opponents & Batch Scaling (`f07d542`):** Capped Classical Hard opponents to `max_active_rods = 2` so mirror fairness matched hardware, and fixed `pair_ent_coef` batch scaling.
+3. **2-Rod Spin-Spam Parity & Style Randomization (`778560a`, `71d3366`, `7648c26`):** Fixed `spin_spam` tracking for masked pairs, added `no_contact_spin_penalty` when spinning far from the ball (`0.12 m`), added per-episode GPU opponent style randomization, and added a held-out alternate Classical Hard validation tier (`hard_alt`) inside `_run_cpu_eval`.
+4. **Scratch Training vs. Two-Rod BC+DAgger Warm-Start (`4230c3f`, `a917b80`):** Pure from-scratch `vel_pair` runs under nominal and domain-randomized physics stalled between **`+0.081` and `+0.238`** CPU eval (`0%` vs. Classical Hard). Extending `bc_warmstart_mjx.py` to `vel_pair` with calm soft-pair-logit BC+DAgger warm-starts lifted the trained PPO policy to **`+0.637` peak CPU eval** (`180M` run, finishing `34.4%` score with `0.00` OOB against Classical Hard at 180M), while exposing residual issues: prolonged draws, sideways inactive rods blocking shots, and remaining spin spam.
+
+---
+
+## 10. Round 8: Inactive-Rod Settling, Anti-Draw, Upright Posture & 3D Actuators (`121570f` → `1fd6415`, Active at ~145M / 180M)
+
+Round 8 addressed Round 7's draw and spin-spam failure modes across code commits `121570f`, `edf842e`, `cc07d55`, and `1fd6415`:
+
+- **Environment & Reward Upgrades (`121570f`, `edf842e`):** Added inactive-rod settling toward upright posture (`inactive_rod_settle_max_cmd = 0.15`), stronger draw-breaking pressure (`timeout_penalty = 0.95`, `alive = -0.00025`, `dead_ball_reserve_steps = 75`), an annealed upright posture penalty (`upright_rod_penalty` for figures exceeding `65°`), and CPU spin-spam parity.
+- **3D CAD Actuator Overlay & Showcase Views (`cc07d55`, `1fd6415`):** Added visual-only CAD motor brackets, carriage rails, rotating timing-belt pulleys, and belt wraps (`visual_actuators.py`) plus showcase camera presets (`render_match_video.py`).
+
+### Live Dual-GPU A/B Comparison (In Progress Before Anti-Stall Commit)
+
+| Training Track | Warm-Start Strategy | Peak CPU Eval Score | Live Training Behavior (~144M Steps) | Anti-Stall 20-Seed Check (vs. Classical Hard) |
+| :--- | :--- | :--- | :--- | :--- |
+| **Clean Behavior-Cloning Warm-Start** (`seed 842`, GPU 0) | Direct BC+DAgger policy without prior spin-spam habits (`upright_rod_penalty = 0.025`, `anneal_start = 0.0`) | **`+0.812`** at `110.3M` (`87.5%` held-out Classical Hard val, `0` OOB) | Calmer rod motion, `~0.56` spin spam, `~30%` live rollout draws | **`12–6–2`** (`60%` wins, `10%` draws, `1` Home / `0` Away OOB; highlight goal `3.20 s`) |
+| **Polished Continuation from 120M Checkpoint** (`seed 942`, GPU 1) | Resumed from strong 120M PPO checkpoint with stronger posture penalty (`0.035`, `anneal_start = 0.25`) | **`+0.931`** at `120.3M` (`100%` Classical Hard, `75%` held-out val, `0` OOB) | Faster peak, higher `~0.88` spin spam, `~21%` live rollout draws | *Pending final post-180M head-to-head comparison* |
+
+### Linear Motor Hardware Verification (`42BLS80-24-01`)
+Audited exact hardware specs (`24 V`, `4000 RPM` rated / `5900 RPM` no-load, `18.5 N·cm` rated at `4.8 A`, `77.5 W`) assuming a direct 1:1 20-tooth GT2 pulley (`r ≈ 6.37 mm`, 95% efficiency):
+- **Speed & Power Headroom:** Rated linear speed `2.67 m/s` (`3.93 m/s` no-load) comfortably clears our `1.50 m/s` cap (`67.5 W` corner power < `77.5 W` rated), and typical rotor inertia matches `slide_armature = 0.18 kg`.
+- **Force Decision:** `4.8 A` continuous delivers `~27.6 N`, while short `~8–10 A` bursts deliver `~45–55 N` (`~53 N` available at `1.5 m/s`). Confirmed keeping our current **`±45 N` linear and `±1.5 N·m` spin limits** unchanged for Round 9+.
+
+---
+
+## 11. Anti-Stall Overhaul (`9c765ad`) & Round 9 Decisions
+
+Inspecting Round 8 actuator showcase videos revealed frequent avoidable ball stalls: Classical Hard outfield rods froze or oscillated laterally when a foot started ahead of a slow ball (`foot_ahead`), slow center kickoffs stalled between rods, and unreachable dead balls burned the full timeout timer. Commit `9c765ad` resolved this across CPU (`primitives.py`, `controller.py`, `env.py`, `render_match_video.py`) and MJX (`opponents.py`, `env.py`):
+
+1. **Outfield Slow-Ball Unstick & Hysteresis Fix:** Extended `timed_kick` (`allow_back_unstick=True`) across defense, midfield, and forward rods (keeping goalkeeper excluded in goal-block), and fixed `foot_ahead` lateral-dodge hysteresis so the rod holds its lateral offset continuously until clearing `lat_err >= 0.036` and rotating behind the ball. Verified live in MuJoCo (stationary `away_mid` `foot_ahead` ball kicked at step `51`, `0.644 m/s`) and matched in JAX `classical_lite_opponent`.
+2. **Kickoff Velocity & Split Reach-Aware Dead-Ball Timers:** Raised center kickoff longitudinal speed (`|vx| ∈ [0.18, 0.38] m/s`), shortened geometrically unreachable gap resets to `50` steps (`0.50 s`), set reachable resets to `200` steps (`2.00 s`), and added `reachable_stall_fault_penalty` (default `0.0` for mid-run compatibility). Across the five-seed diagnostic (`1000, 1002, 1001, 1004, 1006`), baseline `12` prolonged stalls dropped to `0` away-forward deadlocks, fast `0.60–0.75 s` gap clears, and only `3` reachable resets across 5 full matches (with a `20`-seed anti-stall check on GPU 0 reaching `12–6–2`, `0` Away / `1` Home OOB).
+
+### Active Round 9 Launch Commitments
+- **Anti-Stall Baseline Guaranteed:** Round 8 GPU runs launched prior to `9c765ad`, so their in-flight metrics still saw the older stall-prone simulator; **Round 9 must launch on `9c765ad`+** so self-play, opponents, and resets benefit directly from the anti-stall fixes.
+- **Enable Reachable Stall Pressure:** Turn on a non-zero `reachable_stall_fault_penalty` in Round 9 configs to penalize reachable home ball-holding stalls cleanly without punishing unreachable gap balls.
+- **Keep Physical Motor Limits Fixed:** Retain `±45 N` linear slide force and `±1.5 N·m` spin torque limits per `42BLS80-24-01` verification.
+- **Tighten CPU Checkpoint Selection:** Replace or downweight the noisy 15% `Scripted` term in `_run_cpu_eval` (`sim/mjx/ppo.py`) so checkpoint selection focuses signal on Classical Medium/Hard, held-out validation, or frozen prior RL policies.
+- **Ongoing Committed Logging:** Update and commit `software/sim/RL_REPORT.md` in git at every round boundary alongside config/code changes so no experimental history or decision rationale is lost.
