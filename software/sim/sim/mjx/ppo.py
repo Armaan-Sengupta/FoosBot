@@ -20,7 +20,6 @@ import optax
 from sim.actions.wrappers import wrap_action_mode
 from sim.classical.controller import ClassicalFoosballPolicy
 from sim.envs.env import FoosballEnv
-from sim.envs.scripted import ScriptedAwayPolicy
 from sim.eval.adapter import CallablePolicyAdapter, NumpyMLPPolicyAdapter, evaluate_matchup
 from sim.mjx.env import MJXEnvConfig, MJXEnvState, MJXFoosballEnv, PAIR_MASKS_8_JAX
 from sim.mjx.opponents import (
@@ -353,6 +352,8 @@ def _run_cpu_eval(
             domain_rand=False,
             max_episode_steps=4000,
             dead_ball_reserve_steps=env_cfg.dead_ball_reserve_steps,
+            dead_ball_unreachable_steps=env_cfg.dead_ball_unreachable_steps,
+            dead_ball_reachable_steps=env_cfg.dead_ball_reachable_steps,
             oob_fault_loss=env_cfg.oob_fault_loss,
             max_active_rods=0 if is_vp else env_cfg.max_active_rods,
             move_slide_penalty=env_cfg.move_slide_penalty,
@@ -377,18 +378,15 @@ def _run_cpu_eval(
     c_hard_val.configure_from_model(probe.model)
     probe.close()
 
-    vs_scr = evaluate_matchup(adapter, CallablePolicyAdapter(ScriptedAwayPolicy(seed=0)), _make_full, n_episodes=n_episodes, base_seed=200)
+    n_hard = max(1, int(n_episodes) + int(n_episodes) // 2)
     vs_med = evaluate_matchup(adapter, CallablePolicyAdapter(c_med), _make_full, n_episodes=n_episodes, base_seed=300)
-    vs_hard = evaluate_matchup(adapter, CallablePolicyAdapter(c_hard), _make_full, n_episodes=n_episodes, base_seed=400)
-    vs_hard_val = evaluate_matchup(adapter, CallablePolicyAdapter(c_hard_val), _make_full, n_episodes=n_episodes, base_seed=500)
+    vs_hard = evaluate_matchup(adapter, CallablePolicyAdapter(c_hard), _make_full, n_episodes=n_hard, base_seed=400)
+    vs_hard_val = evaluate_matchup(adapter, CallablePolicyAdapter(c_hard_val), _make_full, n_episodes=n_hard, base_seed=500)
 
     gd_hard = (vs_hard["home_wins"] - vs_hard["away_wins"]) / max(1, vs_hard["n_episodes"])
     gd_hard_val = (vs_hard_val["home_wins"] - vs_hard_val["away_wins"]) / max(1, vs_hard_val["n_episodes"])
     gd_med = (vs_med["home_wins"] - vs_med["away_wins"]) / max(1, vs_med["n_episodes"])
-    gd_scr = (vs_scr["home_wins"] - vs_scr["away_wins"]) / max(1, vs_scr["n_episodes"])
     metrics = {
-        "cpu_eval/vs_scripted_win_rate": float(vs_scr["home_win_rate"]),
-        "cpu_eval/vs_scripted_goal_diff": float(gd_scr),
         "cpu_eval/vs_classical_med_win_rate": float(vs_med["home_win_rate"]),
         "cpu_eval/vs_classical_med_goal_diff": float(gd_med),
         "cpu_eval/vs_classical_hard_win_rate": float(vs_hard["home_win_rate"]),
@@ -399,10 +397,9 @@ def _run_cpu_eval(
         "cpu_eval/vs_classical_hard_val_oob_h": float(vs_hard_val["oob_home_faults"] / max(1, vs_hard_val["n_episodes"])),
     }
     score = (
-        0.35 * float(vs_hard["home_win_rate"])
-        + 0.25 * float(vs_hard_val["home_win_rate"])
-        + 0.25 * float(vs_med["home_win_rate"])
-        + 0.15 * float(vs_scr["home_win_rate"])
+        0.45 * float(vs_hard["home_win_rate"])
+        + 0.35 * float(vs_hard_val["home_win_rate"])
+        + 0.20 * float(vs_med["home_win_rate"])
         + 0.05 * gd_hard
         + 0.05 * gd_hard_val
     )
