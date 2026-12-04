@@ -192,6 +192,7 @@ class PhysicsConfig:
     floor_restitution: float = 0.25
     ramp_restitution: float = 0.25
     wall_restitution: float = 0.65
+    rod_restitution: float = 0.65
     player_restitution: float = 0.45
 
     default_solimp: tuple[float, float, float] = (0.9, 0.95, 0.001)
@@ -203,6 +204,7 @@ class PhysicsConfig:
     wall_friction: tuple[float, float, float] = (0.25, 0.0004, 0.0003)
     player_friction: tuple[float, float, float] = (0.60, 0.0012, 0.0010)
     ball_friction: tuple[float, float, float] = (0.35, 0.0008, 0.0008)
+    rod_friction: tuple[float, float, float] = (0.18, 0.0005, 0.0005)
 
     def solref_for(self, restitution: float) -> tuple[float, float]:
         """Direct solref for ``restitution`` at this config's contact stiffness."""
@@ -231,6 +233,10 @@ class PhysicsConfig:
     @property
     def ball_solref(self) -> tuple[float, float]:
         return self.solref_for(self.ball_restitution)
+
+    @property
+    def rod_solref(self) -> tuple[float, float]:
+        return self.solref_for(self.rod_restitution)
 
     # Joint dynamics (Hardware-matched Option A: reflected 42BLS GT2 20T slide inertia, M8325s ~120KV 1:1 spin inertia)
     joint_damping: float = 0.05

@@ -220,7 +220,9 @@ def build_xml_string(
         "    </default>",
         '    <default class="rod">',
         f'      <geom type="cylinder" size="{spec.rod_radius:g}" rgba="0.75 0.75 0.78 1" '
-        f'contype="0" conaffinity="0" mass="{spec.rod_mass:g}"/>',
+        f'friction="{_fmt(cfg.rod_friction)}" solref="{_fmt(cfg.rod_solref)}" '
+        f'solimp="{_fmt(cfg.default_solimp)}" condim="{cfg.condim}" '
+        f'contype="2" conaffinity="0" mass="{spec.rod_mass:g}"/>',
         "    </default>",
         "  </default>",
         "",
@@ -312,7 +314,8 @@ def build_xml_string(
         f'    <body name="ball" pos="0 0 {spec.ball_radius:g}">',
         '      <freejoint name="ball_free"/>',
         f'      <geom name="ball_geom" type="sphere" size="{spec.ball_radius:g}" mass="{spec.ball_mass:g}" '
-        f'material="ball_mat" friction="{_fmt(cfg.ball_friction)}" solref="{_fmt(cfg.ball_solref)}" '
+        f'material="ball_mat" contype="1" conaffinity="3" '
+        f'friction="{_fmt(cfg.ball_friction)}" solref="{_fmt(cfg.ball_solref)}" '
         f'solimp="{_fmt(cfg.default_solimp)}" condim="{cfg.ball_condim}"/>',
         '      <site name="ball_site" pos="0 0 0" size="0.005" rgba="1 0 1 0.5"/>',
         "    </body>",
