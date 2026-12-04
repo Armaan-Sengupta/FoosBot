@@ -216,19 +216,24 @@ Round 6 still relied on masking 8 continuous rod commands down to 2 rods post-ho
 
 ---
 
-## 10. Round 8: Inactive-Rod Settling, Anti-Draw, Upright Posture & 3D Actuators (`121570f` → `1fd6415`, Active at ~145M / 180M)
+## 10. Round 8: Inactive-Rod Settling, Anti-Draw, Upright Posture & 3D Actuators (`121570f` → `1fd6415`, `180M` Complete)
 
 Round 8 addressed Round 7's draw and spin-spam failure modes across code commits `121570f`, `edf842e`, `cc07d55`, and `1fd6415`:
 
 - **Environment & Reward Upgrades (`121570f`, `edf842e`):** Added inactive-rod settling toward upright posture (`inactive_rod_settle_max_cmd = 0.15`), stronger draw-breaking pressure (`timeout_penalty = 0.95`, `alive = -0.00025`, `dead_ball_reserve_steps = 75`), an annealed upright posture penalty (`upright_rod_penalty` for figures exceeding `65°`), and CPU spin-spam parity.
 - **3D CAD Actuator Overlay & Showcase Views (`cc07d55`, `1fd6415`):** Added visual-only CAD motor brackets, carriage rails, rotating timing-belt pulleys, and belt wraps (`visual_actuators.py`) plus showcase camera presets (`render_match_video.py`).
 
-### Live Dual-GPU A/B Comparison (In Progress Before Anti-Stall Commit)
+### Final Dual-Track Comparison (`180,027,392` Steps, Evaluated Post-Anti-Stall)
 
-| Training Track | Warm-Start Strategy | Peak CPU Eval Score | Live Training Behavior (~144M Steps) | Anti-Stall 20-Seed Check (vs. Classical Hard) |
-| :--- | :--- | :--- | :--- | :--- |
-| **Clean Behavior-Cloning Warm-Start** (`seed 842`, GPU 0) | Direct BC+DAgger policy without prior spin-spam habits (`upright_rod_penalty = 0.025`, `anneal_start = 0.0`) | **`+0.812`** at `110.3M` (`87.5%` held-out Classical Hard val, `0` OOB) | Calmer rod motion, `~0.56` spin spam, `~30%` live rollout draws | **`12–6–2`** (`60%` wins, `10%` draws, `1` Home / `0` Away OOB; highlight goal `3.20 s`) |
-| **Polished Continuation from 120M Checkpoint** (`seed 942`, GPU 1) | Resumed from strong 120M PPO checkpoint with stronger posture penalty (`0.035`, `anneal_start = 0.25`) | **`+0.931`** at `120.3M` (`100%` Classical Hard, `75%` held-out val, `0` OOB) | Faster peak, higher `~0.88` spin spam, `~21%` live rollout draws | *Pending final post-180M head-to-head comparison* |
+Both Round 8 runs completed the full 180M-step schedule and were benchmarked side-by-side (`20` games each against Two-Rod Classical Hard and held-out Classical Hard Validation, plus `40` swapped head-to-head neural games on `seeds 2000..2019`) on the updated anti-stall simulator:
+
+| Round 8 Best Checkpoint | Peak / Final CPU Eval | vs. Classical Hard (20g) | vs. Held-Out Validation (20g) | Spin Spam & Motion |
+| :--- | :---: | :---: | :---: | :--- |
+| **Clean Behavior-Cloning Warm-Start** (`seed 842`) | **`+0.812`** (`110.3M`) / `+0.594` | **`12–6–2`** (`12–5` G, `oobH=1, oobA=0`, `1.85` rst/g: `1.45` gap / `0.20` home / `0.20` away) | **`8–5–7`** (`8–5` G, `0` OOB, `3.20` rst/g: `2.10` gap / `0.50` home / `0.60` away) | `0.45` spam rate, `10.40 m` slide / `306.5 rad` spin vs. Hard |
+| **Polished 120M Continuation** (`seed 942`) | **`+0.931`** (`120.3M`) / `+0.631` | **`7–7–6`** (`7–7` G, `0` OOB, `2.20` rst/g: `1.50` gap / `0.15` home / `0.55` away) | **`10–5–5`** (`10–5` G, `0` OOB, `2.60` rst/g: `2.15` gap / `0.15` home / `0.30` away) | `1.00` spam rate, `18.69 m` slide / `688.0 rad` spin vs. Hard |
+
+- **50-Game Classical Hard Stress Check (`seeds 1000..1049`, Clean BC Best):** **`29–9–12` (`58%`, `29–8` goals, `1` Home / `0` Away OOB)**, averaging `2.32` dead-ball resets per game (`116` total: `94` unreachable `0.5 s` gaps or `81%`, `13` Away reachable `2.0 s` resets, and `9` Home reachable `2.0 s` resets / `0.18` per game).
+- **40-Game Swapped Neural Head-to-Head (`seeds 2000..2019`):** **Polished 120M Continuation defeated Clean BC Warm-Start `21–10–9` (`21–10` goals, `0` OOB faults)**, incurring roughly one-third as many Home-reachable resets (`0.18` vs. `0.53` per game). Together, the benchmarks revealed a clear split: Clean BC Warm-Start beat Classical Hard cleanly with half the spin and `0.45` spin spam but paused more on reachable corner holds (`0.50–0.53/g`), whereas Polished Continuation dominated neural head-to-head and held `0.15–0.18/g` reachable stalls yet retained `1.00` spin-spam (`688 rad/g`) after the upright penalty annealed away at `62.5%`.
 
 ### Linear Motor Hardware Verification (`42BLS80-24-01`)
 Audited exact hardware specs (`24 V`, `4000 RPM` rated / `5900 RPM` no-load, `18.5 N·cm` rated at `4.8 A`, `77.5 W`) assuming a direct 1:1 20-tooth GT2 pulley (`r ≈ 6.37 mm`, 95% efficiency):
@@ -237,16 +242,15 @@ Audited exact hardware specs (`24 V`, `4000 RPM` rated / `5900 RPM` no-load, `18
 
 ---
 
-## 11. Anti-Stall Overhaul (`9c765ad`) & Round 9 Decisions
+## 11. Anti-Stall Overhaul, Eval Upgrades & Round 9 Launch (`9c765ad` → `fca77f2`)
 
-Inspecting Round 8 actuator showcase videos revealed frequent avoidable ball stalls: Classical Hard outfield rods froze or oscillated laterally when a foot started ahead of a slow ball (`foot_ahead`), slow center kickoffs stalled between rods, and unreachable dead balls burned the full timeout timer. Commit `9c765ad` resolved this across CPU (`primitives.py`, `controller.py`, `env.py`, `render_match_video.py`) and MJX (`opponents.py`, `env.py`):
+Inspecting Round 8 actuator showcase videos revealed frequent avoidable ball stalls: Classical Hard outfield rods froze or oscillated laterally when a foot started ahead of a slow ball (`foot_ahead`), slow center kickoffs stalled between rods, and unreachable dead balls burned the full timeout timer. Three simulator and evaluation commits prepared Round 9:
 
-1. **Outfield Slow-Ball Unstick & Hysteresis Fix:** Extended `timed_kick` (`allow_back_unstick=True`) across defense, midfield, and forward rods (keeping goalkeeper excluded in goal-block), and fixed `foot_ahead` lateral-dodge hysteresis so the rod holds its lateral offset continuously until clearing `lat_err >= 0.036` and rotating behind the ball. Verified live in MuJoCo (stationary `away_mid` `foot_ahead` ball kicked at step `51`, `0.644 m/s`) and matched in JAX `classical_lite_opponent`.
-2. **Kickoff Velocity & Split Reach-Aware Dead-Ball Timers:** Raised center kickoff longitudinal speed (`|vx| ∈ [0.18, 0.38] m/s`), shortened geometrically unreachable gap resets to `50` steps (`0.50 s`), set reachable resets to `200` steps (`2.00 s`), and added `reachable_stall_fault_penalty` (default `0.0` for mid-run compatibility). Across the five-seed diagnostic (`1000, 1002, 1001, 1004, 1006`), baseline `12` prolonged stalls dropped to `0` away-forward deadlocks, fast `0.60–0.75 s` gap clears, and only `3` reachable resets across 5 full matches (with a `20`-seed anti-stall check on GPU 0 reaching `12–6–2`, `0` Away / `1` Home OOB).
+1. **Outfield Slow-Ball Unstick & Reach-Aware Dead-Ball Timers (`9c765ad`):** Extended `timed_kick` (`allow_back_unstick=True`) across defense, midfield, and forward rods (keeping goalkeeper excluded in goal-block), fixed `foot_ahead` lateral-dodge hysteresis so rods hold clearance until `lat_err >= 0.036` and rotate cleanly behind the ball (live MuJoCo unstick at step `51`, `0.644 m/s`), raised center kickoff speed (`|vx| ∈ [0.18, 0.38] m/s`), split unreachable (`50` steps / `0.50 s`) vs. reachable (`200` steps / `2.00 s`) dead-ball timers, and added `reachable_stall_fault_penalty`.
+2. **Hard-Focused Checkpoint Selection (`f06548c`, `175b79c`):** Dropped noisy Scripted inflation from steady-state `_run_cpu_eval` in `sim/mjx/ppo.py`, reallocating seeds into **12 vs. Classical Hard** (`45%`), **12 vs. held-out Classical Hard** (`35%`), and **8 vs. Classical Medium** (`20%`), while retaining a small early-curriculum Scripted tie-breaker (`0.05` max at step `0`, annealing linearly to `0.0` at `30%` progress).
+3. **Automatic Dead-Ball Reset Telemetry (`fca77f2`):** Added per-game `total / gap / home / away` dead-ball reset counters across `FoosballEnv`, `evaluate_matchup`, MJX rollouts, TensorBoard, and `_run_cpu_eval` logs.
 
-### Active Round 9 Launch Commitments
-- **Anti-Stall Baseline Guaranteed:** Round 8 GPU runs launched prior to `9c765ad`, so their in-flight metrics still saw the older stall-prone simulator; **Round 9 must launch on `9c765ad`+** so self-play, opponents, and resets benefit directly from the anti-stall fixes.
-- **Enable Reachable Stall Pressure:** Turn on a non-zero `reachable_stall_fault_penalty` in Round 9 configs to penalize reachable home ball-holding stalls cleanly without punishing unreachable gap balls.
-- **Keep Physical Motor Limits Fixed:** Retain `±45 N` linear slide force and `±1.5 N·m` spin torque limits per `42BLS80-24-01` verification.
-- **Tighten CPU Checkpoint Selection:** Replace or downweight the noisy 15% `Scripted` term in `_run_cpu_eval` (`sim/mjx/ppo.py`) so checkpoint selection focuses signal on Classical Medium/Hard, held-out validation, or frozen prior RL policies.
-- **Ongoing Committed Logging:** Update and commit `software/sim/RL_REPORT.md` in git at every round boundary alongside config/code changes so no experimental history or decision rationale is lost.
+### Launched Round 9 Dual-GPU Experiments (`180M` Each on Anti-Stall `fca77f2`)
+Both Round 9 tracks retain `±45 N / ±1.5 N·m` limits, run natively on the `50/200`-step anti-stall simulator, enable **`reachable_stall_fault_penalty = 0.35`** to pressure Home-reachable holds without punishing blind-gap resets, tighten `alive = -0.00030`, and fine-tune gently (`lr: 2.5e-5 → 3.0e-6`, `log_std_init = -1.45`, `anneal_start = 0.25`):
+- **Track 1 — Calm BC Anti-Stall Fine-Tune** ([config](file:///home/foosbot/FoosBot-vel-pair-2rod/software/sim/configs/mjx_motors_45N_1p5Nm_vel_pair_cd10_antistall_calm_bc_finetune_default_dr.yaml)): Resumes from Clean BC Warm-Start's `+0.812` best checkpoint (`seed 1042`), sustaining upright regularization (`0.025`, `anneal_end = 0.85`) and calm anti-spin (`spin_spam = 0.0015`, `no_contact = 0.00045`) to eliminate its `0.50/g` reachable stalls while keeping `0.45` low spin spam.
+- **Track 2 — Low-Spam Anti-Stall Head-to-Head Polish** ([config](file:///home/foosbot/FoosBot-vel-pair-2rod/software/sim/configs/mjx_motors_45N_1p5Nm_vel_pair_cd10_antistall_lowspam_h2h_polish_default_dr.yaml)): Resumes from the `21–10–9` H2H winner's `+0.931` best checkpoint (`seed 1142`), applying `2.5×` stronger anti-spin penalties (`spin_spam = 0.0030`, `no_contact = 0.00080`, `move_spin = 0.000012`) and sustained upright regularization (`0.035`, `anneal_end = 0.90`, `min_shaping_scale = 0.15`) alongside heavier Classical Hard curriculum exposure (`65%` hard phase, `70%` self-play classical mix) to break `1.00` spin spam and sweep Classical Hard cleanly.
