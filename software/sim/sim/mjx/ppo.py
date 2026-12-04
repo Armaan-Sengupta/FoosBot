@@ -395,9 +395,14 @@ def _run_cpu_eval(
         "cpu_eval/vs_classical_hard_win_rate": float(vs_hard["home_win_rate"]),
         "cpu_eval/vs_classical_hard_goal_diff": float(gd_hard),
         "cpu_eval/vs_classical_hard_oob_h": float(vs_hard["oob_home_faults"] / max(1, vs_hard["n_episodes"])),
+        "cpu_eval/vs_classical_hard_reserves": float(vs_hard["mean_dead_ball_reserves"]),
+        "cpu_eval/vs_classical_hard_reserves_gap": float(vs_hard["mean_dead_ball_reserves_gap"]),
+        "cpu_eval/vs_classical_hard_reserves_home": float(vs_hard["mean_dead_ball_reserves_home"]),
+        "cpu_eval/vs_classical_hard_reserves_away": float(vs_hard["mean_dead_ball_reserves_away"]),
         "cpu_eval/vs_classical_hard_val_win_rate": float(vs_hard_val["home_win_rate"]),
         "cpu_eval/vs_classical_hard_val_goal_diff": float(gd_hard_val),
         "cpu_eval/vs_classical_hard_val_oob_h": float(vs_hard_val["oob_home_faults"] / max(1, vs_hard_val["n_episodes"])),
+        "cpu_eval/vs_classical_hard_val_reserves": float(vs_hard_val["mean_dead_ball_reserves"]),
     }
     score = (
         0.45 * float(vs_hard["home_win_rate"])
@@ -790,6 +795,10 @@ def train_mjx_ppo(
             "ep_slide_m": _ep_mean("ep_slide_m"),
             "ep_spin_rad": _ep_mean("ep_spin_rad"),
             "ep_pair_switches": _ep_mean("ep_pair_switches"),
+            "ep_dead_reserves": _ep_mean("ep_dead_reserves"),
+            "ep_dead_reserves_gap": _ep_mean("ep_dead_reserves_gap"),
+            "ep_dead_reserves_home": _ep_mean("ep_dead_reserves_home"),
+            "ep_dead_reserves_away": _ep_mean("ep_dead_reserves_away"),
             "policy_loss": pg_loss,
             "value_loss": v_loss,
             "entropy": ent,
@@ -951,6 +960,10 @@ def train_mjx_ppo(
                         "ep_slide_m",
                         "ep_spin_rad",
                         "ep_pair_switches",
+                        "ep_dead_reserves",
+                        "ep_dead_reserves_gap",
+                        "ep_dead_reserves_home",
+                        "ep_dead_reserves_away",
                     ):
                         writer.add_scalar(f"rollout/{key}", s[key], completed_steps)
 
@@ -975,6 +988,7 @@ def train_mjx_ppo(
                     f"| ret={s['ep_return']:+.3f} | gH={s['home_goal_rate']:.2f} "
                     f"| gA={s['away_goal_rate']:.2f} | oobH={s['oob_home_fault_rate']:.2f} | spam={s['spin_spam_rate']:.2f} "
                     f"| slide={s.get('ep_slide_m', 0.0):.2f}m spin={s.get('ep_spin_rad', 0.0):.1f}rad"
+                    f" | rst={s.get('ep_dead_reserves', 0.0):.2f}({s.get('ep_dead_reserves_gap', 0.0):.2f}g/{s.get('ep_dead_reserves_home', 0.0):.2f}h/{s.get('ep_dead_reserves_away', 0.0):.2f}a)"
                     f"{pair_str} | kl={s['approx_kl']:.4f}",
                     flush=True,
                 )

@@ -395,7 +395,9 @@ class FoosballEnv(gym.Env):
         self._ep_touch_count = 0
         self._dead_ball_steps = 0
         self._ep_dead_reserves = 0
+        self._ep_gap_dead_reserves = 0
         self._ep_home_stall_faults = 0
+        self._ep_away_stall_faults = 0
         self._ep_slide_m = 0.0
         self._ep_spin_rad = 0.0
         self._viewer = None
@@ -845,7 +847,9 @@ class FoosballEnv(gym.Env):
         self._ep_touch_count = 0
         self._dead_ball_steps = 0
         self._ep_dead_reserves = 0
+        self._ep_gap_dead_reserves = 0
         self._ep_home_stall_faults = 0
+        self._ep_away_stall_faults = 0
         self._ep_slide_m = 0.0
         self._ep_spin_rad = 0.0
         self.constraint_tracker.reset()
@@ -929,6 +933,10 @@ class FoosballEnv(gym.Env):
                 home_stall_fault = bool(home_reach)
                 if home_stall_fault:
                     self._ep_home_stall_faults += 1
+                if away_reach:
+                    self._ep_away_stall_faults += 1
+                if not any_reach:
+                    self._ep_gap_dead_reserves += 1
                 side = float(self.np_random.choice(np.array([-1.0, 1.0]))) if self.np_random is not None else 1.0
                 rx = self._uniform(-0.03, 0.03) if self.np_random is not None else 0.0
                 rvx = self._uniform(-0.15, 0.15) if self.np_random is not None else 0.0
@@ -1015,6 +1023,9 @@ class FoosballEnv(gym.Env):
             "touched": float(self._ep_touch_count > 0),
             "touch_count": float(self._ep_touch_count),
             "dead_ball_reserves": float(self._ep_dead_reserves),
+            "dead_ball_reserves_gap": float(self._ep_gap_dead_reserves),
+            "dead_ball_reserves_home": float(self._ep_home_stall_faults),
+            "dead_ball_reserves_away": float(self._ep_away_stall_faults),
             "home_reachable_stall_fault": float(home_stall_fault),
             "home_stall_faults": float(self._ep_home_stall_faults),
             "ep_slide_m": float(self._ep_slide_m),

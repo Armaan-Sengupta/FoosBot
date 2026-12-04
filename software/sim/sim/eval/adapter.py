@@ -271,6 +271,10 @@ def evaluate_matchup(
     oob_count = 0
     oob_home_faults = 0
     oob_away_faults = 0
+    dead_reserves = 0
+    dead_reserves_gap = 0
+    dead_reserves_home = 0
+    dead_reserves_away = 0
     step_counts: list[int] = []
     episode_rewards: list[float] = []
 
@@ -303,6 +307,10 @@ def evaluate_matchup(
             oob_count += int(ep_oob)
             oob_home_faults += int(ep_oob_h)
             oob_away_faults += int(ep_oob_a)
+            dead_reserves += int(round(float(last_info.get("dead_ball_reserves", 0.0))))
+            dead_reserves_gap += int(round(float(last_info.get("dead_ball_reserves_gap", 0.0))))
+            dead_reserves_home += int(round(float(last_info.get("dead_ball_reserves_home", 0.0))))
+            dead_reserves_away += int(round(float(last_info.get("dead_ball_reserves_away", 0.0))))
             step_counts.append(steps)
             episode_rewards.append(ep_reward)
     finally:
@@ -321,6 +329,14 @@ def evaluate_matchup(
         "oob": oob_count,
         "oob_home_faults": oob_home_faults,
         "oob_away_faults": oob_away_faults,
+        "dead_ball_reserves": dead_reserves,
+        "dead_ball_reserves_gap": dead_reserves_gap,
+        "dead_ball_reserves_home": dead_reserves_home,
+        "dead_ball_reserves_away": dead_reserves_away,
+        "mean_dead_ball_reserves": float(dead_reserves / n_eps),
+        "mean_dead_ball_reserves_gap": float(dead_reserves_gap / n_eps),
+        "mean_dead_ball_reserves_home": float(dead_reserves_home / n_eps),
+        "mean_dead_ball_reserves_away": float(dead_reserves_away / n_eps),
         "mean_steps": float(np.mean(step_counts)),
         "mean_reward": float(np.mean(episode_rewards)),
         "home_win_rate": float(home_wins / n_eps),

@@ -176,6 +176,10 @@ class MJXEnvState(NamedTuple):
     ep_pair_switches: jax.Array
     away_active_pair: jax.Array
     away_pair_cooldown: jax.Array
+    ep_dead_reserves: jax.Array
+    ep_dead_reserves_gap: jax.Array
+    ep_dead_reserves_home: jax.Array
+    ep_dead_reserves_away: jax.Array
 
 
 def wrap_pi_jax(x: jax.Array) -> jax.Array:
@@ -777,6 +781,10 @@ class MJXFoosballEnv:
             ep_pair_switches=jnp.int32(0),
             away_active_pair=jnp.int32(0),
             away_pair_cooldown=jnp.int32(0),
+            ep_dead_reserves=jnp.int32(0),
+            ep_dead_reserves_gap=jnp.int32(0),
+            ep_dead_reserves_home=jnp.int32(0),
+            ep_dead_reserves_away=jnp.int32(0),
         )
         obs = self.get_obs(data, k_obs, active_pair=state.active_pair, pair_cooldown=state.pair_cooldown)
         return state, obs
@@ -1016,7 +1024,13 @@ class MJXFoosballEnv:
             ball_v = data_next.qvel[self._ball_vadr : self._ball_vadr + 3]
         else:
             dead_ball_steps = jnp.int32(0)
+            do_reserve = jnp.bool_(False)
             home_stall_fault = jnp.bool_(False)
+
+        ep_dead_reserves = state.ep_dead_reserves + jnp.int32(do_reserve)
+        ep_dead_reserves_gap = state.ep_dead_reserves_gap + jnp.int32(do_reserve & (~any_reach))
+        ep_dead_reserves_home = state.ep_dead_reserves_home + jnp.int32(do_reserve & home_reach)
+        ep_dead_reserves_away = state.ep_dead_reserves_away + jnp.int32(do_reserve & away_reach)
 
         is_timeout = (step_count >= self.cfg.max_episode_steps) & (~home_goal) & (~away_goal) & (~oob)
 
@@ -1244,6 +1258,10 @@ class MJXFoosballEnv:
             away_pair_cooldown=(
                 state.away_pair_cooldown if new_away_pair_cooldown is None else new_away_pair_cooldown
             ),
+            ep_dead_reserves=ep_dead_reserves,
+            ep_dead_reserves_gap=ep_dead_reserves_gap,
+            ep_dead_reserves_home=ep_dead_reserves_home,
+            ep_dead_reserves_away=ep_dead_reserves_away,
         )
 
         # Auto-reset branch for terminated/truncated environments
@@ -1272,5 +1290,9 @@ class MJXFoosballEnv:
             "ep_spin_rad": state.ep_spin_rad + delta_spin,
             "ep_pair_switches": ep_pair_switches.astype(jnp.float32),
             "home_reachable_stall_fault": home_stall_fault.astype(jnp.float32),
+            "ep_dead_reserves": ep_dead_reserves.astype(jnp.float32),
+            "ep_dead_reserves_gap": ep_dead_reserves_gap.astype(jnp.float32),
+            "ep_dead_reserves_home": ep_dead_reserves_home.astype(jnp.float32),
+            "ep_dead_reserves_away": ep_dead_reserves_away.astype(jnp.float32),
         }
         return next_state, next_obs, reward, done, metrics
