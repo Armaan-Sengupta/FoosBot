@@ -1,0 +1,90 @@
+# Round 10: Low-spam draw-breaking polish from the Round 9 head-to-head winner
+# (18-13-9 over R8 Polish, 17-12-11 over R9 Calm BC, 0 OOB across 40 Hard/HardVal)
+# with stronger sustained anti-spin and upright posture penalties plus anti-draw pressure.
+
+model_variant: "v2"
+obs_mode: "full"
+task: "B"
+action_mode: "vel_pair"
+reset_mode: "random"
+frame_skip: 20
+max_episode_steps: 3000
+v_slide_max: 1.5
+w_spin_max: 40.0
+max_active_rods: 0
+pair_switch_cooldown_steps: 10
+pair_switch_penalty: 0.002
+mjx_iterations: 4
+mjx_ls_iterations: 4
+
+# Default domain randomization
+domain_rand: true
+obs_noise_ball_pos: 0.003
+obs_noise_ball_vel: 0.04
+obs_noise_rod_slide: 0.002
+obs_noise_rod_vel: 0.04
+ctrl_scale_jitter: 0.10
+
+# Anti-stall reach-aware timers, draw-breaking pressure, and strong anti-spin discipline
+inactive_rod_settle_max_cmd: 0.15
+dead_ball_reserve_steps: 1
+dead_ball_unreachable_steps: 50
+dead_ball_reachable_steps: 200
+stall_penalty_reachable_only: true
+reachable_stall_fault_penalty: 0.45
+timeout_penalty: 1.15
+alive: -0.00035
+ball_progress: 0.03
+shot_on_target: 0.10
+upright_rod_penalty: 0.045
+upright_rod_angle_deg: 65.0
+upright_rod_anneal_end: 0.95
+min_shaping_scale: 0.20
+spin_spam_penalty: 0.0045
+no_contact_spin_penalty: 0.0012
+no_contact_spin_dist: 0.12
+move_slide_penalty: 0.00015
+move_spin_penalty: 0.000018
+goal_home: 1.0
+goal_away: -1.0
+oob_fault_loss: true
+oob_extra_penalty: 0.35
+airborne_penalty: 0.015
+
+# PPO hyperparameters and balanced Classical Hard + self-play curriculum
+seed: 1342
+n_envs: 2048
+unroll_length: 32
+total_timesteps: 180000000
+n_epochs: 4
+num_minibatches: 16
+learning_rate: 2.0e-5
+lr_end: 2.5e-6
+gamma: 0.995
+gae_lambda: 0.95
+clip_range: 0.10
+vf_coef: 0.5
+ent_coef: 0.0015
+pair_ent_coef: 0.004
+max_grad_norm: 0.5
+hidden_sizes: [512, 512, 256]
+activation: "silu"
+log_std_init: -1.55
+reset_log_std: true
+critic_warmup_updates: 20
+clip_obs: 10.0
+anneal_start: 0.30
+
+curriculum:
+  - [0.35, "classical_hard"]
+  - [1.00, "self_play"]
+
+pool_update_every_steps: 3000000
+pool_max_size: 8
+self_play_classical_prob: 0.55
+opponent_style_rand: true
+
+log_every_updates: 10
+checkpoint_every_steps: 5000000
+eval_every_steps: 10000000
+eval_episodes: 8
