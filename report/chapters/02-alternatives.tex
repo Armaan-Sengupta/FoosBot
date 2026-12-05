@@ -97,7 +97,7 @@ Other rotation options rejected: the large Skygauge servos were about 30\% slowe
 
 
 \section{Motor Selection History}\label{sec:motor-selection-history}
-The linear motor choice changed as sponsorship developed. The November 3 sizing note selected an ODrive D6374 150KV on a 15 mm-radius pulley (about 2.8× continuous torque margin). ODrive subsequently donated NEMA 17 brushless hall-sensor motors (42BLS series; the units received are 42BLS80-24-01), and recommended against using the large M8325s on a small pulley because its rotor inertia would act like 4 kg or more of extra carriage mass (Section~\ref{sec:reflected-rotor-inertia}). The linear motor is the donated 42BLS80-24-01 on a GT2 pulley (Section~\ref{sec:donated-42bls80}; confirm 16T vs 20T), and the M8325s is used only for rotation. The bus voltage moved from 48 V to 24 V on ODrive's advice, so the 42BLS runs at its rated voltage.
+The linear motor choice changed as sponsorship developed. The November 3 sizing note selected an ODrive D6374 150KV on a 15 mm-radius pulley (about 2.8× continuous torque margin). ODrive subsequently donated NEMA 17 brushless hall-sensor motors (42BLS series; the units being donated are 42BLS80-24-01), and recommended against using the large M8325s on a small pulley because its rotor inertia would act like 4 kg or more of extra carriage mass (Section~\ref{sec:reflected-rotor-inertia}). The linear motor is the donated 42BLS80-24-01 on a GT2 16-tooth pulley (Section~\ref{sec:donated-42bls80}), and the M8325s is used only for rotation. The bus voltage moved from 48 V to 24 V on ODrive's advice, so the 42BLS runs at its rated voltage.
 
 
 \section{Rod Sensing Alternatives}\label{sec:rod-sensing-alternatives}
@@ -120,4 +120,4 @@ Two control layers were developed in parallel: a classical predictive controller
 \end{figure}
 
 \section{Selected Design}\label{sec:selected-design}
-The selected design is a full opponent built from four identical bolt-on rod modules, each with a belt-driven linear carriage (42BLS80-24-01 + GT2 pulley) carrying a direct-drive rotation motor (M8325s), an overhead global-shutter camera on a 3030 aluminium frame, 8 ODrive S1 drives on a 24 V bus, and a classical controller plus RL agent trained in MuJoCo.
+The selected design is a full opponent built from four identical bolt-on rod modules, each with a belt-driven linear carriage (42BLS80-24-01 + GT2 16T) carrying a direct-drive rotation motor (M8325s), an overhead global-shutter camera on a 3030 aluminium frame, 8 ODrive S1 drives on a 24 V bus, and a classical controller plus RL agent trained in MuJoCo.

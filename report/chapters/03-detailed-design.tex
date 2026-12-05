@@ -18,7 +18,7 @@ The system has three subsystems:
 \section{Mechanical Design}\label{sec:mechanical-design}
 
 \subsection{Rod module (rung actuator)}\label{sec:rod-module-rung-actuator}
-Each module mounts on the drive side of the table wall. A Studica 250 mm linear slide carries a carriage; a GT2 6 mm belt runs from a 20-tooth pulley on the fixed 42BLS motor around an idler and is clamped to the carriage with two belt clamps. The M8325s rides on the carriage and drives the rod through a printed coupler. The table's handles are removed (they are held by set screws), and the exposed rod end is used for the coupler.
+Each module mounts on the drive side of the table wall. A Studica 250 mm linear slide carries a carriage; a GT2 6 mm belt runs from a 16-tooth pulley on the fixed 42BLS motor around an idler and is clamped to the carriage with two belt clamps. The M8325s rides on the carriage and drives the rod through a printed coupler. The table's handles are removed (they are held by set screws), and the exposed rod end is used for the coupler.
 
 \begin{figure}[htbp]
 \centering
@@ -26,7 +26,7 @@ Each module mounts on the drive side of the table wall. A Studica 250 mm linear 
 \caption{Rod module (rung actuator) assembly, isometric view.}
 \label{fig:rung}
 \end{figure}
-\actionreq{Add a dimensioned layout of the rod module (rail length vs 150 mm stroke, belt path, idler position, motor mount) and confirm the CAD pulley size. The rung-actuator CAD currently models a 16T pulley, while the analysis and BOM use 20T.}
+\actionreq{Add a dimensioned layout of the rod module (rail length vs 150 mm stroke, belt path, idler position, motor mount). The selected pulley is the 16-tooth GT2 already in the rung-actuator CAD.}
 
 \subsection{Rotation coupler}\label{sec:rotation-coupler}
 A 3D-printed PETG coupler transmits torque from the M8325s face to the 5/8 in (15.85 mm) rod. ODrive specifies that torque must go through the motor face's M3 bolt circle (4 × M3 on Ø31 mm) and that the 3 × 6 mm centre pin is only for locating. The coupler bolts to that circle and is cross-bolted through the existing handle hole with a \#10 bolt (the handle hole is about 4.77 mm).
@@ -122,112 +122,101 @@ F &= 81\,\mathrm{N} \label{eq:f}
 \actionreq{The 2 kg rod mass and 3 kg total moving mass are estimates. The design log records that a rod ``weighs a couple of pounds'' (about 1 kg), which conflicts with 2 kg. Weigh a rod, the carriage and the motor and update every number in Section~\ref{sec:linear-axis-analysis}.}
 
 \subsection{Pulley, speed and torque}\label{sec:pulley-speed-and-torque}
-A GT2 belt has a 2 mm pitch, so a 20-tooth pulley moves 40 mm of belt per revolution and has a pitch radius of
+The selected pulley is the 16-tooth GT2 already modelled in the rung-actuator CAD. A GT2 belt has a 2 mm pitch, so a 16-tooth pulley moves 32 mm of belt per revolution and has a pitch radius of
 
 \begin{align}
 r &= N\cdot p / (2\pi ) \nonumber \\
-r &= (20 \times  2\,\mathrm{mm}) / (2\pi ) \nonumber \\
-r &= 40\,\mathrm{mm} / 6.283 \nonumber \\
-r &= 6.37\,\mathrm{mm} \label{eq:r}
+r &= (16 \times  2\,\mathrm{mm}) / (2\pi ) \nonumber \\
+r &= 32\,\mathrm{mm} / 6.283 \nonumber \\
+r &= 5.09\,\mathrm{mm} \label{eq:r}
 \end{align}
-which agrees with the 12.72 mm pitch diameter listed by Gates for a 20-groove 2MGT sprocket~\cite{gates_manual}. The motor speed and torque needed are
+which agrees with the 10.18 mm pitch diameter listed by Gates for a 16-groove 2MGT sprocket~\cite{gates_manual}. The motor speed and torque needed are
 
 \begin{align}
 n &= v / (N\cdot p) \nonumber \\
-n &= 1.5\,\mathrm{m/s} / 0.040\,\mathrm{m/rev} \nonumber \\
-n &= 37.5\,\mathrm{rev/s} \nonumber \\
-n &= 37.5 \times  60 = 2250\,\mathrm{rpm} \label{eq:n}
+n &= 1.5\,\mathrm{m/s} / 0.032\,\mathrm{m/rev} \nonumber \\
+n &= 46.875\,\mathrm{rev/s} \nonumber \\
+n &= 46.875 \times  60 = 2813\,\mathrm{rpm} \label{eq:n}
 \end{align}
 \begin{align}
 \tau_{\mathrm{min}} &= F \cdot  r \nonumber \\
-\tau_{\mathrm{min}} &= 81\,\mathrm{N} \times  0.00637\,\mathrm{m} \nonumber \\
-\tau_{\mathrm{min}} &= 0.52\,\mathrm{N{\cdot}m} \label{eq:tau-min}
+\tau_{\mathrm{min}} &= 81\,\mathrm{N} \times  0.00509\,\mathrm{m} \nonumber \\
+\tau_{\mathrm{min}} &= 0.41\,\mathrm{N{\cdot}m} \label{eq:tau-min}
 \end{align}
-The 42BLS04 datasheet lists 0.25 N·m rated and 0.75 N·m peak torque at 4000 rpm rated speed and 24 V~\cite{altek_42bls}. (This is the original design basis. The donated motors are 42BLS80-24-01 units rated at only 0.185 N·m; see Section~\ref{sec:donated-42bls80}.) The margins are
-
-\begin{align}
-M_\tau  &= \tau_{\mathrm{peak}} / \tau_{\mathrm{min}} \nonumber \\
-M_\tau  &= 0.75\,\mathrm{N{\cdot}m} / 0.52\,\mathrm{N{\cdot}m} \nonumber \\
-M_\tau  &= 1.4 \label{eq:m-tau}
-\end{align}
-\begin{align}
-M_{\mathrm{n}} &= n_{\mathrm{rated}} / n \nonumber \\
-M_{\mathrm{n}} &= 4000\,\mathrm{rpm} / 2250\,\mathrm{rpm} \nonumber \\
-M_{\mathrm{n}} &= 1.8\quad\text{(belt speed at rated speed: 4000/60 × 0.040 = 2.67 m/s)} \label{eq:m-n}
-\end{align}
+The original design basis was the 42BLS04 (0.25 N·m rated, 0.75 N·m peak at 4000 rpm and 24 V~\cite{altek_42bls}). On this 16T pulley those figures would give a 1.8× peak-torque margin and a 1.4× speed margin (belt speed at rated speed: $4000/60 \times 0.032 = 2.13$~m/s). The donated motors are 42BLS80-24-01 units rated at only 0.185 N·m; their margins are in Section~\ref{sec:donated-42bls80}.
 
 \subsection{Continuous torque}\label{sec:continuous-torque}
 For typical play the rod is not at full acceleration. Assuming a typical move at 10 m/s² and a 1.3× friction and inefficiency factor (both assumptions from the Nov 3 sizing note):
 
 \begin{align}
 \tau_{\mathrm{cont}} &= 1.3 \cdot  m \cdot  a_{\mathrm{typ}} \cdot  r \nonumber \\
-\tau_{\mathrm{cont}} &= 1.3 \times  3\,\mathrm{kg} \times  10\,\mathrm{m/s^{2}} \times  0.00637\,\mathrm{m} \nonumber \\
-\tau_{\mathrm{cont}} &= 0.25\,\mathrm{N{\cdot}m} \label{eq:tau-cont}
+\tau_{\mathrm{cont}} &= 1.3 \times  3\,\mathrm{kg} \times  10\,\mathrm{m/s^{2}} \times  0.00509\,\mathrm{m} \nonumber \\
+\tau_{\mathrm{cont}} &= 0.20\,\mathrm{N{\cdot}m} \label{eq:tau-cont}
 \end{align}
-This equals the 42BLS04's 0.25 N·m rated torque, so with a 3 kg moving mass the continuous margin is essentially zero (with the earlier 2 kg estimate it was 0.17 N·m, 1.5× margin).
+That is below the 42BLS04's 0.25 N·m rated torque (1.3× margin) but slightly above the donated 42BLS80-24-01's 0.185 N·m rating (0.93×; Section~\ref{sec:donated-42bls80}).
 
-\actionreq{The 10 m/s² typical acceleration and the 1.3 friction factor are assumptions. Measure carriage friction and estimate a duty cycle from simulation logs (the sim reports about 25–30 m of slide travel per game), then recheck motor heating against the 0.25 N·m rating.}
+\actionreq{The 10 m/s² typical acceleration and the 1.3 friction factor are assumptions. Measure carriage friction and estimate a duty cycle from simulation logs (the sim reports about 25–30 m of slide travel per game), then recheck motor heating against the 0.185 N·m rating of the donated 42BLS80-24-01.}
 
 \subsection{Reflected rotor inertia}\label{sec:reflected-rotor-inertia}
 The rotor's inertia appears as extra translating mass at the belt:
 
 \begin{align}
 m_{\mathrm{eq}} &= J_{\mathrm{rotor}} / r^{2} \nonumber \\
-m_{\mathrm{eq}} &= 9.6\times 10^{-6}\,\mathrm{kg{\cdot}m^{2}} / (0.00637\,\mathrm{m})^{2} \nonumber \\
-m_{\mathrm{eq}} &= 9.6\times 10^{-6} / 4.06\times 10^{-5}\,\mathrm{kg} \nonumber \\
-m_{\mathrm{eq}} &= 0.24\,\mathrm{kg} \label{eq:m-eq}
+m_{\mathrm{eq}} &= 9.6\times 10^{-6}\,\mathrm{kg{\cdot}m^{2}} / (0.00509\,\mathrm{m})^{2} \nonumber \\
+m_{\mathrm{eq}} &= 9.6\times 10^{-6} / 2.59\times 10^{-5}\,\mathrm{kg} \nonumber \\
+m_{\mathrm{eq}} &= 0.37\,\mathrm{kg} \label{eq:m-eq}
 \end{align}
-using 96 g·cm² for the 42BLS04~\cite{altek_42bls}. Including it, the torque for 27 m/s² becomes
+using 96 g·cm² for the 42BLS04~\cite{altek_42bls} (the donated 42BLS80-24-01 has no published rotor inertia). Including it, the torque for 27 m/s² becomes
 
 \begin{align}
 \tau_{\mathrm{tot}} &= (m + m_{\mathrm{eq}}) \cdot  a \cdot  r \nonumber \\
-\tau_{\mathrm{tot}} &= (3\,\mathrm{kg} + 0.24\,\mathrm{kg}) \times  27\,\mathrm{m/s^{2}} \times  0.00637\,\mathrm{m} \nonumber \\
-\tau_{\mathrm{tot}} &= 0.56\,\mathrm{N{\cdot}m} \label{eq:tau-tot}
+\tau_{\mathrm{tot}} &= (3\,\mathrm{kg} + 0.37\,\mathrm{kg}) \times  27\,\mathrm{m/s^{2}} \times  0.00509\,\mathrm{m} \nonumber \\
+\tau_{\mathrm{tot}} &= 0.46\,\mathrm{N{\cdot}m} \label{eq:tau-tot}
 \end{align}
-which is still below the 0.59 N·m belt cap in Section~\ref{sec:belt-capacity}. This is why the M8325s was not used for the linear axis: ODrive estimated its rotor would act like 4 kg or more on a small pulley, so most of its torque would go into spinning itself.
+which is slightly above the 0.43 N·m 16T belt rating in Section~\ref{sec:belt-capacity}. The donated motor's own inertia may differ and still needs to be measured. This is why the M8325s was not used for the linear axis: ODrive estimated its rotor would act like 4 kg or more on a small pulley, so most of its torque would go into spinning itself.
 
 \actionreq{Add the M8325s rotor inertia from a cited source to quantify ODrive's ``4 kg or more'' estimate.}
 
 \subsection{Belt capacity}\label{sec:belt-capacity}
-The belt is a Studica GT2 2 mm pitch, 6 mm wide open belt~\cite{studica_belt}, clamped to the carriage. It was checked against the Gates PowerGrip GT3/2MGT ratings in the Gates Light Power and Precision Drive Design Manual~\cite{gates_manual}. From the 6 mm, 20-groove column of the 2MGT rated-torque table (manual p. 18), the rating is 5.39 lb·in at 2000 rpm and 5.11 lb·in at 2400 rpm. Interpolating to 2250 rpm:
+The belt is a Studica GT2 2 mm pitch, 6 mm wide open belt~\cite{studica_belt}, clamped to the carriage. It was checked against the Gates PowerGrip GT3/2MGT ratings in the Gates Light Power and Precision Drive Design Manual~\cite{gates_manual}. From the 6 mm, 16-groove column of the 2MGT rated-torque table (manual p. 18), the rating is 3.82 lb·in at 2800 rpm and 3.66 lb·in at 3200 rpm. Interpolating to 2813 rpm:
 
 \begin{align}
-\tau_{\mathrm{belt}} &= \tau (2000) - \left[(2250 - 2000) / (2400 - 2000)\right] \times  \left[\tau (2000) - \tau (2400)\right] \nonumber \\
-\tau_{\mathrm{belt}} &= 5.39 - (250 / 400) \times  (5.39 - 5.11)\,\mathrm{lb{\cdot}in} \nonumber \\
-\tau_{\mathrm{belt}} &= 5.39 - 0.625 \times  0.28 = 5.22\,\mathrm{lb{\cdot}in} \nonumber \\
-\tau_{\mathrm{belt}} &= 5.22\,\mathrm{lb{\cdot}in} \times  0.1130\,\mathrm{N{\cdot}m/(lb{\cdot}in)} \nonumber \\
-\tau_{\mathrm{belt}} &= 0.59\,\mathrm{N{\cdot}m} \label{eq:tau-belt}
+\tau_{\mathrm{belt}} &= \tau (2800) - \left[(2813 - 2800) / (3200 - 2800)\right] \times  \left[\tau (2800) - \tau (3200)\right] \nonumber \\
+\tau_{\mathrm{belt}} &= 3.82 - (13 / 400) \times  (3.82 - 3.66)\,\mathrm{lb{\cdot}in} \nonumber \\
+\tau_{\mathrm{belt}} &= 3.82 - 0.0325 \times  0.16 = 3.81\,\mathrm{lb{\cdot}in} \nonumber \\
+\tau_{\mathrm{belt}} &= 3.81\,\mathrm{lb{\cdot}in} \times  0.1130\,\mathrm{N{\cdot}m/(lb{\cdot}in)} \nonumber \\
+\tau_{\mathrm{belt}} &= 0.43\,\mathrm{N{\cdot}m} \label{eq:tau-belt}
 \end{align}
 \begin{align}
 \tau_{\mathrm{min}} &< \tau_{\mathrm{belt}} \nonumber \\
-0.52\,\mathrm{N{\cdot}m} &< 0.59\,\mathrm{N{\cdot}m}\quad\text{(OK, margin 0.59 / 0.52 = 1.13×)} \label{eq:tau-min-2}
+0.41\,\mathrm{N{\cdot}m} &< 0.43\,\mathrm{N{\cdot}m}\quad\text{(OK, margin 0.43 / 0.41 = 1.05×, before the length correction)} \label{eq:tau-min-2}
 \end{align}
-The rated working tension for 2MGT 6 mm long-length belting on a 20-groove sprocket is 39 lb = 173 N (Table~6 of~\cite{gates_manual}):
+The rated working tension for 2MGT 6 mm long-length belting on a 16-groove sprocket is 39 lb = 173 N, the same as for 20 grooves (Table~6 of~\cite{gates_manual}):
 
 \begin{align}
 F &< T_{\mathrm{a}} \nonumber \\
 81\,\mathrm{N} &< 173\,\mathrm{N}\quad\text{(OK, margin 173 / 81 = 2.1×)} \label{eq:f-2}
 \end{align}
-The torque ratings assume 6 or more teeth in mesh on the small sprocket~\cite{gates_manual}. With 180° of wrap on the 20T pulley:
+The torque ratings assume 6 or more teeth in mesh on the small sprocket~\cite{gates_manual}. With 180° of wrap on the 16T pulley:
 
 \begin{align}
 \mathrm{TIM} &= (\theta  / 360^{\circ}) \cdot  N \nonumber \\
-\mathrm{TIM} &= (180^{\circ} / 360^{\circ}) \times  20 \nonumber \\
-\mathrm{TIM} &= 10 \ge  6\quad\text{(OK, no de-rating)} \label{eq:tim}
+\mathrm{TIM} &= (180^{\circ} / 360^{\circ}) \times  16 \nonumber \\
+\mathrm{TIM} &= 8 \ge  6\quad\text{(OK, no de-rating)} \label{eq:tim}
 \end{align}
-Because the motor's 0.75 N·m peak exceeds the belt's 0.59 N·m rating, the drive's current limit is set so the motor cannot exceed the belt rating. The acceleration available at the cap (rotor inertia neglected) is
+The drive's current limit should be set so the motor cannot exceed the belt rating, once the donated motor's torque constant is measured. The acceleration available at the cap (rotor inertia neglected) is
 
 \begin{align}
 a_{\mathrm{cap}} &= \tau_{\mathrm{belt}} / (r \cdot  m) \nonumber \\
-a_{\mathrm{cap}} &= 0.59\,\mathrm{N{\cdot}m} / (0.00637\,\mathrm{m} \times  3\,\mathrm{kg}) \nonumber \\
-a_{\mathrm{cap}} &= 0.59 / 0.0191 \nonumber \\
-a_{\mathrm{cap}} &= 31\,\mathrm{m/s^{2}}\quad\text{(39 m/s² uncapped at 0.75 N·m)} \label{eq:a-cap}
+a_{\mathrm{cap}} &= 0.43\,\mathrm{N{\cdot}m} / (0.00509\,\mathrm{m} \times  3\,\mathrm{kg}) \nonumber \\
+a_{\mathrm{cap}} &= 0.43 / 0.0153 \nonumber \\
+a_{\mathrm{cap}} &= 28\,\mathrm{m/s^{2}} \label{eq:a-cap}
 \end{align}
 \actionreq{Apply the Gates belt-length correction factor (the torque table must be multiplied by it) for our belt length, and confirm the wrap angle from the final idler position. Confirm whether the open long-length belting rating (Table~6 of \cite{gates_manual}) or the endless-belt rating is the correct basis for a clamped carriage belt.}
-\actionreq{Convert the 0.59 N·m cap into an ODrive current limit using the measured 42BLS torque constant (the datasheet torque constant is not yet confirmed for the donated units).}
+\actionreq{Convert the 0.43 N·m 16T belt cap into an ODrive current limit using the measured 42BLS80-24-01 torque constant (no datasheet $K_\mathrm{t}$ is published for these units).}
 
 \subsection{Linear motor fleet}\label{sec:linear-motor-fleet}
-ODrive donated an assortment of 42BLS motors, with at least one 105 W unit (42BLS04). The smaller members of the family are 42BLS02 (0.38 N·m peak) and 42BLS03 (0.56 N·m peak)~\cite{altek_42bls}. A 42BLS02 cannot meet the 0.52 N·m requirement, and a 42BLS03 meets it with only 1.08× margin.
+ODrive's shipment list is four 42BLS80-24-01 units, treated in the next subsection. For reference, smaller 42BLS-family motors in the Altek catalogue are the 42BLS02 (0.38 N·m peak) and 42BLS03 (0.56 N·m peak)~\cite{altek_42bls}. A 42BLS02 could not meet the 0.41 N·m 16T peak requirement; a 42BLS03 would meet it with 1.37× margin. Those models are not the donated units.
 
 \subsection{Donated motor: 42BLS80-24-01}\label{sec:donated-42bls80}
 The motors ODrive is donating are 42BLS80-24-01 units (OMC StepperOnline), not 42BLS04 (shipment in transit as of Dec 4). The vendor lists 24 V, 4000 rpm $\pm$10\% rated speed, 0.185 N·m (18.5 N·cm) rated torque, 4.8 A $\pm$10\% rated current, 77.5 W, 5900 rpm and 0.5 A at no load, 79.2 mm body length, and a Ø5 mm D-cut shaft~\cite{omc_42bls80}. No peak torque, torque constant, phase resistance or rotor inertia is published, so the 0.75 N·m peak and 96 g·cm² used above do not apply to these motors. Against the requirements already derived in this section:
@@ -247,17 +236,16 @@ Rated torque / peak requirement & 0.36× & 0.45× \\
 Torque for 3 kg at 10 m/s² with 1.3 factor & 0.25 N·m & 0.20 N·m \\
 Rated torque / continuous requirement & 0.74× & 0.93× \\
 Acceleration at rated torque (3 kg) & 9.7 m/s² & 12.1 m/s² \\
-Motor speed for 1.5 m/s & 2250 rpm & 2810 rpm \\
+Motor speed for 1.5 m/s & 2250 rpm & 2813 rpm \\
 Rated speed / required speed & 1.8× & 1.4× \\
 No-load belt speed (5900 rpm) & 3.9 m/s & 3.1 m/s \\
 \bottomrule
 \end{tabularx}
 \end{table}
-The speed target is met on either pulley. Torque is not met at the vendor rating: the rated torque is below the continuous requirement on the 20T pulley and covers only about 36\% of the peak requirement. A rough linear estimate from the rated point gives $K_\mathrm{t} \approx 0.185 / 4.8 = 0.039$ N·m/A, so 0.52 N·m would need about 13.5 A, roughly 2.8× the rated current. This is an estimate, not a vendor rating, and it ignores voltage limits at speed and winding temperature.
+The selected pulley is 16T. The speed target is met (1.4×). Torque is not met at the vendor rating: the rated 0.185 N·m covers about 45\% of the 0.41 N·m peak requirement and 93\% of the 0.20 N·m continuous requirement. A rough linear estimate from the rated point gives $K_\mathrm{t} \approx 0.185 / 4.8 = 0.039$ N·m/A, so 0.41 N·m would need about 10.7 A, roughly 2.2× the rated current. This is an estimate, not a vendor rating, and it ignores voltage limits at speed and winding temperature. The 20T column is kept only for comparison with the earlier analysis.
 
-\actionreq{Decide as a team whether the 42BLS80-24-01 stays as the linear motor (running above rated current for short peaks, or on the 16T pulley) or whether motor selection is reopened. Before relying on any peak figure, measure phase resistance, $K_\mathrm{t}$ and temperature rise on one donated unit under the ODrive S1 current limit, and re-derive the margins in this section from the measured values.}
-\actionreq{Confirm which pulley is used: Table~\ref{tab:42bls80-margins} shows both. The BOM lists a 20T pulley, while the rung-actuator CAD models 16T.}
-\actionreq{Count the donated units. The ODrive shipment (four 42BLS80-24-01 per ODrive's list) has not arrived; check every label on arrival.}
+\actionreq{The team is proceeding with the donated 42BLS80-24-01 on the 16T pulley. Before relying on any peak current, measure phase resistance, $K_\mathrm{t}$ and temperature rise on one donated unit under the ODrive S1 current limit, and re-derive the margins in this section from the measured values. The ODrive shipment is expected around 10--11 December, after the 8 December report deadline, so these measurements may still be outstanding at submission.}
+\actionreq{Count the donated units on arrival (four 42BLS80-24-01 per ODrive's list) and check every label.}
 
 \section{Rotation Axis Analysis}\label{sec:rotation-axis-analysis}
 
@@ -362,7 +350,9 @@ The 24 V supply feeds a parallel bus to the 8 ODrive S1 drives (12–48 V input~
 \subsection{Communication and sensors}\label{sec:communication-and-sensors}
 The control computer connects over UART to a microcontroller, which talks to the S1 drives over CAN (the S1 has CAN onboard; the MCU needs a transceiver) and reads the 8 IR sensors through its ADC.
 
-\actionreq{The microcontroller has not been selected. Choose it (ADC channels ≥ 8, CAN, UART/USB) and justify. Add wire gauges and fusing for the 24 V bus at 14.6 A.}
+Figure~\ref{fig:elec} does not yet show how the 8 Cypher MAX encoders are powered or read. The 4 human-side rods have no S1, so those encoders cannot take power or a readout from a drive. A 5 December discussion proposed a custom sensor-hub board that would power and read all 8 Cyphers, with a possible quadrature breakout to the S1s on the powered rods; that choice is not final.
+
+\actionreq{Update Figure~\ref{fig:elec} and this section with the encoder and IR power and data paths. Choose the wiring (S1 encoder ports on the powered rods, a single sensor-hub board for all 8 Cyphers, or a mix) and then select the microcontroller (ADC channels $\ge$ 8, CAN, UART/USB, and enough hardware encoder or timer inputs if the board counts quadrature in software). Add wire gauges and fusing for the 24 V bus at 14.6 A.}
 
 \subsection{Electrical safety and certification}\label{sec:electrical-safety-and-certification}
 A live demonstration requires CSA approval and an MME clinic safety inspection with a power tree diagram. MESS advised that only one CSA attempt is free and a retry costs at least about \$600 CAD, so the design uses certified off-the-shelf supply and drives and keeps all custom wiring at 24 V.
@@ -538,20 +528,20 @@ Ball speed handled & 3.6 m/s & > 100 fps: ball moves ≤ 36 mm per frame (22 mm 
 Response time & < 250 ms & ≈ 172 ms + processing (Table~\ref{tab:estimated-response-time-budget}) & Pending measurement \\
 Rod rotation speed & ≥ 40 rad/s & 251 rad/s ideal, ≈196 rad/s with S1 modulation, at 24 V & Met by analysis \\
 Rotation torque & 0.49 N·m & 3.32 N·m continuous (6.8×) & Met by analysis \\
-Rod linear speed & ≥ 1.2 m/s (design 1.5) & 1.5 m/s at 2250 rpm; 2.67 m/s at rated speed & Met by analysis \\
-Rod linear acceleration & 27 m/s² & ≈31 m/s² at the belt cap (39 uncapped), 3 kg & Met by analysis \\
-Belt load & – & 81 N < 173 N; 0.52 < 0.59 N·m; 10 teeth in mesh & Met by analysis \\
+Rod linear speed & ≥ 1.2 m/s (design 1.5) & 1.5 m/s at 2813 rpm; 2.13 m/s at rated speed (16T) & Met by analysis \\
+Rod linear acceleration & 27 m/s² & ≈28 m/s² at the 16T belt cap, 3 kg (1.05×, before length correction) & Marginal by analysis \\
+Belt load & – & 81 N < 173 N; 0.41 < 0.43 N·m; 8 teeth in mesh (16T, before length correction) & Marginal by analysis \\
 Shot repeatability & ±2 mm & Not yet measured & Pending single-rod demo \\
 Difficulty & Adjustable & Classical presets; RL 40\% vs Hard (sim, constrained) & Sim yes; real pending \\
 Camera coverage & 1.18 × 0.68 m, 30–50 px ball & 1.27 × 0.79 m, ≈53 px & Met by analysis \\
 Rod angle sensing & 0.5° & 0.176° incremental & Met by analysis \\
 Rod linear sensing & 1 mm & Unverified & Pending measurement \\
 Non-destructive retrofit & No drilling & Brackets on existing cabinet bolts & Met by design \\
-Budget & ≤ \$1,800 & \$0 spent; parts donated or loaned & On track \\
+Budget & ≤ \$1,800 & \$40.63 USD shipping paid; remaining budget unspent; parts donated or loaned & On track \\
 \bottomrule
 \end{tabularx}
 \end{table}
 \actionreq{Add a test plan for each ``Pending'' row (method, equipment, pass criterion, date), e.g. ±2 mm repeatability measured from camera tracks of 20 repeated shots.}
 
 \section{Summary of Final Design and Expected Performance}\label{sec:summary-of-final-design}
-FoosBot is a bolt-on kit of four rod modules, an overhead camera frame and a 24 V drive system. Each module translates its rod at up to 1.5 m/s and about 31 m/s² (belt-limited) and spins it to 40 rad/s in about 15 ms, comfortably exceeding the measured human values. The expected response time is about 172 ms plus processing, within the 250 ms target. The camera resolves the ball at about 53 px and 22 mm of travel per frame. The limiting elements are the 6 mm belt's tooth rating, the continuous rating of the linear motor at 3 kg, and supply margin under worst-case two-rod peaks; all three are addressed by current limits and the two-rod rule, and are flagged for measurement during commissioning.
+FoosBot is a bolt-on kit of four rod modules, an overhead camera frame and a 24 V drive system. Each module is designed to translate its rod at 1.5 m/s and about 28 m/s² (16T belt cap, before the length correction) and to spin it to 40 rad/s in about 15 ms. Linear peak torque is not met at the donated motor's vendor-rated 0.185 N·m; whether the 27 m/s² acceleration target is reached depends on measured $K_\mathrm{t}$ and a short-term current above the 4.8 A rating (Section~\ref{sec:donated-42bls80}). Rotation still exceeds the measured human values with margin. The expected response time is about 172 ms plus processing, within the 250 ms target. The camera resolves the ball at about 53 px and 22 mm of travel per frame. The limiting elements are the 6 mm belt's tooth rating, the continuous rating of the linear motor at 3 kg, and supply margin under worst-case two-rod peaks; all three are addressed by current limits and the two-rod rule, and are flagged for measurement during commissioning.
