@@ -13,6 +13,8 @@ import numpy as np
 from stable_baselines3 import PPO, SAC
 from stable_baselines3.common.save_util import load_from_zip_file
 
+from sim.actions.wrappers import PAIR_MASKS_4, PAIR_MASKS_8
+
 
 class PolicyAdapter(ABC):
     """Abstract interface for evaluating any foosball policy on raw or wrapped envs."""
@@ -203,6 +205,70 @@ class NumpyMLPPolicyAdapter(PolicyAdapter):
             pair_idx = int(np.argmax(out[8:14]))
             return np.concatenate([np.array([float(pair_idx)], dtype=np.float32), vel_8]).astype(np.float32)
         return np.clip(out, -1.0, 1.0).astype(np.float32)
+
+
+def mirror_obs_50d(obs_50d: np.ndarray) -> np.ndarray:
+    """Mirror a full 50-D Home observation into Away's Home-canonical frame."""
+    ball = obs_50d[:6].copy()
+    ball[0] = -ball[0]
+    ball[3] = -ball[3]
+    home_rods = obs_50d[6:26].reshape(4, 5)
+    away_rods = obs_50d[26:46].reshape(4, 5)
+    goals = obs_50d[46:50]
+    flip = np.array([1.0, -1.0, 1.0, 1.0, -1.0], dtype=np.float32)
+    new_home = (away_rods * flip).reshape(20)
+    new_away = (home_rods * flip).reshape(20)
+    new_goals = np.array([-goals[2], goals[3], -goals[0], goals[1]], dtype=np.float32)
+    return np.concatenate([ball, new_home, new_away, new_goals]).astype(np.float32)
+
+
+class AwayVelPairAdapter(PolicyAdapter):
+    """Adapts a Home vel_pair MLP checkpoint to play the Away side cleanly."""
+
+    def __init__(
+        self,
+        adapter: NumpyMLPPolicyAdapter,
+        cd_steps: int | None = None,
+        settle_max: float | None = None,
+        w_spin_max: float = 40.0,
+    ) -> None:
+        self.ad = adapter
+        self.cd_steps = int(adapter.pair_switch_cooldown_steps if cd_steps is None else cd_steps)
+        self.settle_max = float(adapter.inactive_rod_settle_max_cmd if settle_max is None else settle_max)
+        self.w_spin_max = float(w_spin_max)
+        self.ap = 0
+        self.cd = 0
+
+    def reset(self, seed: int | None = None) -> None:
+        self.ad.reset(seed)
+        self.ap = 0
+        self.cd = 0
+
+    def act(self, obs_50d: np.ndarray) -> np.ndarray:
+        m50 = mirror_obs_50d(obs_50d)
+        cd_norm = np.array([float(self.cd) / max(1, self.cd_steps)], dtype=np.float32)
+        m55 = np.concatenate([m50, PAIR_MASKS_4[self.ap], cd_norm]).astype(np.float32)
+        out = self.ad.act(m55)
+        req_pair = int(round(float(out[0])))
+        vel_home = np.clip(out[1:9], -1.0, 1.0)
+        can_switch = self.cd == 0
+        eff = req_pair if can_switch else self.ap
+        switched = can_switch and (eff != self.ap)
+        self.ap = eff
+        self.cd = self.cd_steps if switched else max(self.cd - 1, 0)
+        m_rods = m50[6:26].reshape(4, 5)
+        m_spin = np.arctan2(m_rods[:, 1], m_rods[:, 2])
+        m_wv = m_rods[:, 4]
+        wrap_spin = ( -m_spin + np.pi) % (2.0 * np.pi) - np.pi
+        settle_spin = np.clip(
+            (8.0 * wrap_spin - 0.08 * m_wv) / max(self.w_spin_max, 1e-6),
+            -self.settle_max,
+            self.settle_max,
+        )
+        settle_8 = np.stack([np.zeros_like(settle_spin), settle_spin], axis=-1).reshape(8)
+        masked = np.where(PAIR_MASKS_8[eff] > 0.5, vel_home, settle_8)
+        flip = np.array([1.0, -1.0, 1.0, -1.0, 1.0, -1.0, 1.0, -1.0], dtype=np.float32)
+        return np.clip(masked * flip, -1.0, 1.0).astype(np.float32)
 
 
 class CallablePolicyAdapter(PolicyAdapter):

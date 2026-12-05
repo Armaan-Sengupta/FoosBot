@@ -21,7 +21,7 @@ from sim.actions.wrappers import wrap_action_mode
 from sim.classical.controller import ClassicalFoosballPolicy
 from sim.envs.env import FoosballEnv
 from sim.envs.scripted import ScriptedAwayPolicy
-from sim.eval.adapter import CallablePolicyAdapter, NumpyMLPPolicyAdapter, evaluate_matchup
+from sim.eval.adapter import AwayVelPairAdapter, CallablePolicyAdapter, NumpyMLPPolicyAdapter, evaluate_matchup
 from sim.mjx.env import MJXEnvConfig, MJXEnvState, MJXFoosballEnv, PAIR_MASKS_8_JAX
 from sim.mjx.opponents import (
     classical_lite_opponent,
@@ -75,6 +75,8 @@ class MJXPPOConfig:
     pool_max_size: int = 8
     self_play_classical_prob: float = 0.20
     opponent_style_rand: bool = False
+    seed_pool_paths: list[str] = field(default_factory=list)
+    eval_nn_opponent_path: str = ""
 
     # Warm-start / BC-to-RL stabilization
     critic_warmup_updates: int = 0
@@ -86,6 +88,17 @@ class MJXPPOConfig:
     checkpoint_every_steps: int = 2_000_000
     eval_every_steps: int = 5_000_000
     eval_episodes: int = 8
+
+
+def _resolve_ckpt_path(raw: str) -> Path:
+    """Resolve a checkpoint path directly or relative to the sim package root."""
+    p = Path(raw)
+    if p.exists():
+        return p
+    alt = Path(__file__).resolve().parents[2] / raw
+    if alt.exists():
+        return alt
+    raise FileNotFoundError(f"Checkpoint not found at {raw!r} or {alt!r}")
 
 
 def _init_mlp(
@@ -307,6 +320,7 @@ def _run_cpu_eval(
     n_episodes: int = 8,
     *,
     progress: float = 1.0,
+    eval_nn_opponent_path: str = "",
 ) -> tuple[dict[str, float], float]:
     """Evaluate exported GPU checkpoint on CPU MuJoCo FoosballEnv for true parity."""
     adapter = NumpyMLPPolicyAdapter(checkpoint_path, clip_obs=10.0)
@@ -404,13 +418,38 @@ def _run_cpu_eval(
         "cpu_eval/vs_classical_hard_val_oob_h": float(vs_hard_val["oob_home_faults"] / max(1, vs_hard_val["n_episodes"])),
         "cpu_eval/vs_classical_hard_val_reserves": float(vs_hard_val["mean_dead_ball_reserves"]),
     }
-    score = (
-        0.45 * float(vs_hard["home_win_rate"])
-        + 0.35 * float(vs_hard_val["home_win_rate"])
-        + 0.20 * float(vs_med["home_win_rate"])
-        + 0.05 * gd_hard
-        + 0.05 * gd_hard_val
-    )
+    if eval_nn_opponent_path:
+        nn_path = _resolve_ckpt_path(eval_nn_opponent_path)
+        nn_base = NumpyMLPPolicyAdapter(nn_path, clip_obs=10.0)
+        nn_away = AwayVelPairAdapter(
+            nn_base,
+            cd_steps=env_cfg.pair_switch_cooldown_steps,
+            settle_max=env_cfg.inactive_rod_settle_max_cmd,
+            w_spin_max=env_cfg.w_spin_max,
+        )
+        vs_nn = evaluate_matchup(adapter, nn_away, _make_full, n_episodes=n_hard, base_seed=600)
+        gd_nn = (vs_nn["home_wins"] - vs_nn["away_wins"]) / max(1, vs_nn["n_episodes"])
+        metrics["cpu_eval/vs_nn_win_rate"] = float(vs_nn["home_win_rate"])
+        metrics["cpu_eval/vs_nn_goal_diff"] = float(gd_nn)
+        metrics["cpu_eval/vs_nn_oob_h"] = float(vs_nn["oob_home_faults"] / max(1, vs_nn["n_episodes"]))
+        metrics["cpu_eval/vs_nn_reserves"] = float(vs_nn["mean_dead_ball_reserves"])
+        score = (
+            0.35 * float(vs_hard["home_win_rate"])
+            + 0.25 * float(vs_hard_val["home_win_rate"])
+            + 0.15 * float(vs_med["home_win_rate"])
+            + 0.25 * float(vs_nn["home_win_rate"])
+            + 0.05 * gd_hard
+            + 0.05 * gd_hard_val
+            + 0.05 * gd_nn
+        )
+    else:
+        score = (
+            0.45 * float(vs_hard["home_win_rate"])
+            + 0.35 * float(vs_hard_val["home_win_rate"])
+            + 0.20 * float(vs_med["home_win_rate"])
+            + 0.05 * gd_hard
+            + 0.05 * gd_hard_val
+        )
     scripted_weight = 0.05 * max(0.0, 1.0 - float(progress) / 0.30)
     if scripted_weight > 0.0:
         n_scr = max(1, int(n_episodes) // 2)
@@ -520,9 +559,13 @@ def train_mjx_ppo(
         obs_count = jnp.float32(1e-4)
         opt_state = optimizer.init(params)
 
-    # Initial snapshot in PFSP pool if needed
+    # Initial snapshot in PFSP pool plus fixed cross-style league opponents
     if not pfsp_pool:
         pfsp_pool.append((params, obs_mean, obs_var))
+    fixed_pool: list[tuple[dict[str, Any], jax.Array, jax.Array]] = []
+    for raw_seed_path in ppo_cfg.seed_pool_paths:
+        sp, sm, sv, _ = load_policy_npz(_resolve_ckpt_path(str(raw_seed_path)))
+        fixed_pool.append((sp, sm, sv))
 
     env_keys = jax.random.split(k_envs, n_envs)
     v_reset = jax.jit(jax.vmap(env.reset))
@@ -882,18 +925,19 @@ def train_mjx_ppo(
             freeze_actor = jnp.bool_((updates_done_start + update_idx) < int(ppo_cfg.critic_warmup_updates))
             current_opp_name = _select_curriculum_opponent(progress, ppo_cfg.opponent, ppo_cfg.curriculum)
 
-            # PFSP pool sampling when opponent == "self_play"
+            # PFSP + fixed league pool sampling when opponent == "self_play"
             if current_opp_name == "self_play":
                 if py_rng.random() < ppo_cfg.self_play_classical_prob:
                     opp_name_eff = "classical_hard"
                     opp_p, opp_m, opp_v = pfsp_pool[-1]
                 else:
                     opp_name_eff = "self_play"
-                    if len(pfsp_pool) > 1 and py_rng.random() < 0.50:
+                    all_pool = fixed_pool + pfsp_pool
+                    if len(all_pool) > 1 and py_rng.random() < 0.40:
                         opp_p, opp_m, opp_v = pfsp_pool[-1]
                     else:
-                        idx_pool = int(py_rng.integers(0, len(pfsp_pool)))
-                        opp_p, opp_m, opp_v = pfsp_pool[idx_pool]
+                        idx_pool = int(py_rng.integers(0, len(all_pool)))
+                        opp_p, opp_m, opp_v = all_pool[idx_pool]
             else:
                 opp_name_eff = current_opp_name
                 opp_p, opp_m, opp_v = pfsp_pool[-1]
@@ -1005,7 +1049,13 @@ def train_mjx_ppo(
 
             if (completed_steps - last_eval_step) >= int(ppo_cfg.eval_every_steps) or completed_steps >= ppo_cfg.total_timesteps:
                 _save_all(completed_steps, progress, current_opp_name)
-                eval_metrics, eval_score = _run_cpu_eval(latest_npz, env_cfg, n_episodes=int(ppo_cfg.eval_episodes), progress=progress)
+                eval_metrics, eval_score = _run_cpu_eval(
+                    latest_npz,
+                    env_cfg,
+                    n_episodes=int(ppo_cfg.eval_episodes),
+                    progress=progress,
+                    eval_nn_opponent_path=ppo_cfg.eval_nn_opponent_path,
+                )
                 for ek, ev in eval_metrics.items():
                     writer.add_scalar(ek, ev, completed_steps)
                 writer.flush()
