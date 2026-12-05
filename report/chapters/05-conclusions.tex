@@ -5,7 +5,7 @@ Recommendations for the next phase:
 
 \begin{itemize}
   \item Measure the inputs that the analysis currently assumes: rod mass and inertia, carriage friction, motor \ensuremath{K_{\mathrm{t}}}, ball diameter and coefficient of restitution.
-  \item Set the linear drive current cap from the measured \ensuremath{K_{\mathrm{t}}} so the motor cannot exceed the 16T belt's 0.43 N·m rating; consider a 9 mm belt (1.64× rating~\cite{gates_manual}) if more acceleration is needed.
+  \item Set the linear drive current cap from the measured \ensuremath{K_{\mathrm{t}}} so the motor cannot exceed the 16T, 6 mm belt's 0.43 N·m rating. If the belt or the 42BLS80-24-01 limits rail speed in practice, replace both with a stronger motor and larger-diameter pulleys on a GT5 belt.
   \item Align the simulation's actuator limits with the measured hardware before the next training round, then add actuator and camera-noise domain randomisation.
   \item Run the JAI vs Cognex trial with explicit pass/fail criteria (latency, detection rate, position error) and decide on lighting.
   \item Measure end-to-end latency and shot repeatability on the single-rod prototype before replicating to four rods.

@@ -212,11 +212,13 @@ a_{\mathrm{cap}} &= 0.43\,\mathrm{N{\cdot}m} / (0.00509\,\mathrm{m} \times  3\,\
 a_{\mathrm{cap}} &= 0.43 / 0.0153 \nonumber \\
 a_{\mathrm{cap}} &= 28\,\mathrm{m/s^{2}} \label{eq:a-cap}
 \end{align}
-The 1.05× torque margin is before the Gates length-correction factor, which is often less than 1 for short belts, and before any service factor for shock loads (hard kicks). The selected belt remains the donated 6 mm Studica GT2. A wider belt would raise the rating without increasing the motor torque the way a 20T pulley would (0.52 N·m peak need, 1.14× belt margin at 6 mm). Gates lists width multipliers of 0.60, 1.00, 1.64 and 2.32 for 4, 6, 9 and 12 mm 2MGT belts~\cite{gates_manual}. Applied to the 0.43 N·m 16T, 6 mm rating:
+The 1.05× torque margin is before the Gates length-correction factor, which is often less than 1 for short belts, and before any service factor for shock loads (hard kicks). The design uses the donated 6 mm Studica GT2 belts with the 16T pulleys already in the CAD. The ODrive current limit will be set to this 0.43 N·m belt rating once the 42BLS80-24-01 torque constant is measured, so the motor cannot exceed the belt cap.
+
+A wider GT2 belt would raise the rating without increasing the motor torque the way a 20T pulley would (0.52 N·m peak need and only 1.14× belt margin at 6 mm). Table~\ref{tab:belt-width-margins} records that comparison. Those wider options were not adopted: the 6 mm belts are already on hand, and if the belt limits rail speed in practice the 42BLS80-24-01 becomes limiting at the same time. The planned upgrade in that event is a stronger motor with larger-diameter pulleys on a GT5 belt, which can supply the extra torque those pulleys require.
 
 \begin{table}[htbp]
 \centering
-\caption{16T belt torque rating versus width (Gates 2MGT multipliers on the 6 mm rating at 2813 rpm; length correction not applied)}
+\caption{16T belt torque rating versus width (Gates 2MGT multipliers on the 6 mm rating at 2813 rpm; length correction not applied). The 6 mm belt is the selected design; wider rows are the alternatives that were considered and not adopted.}
 \label{tab:belt-width-margins}
 \small
 \begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X@{}}
@@ -230,11 +232,10 @@ The 1.05× torque margin is before the Gates length-correction factor, which is 
 \bottomrule
 \end{tabularx}
 \end{table}
-The 10 mm row is a linear interpolation between the 9 mm and 12 mm multipliers; Gates does not list a 10 mm 2MGT width, so a 10 mm belt would have to be rated by its own vendor. A wider belt also needs matching pulleys, idlers and clamps; the current CAD and donated belts are 6 mm.
+The 10 mm row is a linear interpolation between the 9 mm and 12 mm multipliers; Gates does not list a 10 mm 2MGT width.
 
 \actionreq{Apply the Gates belt-length correction factor (the torque table must be multiplied by it) for our belt length, and confirm the wrap angle from the final idler position. Confirm whether the open long-length belting rating (Table~6 of \cite{gates_manual}) or the endless-belt rating is the correct basis for a clamped carriage belt.}
-\actionreq{The 16T, 6 mm belt is only 1.05× the peak torque need, before the length correction. Decide whether to keep 6 mm or move to a Gates-listed 9 mm belt (1.7×) or a vendor-rated 10 mm belt (about 1.9× if the interpolated multiplier holds). Do not switch to 20T only to help the belt: that raises the motor peak need from 0.41 N·m to 0.52 N·m. If a wider belt is chosen, update the pulleys, idlers, clamps, CAD and BOM.}
-\actionreq{Convert the 0.43 N·m 16T belt cap into an ODrive current limit using the measured 42BLS80-24-01 torque constant (no datasheet $K_\mathrm{t}$ is published for these units).}
+\actionreq{Convert the 0.43 N·m 16T, 6 mm belt cap into an ODrive current limit using the measured 42BLS80-24-01 torque constant (no datasheet $K_\mathrm{t}$ is published for these units).}
 
 \subsection{Linear motor fleet}\label{sec:linear-motor-fleet}
 ODrive's shipment list is four 42BLS80-24-01 units, treated in the next subsection. For reference, smaller 42BLS-family motors in the Altek catalogue are the 42BLS02 (0.38 N·m peak) and 42BLS03 (0.56 N·m peak)~\cite{altek_42bls}. A 42BLS02 could not meet the 0.41 N·m 16T peak requirement; a 42BLS03 would meet it with 1.37× margin. Those models are not the donated units.
