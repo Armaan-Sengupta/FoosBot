@@ -212,7 +212,28 @@ a_{\mathrm{cap}} &= 0.43\,\mathrm{N{\cdot}m} / (0.00509\,\mathrm{m} \times  3\,\
 a_{\mathrm{cap}} &= 0.43 / 0.0153 \nonumber \\
 a_{\mathrm{cap}} &= 28\,\mathrm{m/s^{2}} \label{eq:a-cap}
 \end{align}
+The 1.05× torque margin is before the Gates length-correction factor, which is often less than 1 for short belts, and before any service factor for shock loads (hard kicks). The selected belt remains the donated 6 mm Studica GT2. A wider belt would raise the rating without increasing the motor torque the way a 20T pulley would (0.52 N·m peak need, 1.14× belt margin at 6 mm). Gates lists width multipliers of 0.60, 1.00, 1.64 and 2.32 for 4, 6, 9 and 12 mm 2MGT belts~\cite{gates_manual}. Applied to the 0.43 N·m 16T, 6 mm rating:
+
+\begin{table}[htbp]
+\centering
+\caption{16T belt torque rating versus width (Gates 2MGT multipliers on the 6 mm rating at 2813 rpm; length correction not applied)}
+\label{tab:belt-width-margins}
+\small
+\begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X@{}}
+\toprule
+\textbf{Width} & \textbf{Multiplier} & \textbf{Rating} & \textbf{Margin vs 0.41 N·m} \\
+\midrule
+6 mm (selected) & 1.00 & 0.43 N·m & 1.05× \\
+9 mm (Gates listed) & 1.64 & 0.70 N·m & 1.7× \\
+10 mm (interpolated) & 1.87 & 0.80 N·m & 1.9× \\
+12 mm (Gates listed) & 2.32 & 1.00 N·m & 2.4× \\
+\bottomrule
+\end{tabularx}
+\end{table}
+The 10 mm row is a linear interpolation between the 9 mm and 12 mm multipliers; Gates does not list a 10 mm 2MGT width, so a 10 mm belt would have to be rated by its own vendor. A wider belt also needs matching pulleys, idlers and clamps; the current CAD and donated belts are 6 mm.
+
 \actionreq{Apply the Gates belt-length correction factor (the torque table must be multiplied by it) for our belt length, and confirm the wrap angle from the final idler position. Confirm whether the open long-length belting rating (Table~6 of \cite{gates_manual}) or the endless-belt rating is the correct basis for a clamped carriage belt.}
+\actionreq{The 16T, 6 mm belt is only 1.05× the peak torque need, before the length correction. Decide whether to keep 6 mm or move to a Gates-listed 9 mm belt (1.7×) or a vendor-rated 10 mm belt (about 1.9× if the interpolated multiplier holds). Do not switch to 20T only to help the belt: that raises the motor peak need from 0.41 N·m to 0.52 N·m. If a wider belt is chosen, update the pulleys, idlers, clamps, CAD and BOM.}
 \actionreq{Convert the 0.43 N·m 16T belt cap into an ODrive current limit using the measured 42BLS80-24-01 torque constant (no datasheet $K_\mathrm{t}$ is published for these units).}
 
 \subsection{Linear motor fleet}\label{sec:linear-motor-fleet}

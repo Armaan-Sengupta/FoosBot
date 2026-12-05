@@ -11,9 +11,9 @@ Practice at this level has four barriers. Partner access: practice depends on an
 \caption{The four barriers to effective practice for competitive players (FDP slide 3).}
 \label{fig:barriers}
 \end{figure}
-Robotic foosball has been attempted before, including a 2002 UW capstone that tracked the ball with lasers, the 2018 UW FoosFighter capstone (whose table we now use), EPFL's table (rod rotation sensed with a laser time-of-flight sensor and a curved ramp), a Catania/STMicroelectronics design with an under-table camera, and designs using RC-servo linkages that proved too slow. The consistent lesson from these projects is that ball tracking and actuator speed are the hard problems. Commercial products exist for single-rod goalie training, but none provides a complete opponent.
+Robotic foosball has been attempted before, including a 2002 UW capstone that tracked the ball with lasers, the 2018 UW FoosFighter capstone (whose table we now use)~\cite{foosfighter}, EPFL's long-running babyfoot project~\cite{epfl_babyfoot}, a University of Catania/STMicroelectronics design with an under-table camera~\cite{forte_catania_st}, and Cohen's 2022 IEEE Spectrum neuromorphic foosball table~\cite{cohen2022foosball}. Designs using RC-servo linkages have also been tried and proved too slow. The consistent lesson from these projects is that ball tracking and actuator speed are the hard problems. Commercial training devices such as FoosFit motorize a single rod (including the goalie) for drills~\cite{foosfit}, but none provides a complete opponent.
 
-\actionreq{Add citations (URLs or papers) for each prior foosball robot named above (EPFL, Catania/ST, FoosFighter, IEEE NeuroFoosball, commercial goalie trainer). Only the FoosFighter repository (\texttt{github.com/\allowbreak{}sarimzafar/\allowbreak{}foosfighter}) is confirmed so far.}
+\actionreq{Add a citation for the 2002 UW laser-tracking capstone, and confirm any remaining descriptive details (the earlier draft's ``laser time-of-flight sensor and curved ramp'' on the EPFL table was not verified against the cited project page).}
 The project began as one of three directions considered (an under-table air-hockey robot, the OpenCAL printer, and an autonomous foosball table). Foosball was selected in September 2026. The table is a competition table loaned by Prof. James Tung (Neural Rehabilitation Engineering Lab), most likely a Tornado T-3000. Two longer-term extensions motivated the platform choice: gamified rehabilitation for patients with spinal or nervous-system injuries, and a physical ``AI gym'' for studying how learned agents behave outside simulation. Both depend on first building a competitive training robot, which is the scope of this report.
 
 \begin{figure}[htbp]
@@ -59,7 +59,7 @@ Table~\ref{tab:engineering-specifications} lists the engineering specifications.
 \textbf{Type} & \textbf{Specification} & \textbf{Target} & \textbf{Basis} \\
 \midrule
 Constraint & Ball speed handled & 3.6 m/s (≈13 km/h) & Measured in play on our table (Section~\ref{sec:derivation-of-motion-requirements}) \\
-Constraint & Response time (ball event to rod motion complete) & < 250 ms & Typical human reaction time \\
+Constraint & Response time (ball event to rod motion complete) & < 250 ms & Conservative allowance above typical simple visual reaction time (about 190--220~ms)~\cite{brebner1980,laming1968,kosinski2013} \\
 Constraint & Rod rotation speed & ≥ 40 rad/s, reached in ≤ 100 ms & 37.7 rad/s measured in play, rounded up \\
 Constraint & Rod linear speed and acceleration & ≥ 1.2 m/s measured, design 1.5 m/s at 27 m/s² & Measured in play, with margin on speed \\
 Constraint & Linear stroke & 150 mm & Rod travel on the table \\
@@ -75,7 +75,7 @@ Criterion & Camera coverage & Full 1.18 × 0.68 m playfield, 30–50 px across t
 \bottomrule
 \end{tabularx}
 \end{table}
-\actionreq{The response-time constraint is ``faster than human reaction time (250 ms)''. Add a citation for the 250 ms figure, and define exactly what interval is measured (camera frame to rod at target?).}
+The 250~ms budget is a conservative allowance, not a mean laboratory simple-reaction time. Reviews of that literature give about 190~ms as the long-accepted mean simple visual reaction time for college-age adults~\cite{brebner1980,kosinski2013}, and Laming reported a mean simple reaction time of 220~ms~\cite{laming1968}. The interval we use is already defined in Table~\ref{tab:engineering-specifications} as ball event to rod motion complete, which includes sensing, computation and the rod arriving on target, so it is longer than a simple key-press reaction.
 \actionreq{Inconsistent playfield size: the deck uses 1.18 × 0.68 m, the simulation uses 1.20 × 0.68 m, the FoosFighter code uses 1179 × 680 mm and the published T-3000 caliper figures are 1197 × 683 mm. Measure our table and use one value everywhere.}
 
 \section{Derivation of Motion Requirements from Measured Play}\label{sec:derivation-of-motion-requirements}
