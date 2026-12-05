@@ -54,7 +54,8 @@ The ODrive S1 mounts directly on each motor and reads a diametric magnet on the 
 \caption{42BLS with Cypher MAX and ODrive S1 on the rear shaft.}
 \label{fig:bls42}
 \end{figure}
-\actionreq{Confirm the 42BLS rear-shaft diameter (Ø5 mm assumed in CAD) and the ACC-HS04 heatsink geometry (approximated in CAD) when the ODrive shipment arrives.}
+The vendor lists the 42BLS80-24-01 rear shaft as Ø5 mm, 13.5 mm long, matching the CAD~\cite{omc_42bls80}.
+\actionreq{Confirm the ACC-HS04 heatsink geometry (approximated in CAD) when the ODrive shipment arrives.}
 \actionreq{Clarify the sensing architecture: the deck says Cypher MAX encoders measure rotation on all 8 rods and IR sensors measure linear position, but the 42BLS CAD mounts a Cypher MAX on the linear motor's rear shaft (which would measure the powered rods' linear position through the pulley). State which sensor is used for what on powered vs unpowered rods.}
 
 \subsection{Table bracket and camera frame}\label{sec:table-bracket-and-camera}
@@ -142,7 +143,7 @@ n &= 37.5 \times  60 = 2250\,\mathrm{rpm} \label{eq:n}
 \tau_{\mathrm{min}} &= 81\,\mathrm{N} \times  0.00637\,\mathrm{m} \nonumber \\
 \tau_{\mathrm{min}} &= 0.52\,\mathrm{N{\cdot}m} \label{eq:tau-min}
 \end{align}
-The 42BLS04 datasheet lists 0.25 N·m rated and 0.75 N·m peak torque at 4000 rpm rated speed and 24 V~\cite{altek_42bls}. The margins are
+The 42BLS04 datasheet lists 0.25 N·m rated and 0.75 N·m peak torque at 4000 rpm rated speed and 24 V~\cite{altek_42bls}. (This is the original design basis. The donated motors are 42BLS80-24-01 units rated at only 0.185 N·m; see Section~\ref{sec:donated-42bls80}.) The margins are
 
 \begin{align}
 M_\tau  &= \tau_{\mathrm{peak}} / \tau_{\mathrm{min}} \nonumber \\
@@ -228,7 +229,35 @@ a_{\mathrm{cap}} &= 31\,\mathrm{m/s^{2}}\quad\text{(39 m/s² uncapped at 0.75 N�
 \subsection{Linear motor fleet}\label{sec:linear-motor-fleet}
 ODrive donated an assortment of 42BLS motors, with at least one 105 W unit (42BLS04). The smaller members of the family are 42BLS02 (0.38 N·m peak) and 42BLS03 (0.56 N·m peak)~\cite{altek_42bls}. A 42BLS02 cannot meet the 0.52 N·m requirement, and a 42BLS03 meets it with only 1.08× margin.
 
-\actionreq{Read the labels on the donated 42BLS motors when they arrive. If fewer than four are 42BLS04, assign the largest motors to the heaviest rods (goalie and 5-bar) and state the reduced acceleration for the others, or source additional 42BLS04s.}
+\subsection{Donated motor: 42BLS80-24-01}\label{sec:donated-42bls80}
+The motors ODrive is donating are 42BLS80-24-01 units (OMC StepperOnline), not 42BLS04 (shipment in transit as of Dec 4). The vendor lists 24 V, 4000 rpm $\pm$10\% rated speed, 0.185 N·m (18.5 N·cm) rated torque, 4.8 A $\pm$10\% rated current, 77.5 W, 5900 rpm and 0.5 A at no load, 79.2 mm body length, and a Ø5 mm D-cut shaft~\cite{omc_42bls80}. No peak torque, torque constant, phase resistance or rotor inertia is published, so the 0.75 N·m peak and 96 g·cm² used above do not apply to these motors. Against the requirements already derived in this section:
+
+\begin{table}[htbp]
+\centering
+\caption{42BLS80-24-01 against the linear-axis requirements (vendor rated values; 3 kg moving mass, rotor inertia neglected)}
+\label{tab:42bls80-margins}
+\small
+\begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X@{}}
+\toprule
+\textbf{Quantity} & \textbf{20T pulley (r = 6.37 mm)} & \textbf{16T pulley (r = 5.09 mm)} \\
+\midrule
+Belt force at 0.185 N·m rated torque & 29 N & 36 N \\
+Torque for 81 N peak force & 0.52 N·m & 0.41 N·m \\
+Rated torque / peak requirement & 0.36× & 0.45× \\
+Torque for 3 kg at 10 m/s² with 1.3 factor & 0.25 N·m & 0.20 N·m \\
+Rated torque / continuous requirement & 0.74× & 0.93× \\
+Acceleration at rated torque (3 kg) & 9.7 m/s² & 12.1 m/s² \\
+Motor speed for 1.5 m/s & 2250 rpm & 2810 rpm \\
+Rated speed / required speed & 1.8× & 1.4× \\
+No-load belt speed (5900 rpm) & 3.9 m/s & 3.1 m/s \\
+\bottomrule
+\end{tabularx}
+\end{table}
+The speed target is met on either pulley. Torque is not met at the vendor rating: the rated torque is below the continuous requirement on the 20T pulley and covers only about 36\% of the peak requirement. A rough linear estimate from the rated point gives $K_\mathrm{t} \approx 0.185 / 4.8 = 0.039$ N·m/A, so 0.52 N·m would need about 13.5 A, roughly 2.8× the rated current. This is an estimate, not a vendor rating, and it ignores voltage limits at speed and winding temperature.
+
+\actionreq{Decide as a team whether the 42BLS80-24-01 stays as the linear motor (running above rated current for short peaks, or on the 16T pulley) or whether motor selection is reopened. Before relying on any peak figure, measure phase resistance, $K_\mathrm{t}$ and temperature rise on one donated unit under the ODrive S1 current limit, and re-derive the margins in this section from the measured values.}
+\actionreq{Confirm which pulley is used: Table~\ref{tab:42bls80-margins} shows both. The BOM lists a 20T pulley, while the rung-actuator CAD models 16T.}
+\actionreq{Count the donated units. The ODrive shipment (four 42BLS80-24-01 per ODrive's list) has not arrived; check every label on arrival.}
 
 \section{Rotation Axis Analysis}\label{sec:rotation-axis-analysis}
 
