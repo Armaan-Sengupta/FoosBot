@@ -21,6 +21,7 @@ from sim.eval.adapter import (
     NumpyMLPPolicyAdapter,
     evaluate_matchup,
 )
+from scripts.analyze_hardware_and_skills import run_diagnostics_suite
 from scripts.eval_koth_h2h import run_koth_h2h
 
 SIM_ROOT = Path(__file__).resolve().parent.parent
@@ -234,6 +235,19 @@ def run_suite(
 
     md_path.write_text("\n".join(md_lines) + "\n", encoding="utf-8")
     print(f"[EVAL_SUITE] Wrote {json_path} and {md_path}", flush=True)
+
+    # Run 120-rollout FFT spectral, control-effort p99, and state/OOB-zone/skill diagnostics on CPU
+    diag = run_diagnostics_suite(
+        skills_dir,
+        n_episodes=max(100, int(drill_episodes) + 40),
+        workers=workers,
+        latency_steps=latency_steps,
+    )
+    summary["hardware_and_skill_diagnostics"] = {
+        "n_episodes_per_policy": diag.get("n_episodes_per_policy", 120),
+        "report_path": str(eval_dir / "hardware_and_skill_diagnostics.md"),
+    }
+    json_path.write_text(json.dumps(summary, indent=2), encoding="utf-8")
     return summary
 
 
