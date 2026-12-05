@@ -14,7 +14,23 @@ from mujoco import mjx
 import numpy as np
 
 from sim.actions.wrappers import PAIR_MASKS_4, PAIR_MASKS_8
-from sim.envs.env import AWAY_PLAYER_GEOMS, HOME_PLAYER_GEOMS, MODEL_VARIANTS, ROD_NAMES, WALL_PREFIXES
+from sim.envs.env import (
+    AWAY_PLAYER_GEOMS,
+    HOME_PLAYER_FIG_GEOMS,
+    HOME_PLAYER_GEOMS,
+    MODEL_VARIANTS,
+    ROD_NAMES,
+    WALL_PREFIXES,
+)
+from sim.events.skills import (
+    DEBOUNCE_MIN_DIST_M,
+    DEBOUNCE_MIN_STEPS,
+    PASS_CATCH_MAX_SPEED,
+    PASS_CATCH_WINDOW_STEPS,
+    SIDEWALL_DEBOUNCE_STEPS,
+    SKILL_ROLLING_WINDOW_STEPS,
+    TASK_MODES,
+)
 
 PAIR_MASKS_4_JAX = jnp.asarray(PAIR_MASKS_4, dtype=jnp.float32)
 PAIR_MASKS_8_JAX = jnp.asarray(PAIR_MASKS_8, dtype=jnp.float32)
@@ -59,8 +75,9 @@ class MJXEnvConfig:
     control_rod: str | None = None  # None | "gk" | "def" | "mid" | "fwd"
     obs_mode: str | None = None  # None -> "reduced" if control_rod else "full"
     task: str = "B"  # "A" | "B" | "C"
-    action_mode: str = "pos_pd"  # "vel" | "vel_pair" | "pos_pd" | "hybrid"
-    reset_mode: str = "random"  # "random" | "rod_targeted" | "goalie_shots"
+    task_mode: str = "game_baseline"  # "game_baseline" | "game_skilled" | "drill_dribble" | "drill_bank" | "drill_pass"
+    action_mode: str = "vel"  # "vel" | "vel_pair" | "pos_pd" | "hybrid"
+    reset_mode: str = "random"  # "random" | "rod_targeted" | "goalie_shots" | "drill_dribble" | "drill_bank" | "drill_pass"
     frame_skip: int = 20
     max_episode_steps: int = 3000
     dead_ball_reserve_steps: int = 150
@@ -68,11 +85,17 @@ class MJXEnvConfig:
     dead_ball_reachable_steps: int = 200
     v_slide_max: float = 1.5
     w_spin_max: float = 40.0
-    max_active_rods: int = 0
+    max_active_rods: int = 2
     pair_switch_cooldown_steps: int = 10
     pair_switch_penalty: float = 0.002
     inactive_rod_settle_max_cmd: float = 0.0
     domain_rand: bool = False
+    fixed_latency_steps: int = 0
+    latency_min_steps: int = 1
+    latency_max_steps: int = 3
+    debounce_steps: int = DEBOUNCE_MIN_STEPS
+    debounce_dist_m: float = DEBOUNCE_MIN_DIST_M
+    skill_rolling_window_steps: int = SKILL_ROLLING_WINDOW_STEPS
 
     # MJX solver tuning (kept close to CPU implicitfast/pyramidal)
     mjx_iterations: int = 4
@@ -131,12 +154,12 @@ class MJXEnvConfig:
     save_max_prev_vx: float = -0.4
     save_min_post_vx: float = -0.1
 
-    # Domain randomization amplitudes when domain_rand=True
-    obs_noise_ball_pos: float = 0.003
-    obs_noise_ball_vel: float = 0.04
-    obs_noise_rod_slide: float = 0.002
-    obs_noise_rod_vel: float = 0.04
-    ctrl_scale_jitter: float = 0.10
+    # Domain randomization amplitudes when domain_rand=True (gentle hardware DR)
+    obs_noise_ball_pos: float = 0.0015
+    obs_noise_ball_vel: float = 0.025
+    obs_noise_rod_slide: float = 0.001
+    obs_noise_rod_vel: float = 0.025
+    ctrl_scale_jitter: float = 0.06
 
 
 class MJXEnvState(NamedTuple):
@@ -180,6 +203,55 @@ class MJXEnvState(NamedTuple):
     ep_dead_reserves_gap: jax.Array
     ep_dead_reserves_home: jax.Array
     ep_dead_reserves_away: jax.Array
+    # Latency buffers & delays (1-3 control steps = 10-30 ms)
+    obs_delay_buf: jax.Array  # shape (4, obs_dim)
+    act_delay_buf: jax.Array  # shape (4, action_dim)
+    obs_delay_steps: jax.Array
+    act_delay_steps: jax.Array
+    # Debounced per-figure skill tracking & 2.5s rolling skill buffer
+    last_fig_rod: jax.Array
+    last_fig_idx: jax.Array
+    last_fig_step: jax.Array
+    last_fig_ball_xy: jax.Array  # shape (2,)
+    last_sidewall_id: jax.Array
+    last_sidewall_step: jax.Array
+    wall_contacts_after_home_touch: jax.Array
+    pending_pass_catch: jax.Array
+    pass_53_step: jax.Array
+    last_adj_dribble_step: jax.Array
+    last_skip_dribble_step: jax.Array
+    last_pass_53_step: jax.Array
+    last_bank_step: jax.Array
+    ep_dribble_adj: jax.Array
+    ep_dribble_skip: jax.Array
+    ep_dribble_3bar_12: jax.Array
+    ep_dribble_3bar_23: jax.Array
+    ep_dribble_3bar_13: jax.Array
+    ep_dribble_5bar: jax.Array
+    ep_pass_5_to_3: jax.Array
+    ep_pass_5_to_3_catch: jax.Array
+    ep_sidewall_bounces: jax.Array
+    ep_max_shot_wall_bounces: jax.Array
+    ep_bank_shaped: jax.Array
+    ep_goal_adj_dribble: jax.Array
+    ep_goal_skip_dribble: jax.Array
+    ep_goal_pass_53: jax.Array
+    ep_goal_bank: jax.Array
+    ep_goal_multi_bank: jax.Array
+    ep_skill_assisted_goal: jax.Array
+    ep_home_possession_steps: jax.Array
+
+
+def _cap_top_k_rods_jax(vec_8d: jax.Array, max_active: int) -> jax.Array:
+    """Keep top ``max_active`` rods by normalized command norm and zero the remaining rods."""
+    if max_active <= 0 or max_active >= 4:
+        return vec_8d
+    cmds = vec_8d.reshape(4, 2)
+    tie_eps = jnp.array([0.0, 1e-7, 2e-7, 3e-7], dtype=jnp.float32)
+    scores = jnp.hypot(cmds[:, 0], cmds[:, 1]) + tie_eps
+    kth = jnp.sort(scores)[4 - max_active]
+    active_mask = scores >= kth
+    return jnp.where(active_mask[:, None], cmds, 0.0).reshape(8)
 
 
 def wrap_pi_jax(x: jax.Array) -> jax.Array:
@@ -342,6 +414,9 @@ class MJXFoosballEnv:
         self.obs_mode = obs_mode
 
         self.task = str(self.cfg.task).strip().upper()
+        self.task_mode = str(self.cfg.task_mode).strip().lower()
+        if self.task_mode not in TASK_MODES:
+            raise ValueError(f"task_mode must be one of {TASK_MODES}, got {self.cfg.task_mode!r}")
         self.action_mode = str(self.cfg.action_mode).strip().lower()
         self.reset_mode = str(self.cfg.reset_mode).strip().lower()
         if self.action_mode == "vel_pair":
@@ -503,21 +578,31 @@ class MJXFoosballEnv:
             dtype=jnp.float32,
         )
 
-        # Contact geom lookup tables: team (0=other, 1=home, 2=away, 3=wall_not_floor) & rod (0..3, -1)
+        # Contact geom lookup tables: team (0=other, 1=home, 2=away, 3=wall_not_floor), rod (0..3, -1), fig (0..4, -1), sidewall (0, 1=+y, 2=-y)
         geom_team = np.zeros(mj_model.ngeom, dtype=np.int32)
         geom_rod = np.full(mj_model.ngeom, -1, dtype=np.int32)
+        geom_fig = np.full(mj_model.ngeom, -1, dtype=np.int32)
+        geom_sidewall = np.zeros(mj_model.ngeom, dtype=np.int32)
         for gid in range(mj_model.ngeom):
             gname = mujoco.mj_id2name(mj_model, mujoco.mjtObj.mjOBJ_GEOM, gid) or ""
             if gname in HOME_PLAYER_GEOMS:
                 geom_team[gid] = 1
                 geom_rod[gid] = ROD_NAMES.index(HOME_PLAYER_GEOMS[gname])
+                if gname in HOME_PLAYER_FIG_GEOMS:
+                    geom_fig[gid] = HOME_PLAYER_FIG_GEOMS[gname][1]
             elif gname in AWAY_PLAYER_GEOMS:
                 geom_team[gid] = 2
                 geom_rod[gid] = ROD_NAMES.index(AWAY_PLAYER_GEOMS[gname])
             elif (gname.startswith(WALL_PREFIXES) or gname.startswith("ramp_")) and "floor" not in gname and not gname.startswith("goal_"):
                 geom_team[gid] = 3
+                if gname == "wall_pos_y":
+                    geom_sidewall[gid] = 1
+                elif gname == "wall_neg_y":
+                    geom_sidewall[gid] = 2
         self._geom_team = jnp.asarray(geom_team, dtype=jnp.int32)
         self._geom_rod = jnp.asarray(geom_rod, dtype=jnp.int32)
+        self._geom_fig = jnp.asarray(geom_fig, dtype=jnp.int32)
+        self._geom_sidewall = jnp.asarray(geom_sidewall, dtype=jnp.int32)
 
         self._fig_ys_pad = jnp.asarray(DEFAULT_FIGURE_YS_PAD, dtype=jnp.float32)
         self._fig_valid = jnp.asarray(DEFAULT_FIGURE_VALID, dtype=bool)
@@ -694,6 +779,36 @@ class MJXFoosballEnv:
             ball_v = jnp.array([direction[0] * speed, direction[1] * speed, 0.0, 0.0, 0.0, 0.0], dtype=jnp.float32)
             return jnp.array([ball_x, ball_y], dtype=jnp.float32), ball_v, jnp.zeros(n_slides, dtype=jnp.float32)
 
+        if self.reset_mode in ("drill_dribble", "drill_bank", "drill_pass"):
+            slide_jitter = jax.random.uniform(k5, (n_slides,), minval=-1.0, maxval=1.0) * (self._all_slide_spans * (0.25 / 0.30))
+            if self.reset_mode == "drill_dribble":
+                rod_idx = jnp.where(jax.random.uniform(k1, ()) < 0.70, jnp.int32(3), jnp.int32(2))
+                y_jit = 0.012
+                vx_hi = -0.05
+            elif self.reset_mode == "drill_bank":
+                rod_idx = jnp.where(jax.random.uniform(k1, ()) < 0.65, jnp.int32(3), jnp.int32(1))
+                y_jit = 0.018
+                vx_hi = 0.04
+            else:
+                rod_idx = jnp.int32(2)
+                y_jit = 0.012
+                vx_hi = -0.04
+
+            k2a, k2b, k3a, k3b = jax.random.split(k2, 4)
+            lo = self._home_slide_lims[rod_idx, 0]
+            hi = self._home_slide_lims[rod_idx, 1]
+            s0 = jax.random.uniform(k2a, (), minval=0.45 * lo, maxval=0.45 * hi)
+            slide_jitter = slide_jitter.at[rod_idx].set(s0)
+            f_cnt = self._fig_counts[rod_idx]
+            fig_i = jnp.minimum(jnp.floor(jax.random.uniform(k2b, ()) * f_cnt.astype(jnp.float32)).astype(jnp.int32), f_cnt - 1)
+            fig_y = self._fig_ys_pad[rod_idx, fig_i] + s0
+            ball_x = self._home_rod_xs[rod_idx] + jax.random.uniform(k3a, (), minval=0.030, maxval=0.042)
+            ball_y = jnp.clip(fig_y + jax.random.uniform(k3b, (), minval=-y_jit, maxval=y_jit), -0.28, 0.28)
+            vx = jax.random.uniform(k3, (), minval=-0.24, maxval=vx_hi)
+            vy = jax.random.uniform(k4, (), minval=-0.16, maxval=0.16)
+            ball_v = jnp.array([vx, vy, 0.0, 0.0, 0.0, 0.0], dtype=jnp.float32)
+            return jnp.array([ball_x, ball_y], dtype=jnp.float32), ball_v, slide_jitter
+
         # Default: random center spawn
         ball_x = jax.random.uniform(k1, (), minval=-0.04, maxval=0.04)
         ball_y = jax.random.uniform(k2, (), minval=-0.10, maxval=0.10)
@@ -734,7 +849,7 @@ class MJXFoosballEnv:
         init_track_err = self._track_error(data, track_rod)
 
         if self.cfg.domain_rand:
-            ks, kr = jax.random.split(k_dr)
+            ks, kr, k_lat = jax.random.split(k_dr, 3)
             j = self.cfg.ctrl_scale_jitter
             ctrl_scale = jnp.array(
                 [
@@ -743,8 +858,19 @@ class MJXFoosballEnv:
                 ],
                 dtype=jnp.float32,
             )
+            lat_lo = max(0, min(3, int(self.cfg.latency_min_steps)))
+            lat_hi = max(lat_lo, min(3, int(self.cfg.latency_max_steps)))
+            ep_lat = jax.random.randint(k_lat, (), lat_lo, lat_hi + 1).astype(jnp.int32)
         else:
             ctrl_scale = jnp.ones(2, dtype=jnp.float32)
+            ep_lat = jnp.int32(max(0, min(3, int(self.cfg.fixed_latency_steps))))
+
+        obs_delay_steps = (ep_lat + 1) // 2
+        act_delay_steps = ep_lat // 2
+        obs0 = self.get_obs(data, k_obs, active_pair=jnp.int32(0), pair_cooldown=jnp.int32(0))
+        obs_delay_buf = jnp.broadcast_to(obs0[None, :], (4, self.obs_dim)).astype(jnp.float32)
+        act_delay_buf = jnp.zeros((4, self.action_dim), dtype=jnp.float32)
+        obs = obs_delay_buf[obs_delay_steps]
 
         state = MJXEnvState(
             data=data,
@@ -785,8 +911,42 @@ class MJXFoosballEnv:
             ep_dead_reserves_gap=jnp.int32(0),
             ep_dead_reserves_home=jnp.int32(0),
             ep_dead_reserves_away=jnp.int32(0),
+            obs_delay_buf=obs_delay_buf,
+            act_delay_buf=act_delay_buf,
+            obs_delay_steps=obs_delay_steps,
+            act_delay_steps=act_delay_steps,
+            last_fig_rod=jnp.int32(-1),
+            last_fig_idx=jnp.int32(-1),
+            last_fig_step=jnp.int32(-1000),
+            last_fig_ball_xy=jnp.zeros((2,), dtype=jnp.float32),
+            last_sidewall_id=jnp.int32(0),
+            last_sidewall_step=jnp.int32(-1000),
+            wall_contacts_after_home_touch=jnp.int32(0),
+            pending_pass_catch=jnp.bool_(False),
+            pass_53_step=jnp.int32(-10000),
+            last_adj_dribble_step=jnp.int32(-10000),
+            last_skip_dribble_step=jnp.int32(-10000),
+            last_pass_53_step=jnp.int32(-10000),
+            last_bank_step=jnp.int32(-10000),
+            ep_dribble_adj=jnp.int32(0),
+            ep_dribble_skip=jnp.int32(0),
+            ep_dribble_3bar_12=jnp.int32(0),
+            ep_dribble_3bar_23=jnp.int32(0),
+            ep_dribble_3bar_13=jnp.int32(0),
+            ep_dribble_5bar=jnp.int32(0),
+            ep_pass_5_to_3=jnp.int32(0),
+            ep_pass_5_to_3_catch=jnp.int32(0),
+            ep_sidewall_bounces=jnp.int32(0),
+            ep_max_shot_wall_bounces=jnp.int32(0),
+            ep_bank_shaped=jnp.int32(0),
+            ep_goal_adj_dribble=jnp.int32(0),
+            ep_goal_skip_dribble=jnp.int32(0),
+            ep_goal_pass_53=jnp.int32(0),
+            ep_goal_bank=jnp.int32(0),
+            ep_goal_multi_bank=jnp.int32(0),
+            ep_skill_assisted_goal=jnp.int32(0),
+            ep_home_possession_steps=jnp.int32(0),
         )
-        obs = self.get_obs(data, k_obs, active_pair=state.active_pair, pair_cooldown=state.pair_cooldown)
         return state, obs
 
     def _expand_home_action(self, home_action: jax.Array) -> jax.Array:
@@ -818,7 +978,9 @@ class MJXFoosballEnv:
 
         return data.replace(ctrl=ctrl)
 
-    def _extract_contacts(self, d: mjx.Data) -> tuple[jax.Array, jax.Array, jax.Array, jax.Array]:
+    def _extract_contacts(
+        self, d: mjx.Data
+    ) -> tuple[jax.Array, jax.Array, jax.Array, jax.Array, jax.Array, jax.Array]:
         g0 = d.contact.geom[:, 0]
         g1 = d.contact.geom[:, 1]
         active = (d.contact.dist <= 1e-4) & (g0 >= 0) & (g1 >= 0)
@@ -828,11 +990,20 @@ class MJXFoosballEnv:
         other = jnp.where(b0, g1, jnp.where(b1, g0, 0))
         teams = jnp.where(hit, self._geom_team[other], 0)
         rods = jnp.where(hit, self._geom_rod[other], -1)
+        figs = jnp.where(hit, self._geom_fig[other], -1)
+        sws = jnp.where(hit, self._geom_sidewall[other], 0)
         h_touch = jnp.any(teams == 1)
         a_touch = jnp.any(teams == 2)
         w_bank = jnp.any(teams == 3)
         rod_hits = jnp.array([jnp.any((teams == 1) & (rods == r)) for r in range(4)], dtype=bool)
-        return h_touch, a_touch, w_bank, rod_hits
+        fig_hits = jnp.any(
+            (teams[:, None, None] == 1)
+            & (rods[:, None, None] == jnp.arange(4, dtype=jnp.int32)[None, :, None])
+            & (figs[:, None, None] == jnp.arange(5, dtype=jnp.int32)[None, None, :]),
+            axis=0,
+        )
+        sw_hits = jnp.array([jnp.any(sws == 1), jnp.any(sws == 2)], dtype=bool)
+        return h_touch, a_touch, w_bank, rod_hits, fig_hits, sw_hits
 
     def step(
         self,
@@ -848,8 +1019,14 @@ class MJXFoosballEnv:
         """Advance environment by frame_skip physics steps and auto-reset on done."""
         home_rod_states = self._read_rod_states(state.data, "home")
 
+        home_action_in = jnp.asarray(home_action, dtype=jnp.float32).reshape(self.action_dim)
+        new_act_buf = jnp.concatenate([home_action_in[None, :], state.act_delay_buf[:3]], axis=0)
+        delayed_home_action = new_act_buf[state.act_delay_steps]
+
+        max_active = int(self.cfg.max_active_rods)
+
         if self.action_mode == "vel_pair":
-            arr = jnp.asarray(home_action, dtype=jnp.float32).reshape(9)
+            arr = jnp.asarray(delayed_home_action, dtype=jnp.float32).reshape(9)
             req_pair = jnp.clip(jnp.rint(arr[0]), 0, 5).astype(jnp.int32)
             vel_raw = jnp.clip(arr[1:9], -1.0, 1.0).astype(jnp.float32)
 
@@ -879,7 +1056,7 @@ class MJXFoosballEnv:
             new_h_phase = state.home_strike_phase
             new_h_csteps = state.home_cock_steps
         else:
-            home_raw = jnp.clip(home_action, -1.0, 1.0).astype(jnp.float32)
+            home_raw = jnp.clip(delayed_home_action, -1.0, 1.0).astype(jnp.float32)
             eff_pair = state.active_pair
             switched = jnp.bool_(False)
             charged_switch = jnp.bool_(False)
@@ -928,23 +1105,19 @@ class MJXFoosballEnv:
                     max_cock_steps=self.cfg.max_cock_steps,
                 )
 
-            max_active = int(self.cfg.max_active_rods)
-            if max_active > 0 and max_active < 4 and self.control_rod_idx < 0:
-                hv = home_vel_8d.reshape(4, 2)
-                tie_eps = jnp.array([0.0, 1e-7, 2e-7, 3e-7], dtype=jnp.float32)
-                scores = jnp.hypot(hv[:, 0], hv[:, 1]) + tie_eps
-                kth = jnp.sort(scores)[4 - max_active]
-                active_mask = scores >= kth
-                home_vel_8d = jnp.where(active_mask[:, None], hv, 0.0).reshape(8)
+            if self.control_rod_idx < 0:
+                home_vel_8d = _cap_top_k_rods_jax(home_vel_8d, max_active)
 
         away_vel_8d = jnp.clip(away_vel_action.reshape(8), -1.0, 1.0).astype(jnp.float32)
+        if self.control_rod_idx < 0 and self.action_mode != "vel_pair":
+            away_vel_8d = _cap_top_k_rods_jax(away_vel_8d, max_active)
         data_ctrl = self._set_ctrl_data(state.data, home_vel_8d, away_vel_8d, state.ctrl_scale)
 
         def _substep(carry, _):
-            d, ht, at, wb, r_hits = carry
+            d, ht, at, wb, r_hits, f_hits, sw_hits = carry
             d_next = mjx.step(self.mjx_model, d)
-            ht_s, at_s, wb_s, rh_s = self._extract_contacts(d_next)
-            return (d_next, ht | ht_s, at | at_s, wb | wb_s, r_hits | rh_s), None
+            ht_s, at_s, wb_s, rh_s, fh_s, swh_s = self._extract_contacts(d_next)
+            return (d_next, ht | ht_s, at | at_s, wb | wb_s, r_hits | rh_s, f_hits | fh_s, sw_hits | swh_s), None
 
         init_carry = (
             data_ctrl,
@@ -952,8 +1125,10 @@ class MJXFoosballEnv:
             jnp.bool_(False),
             jnp.bool_(False),
             jnp.zeros((4,), dtype=bool),
+            jnp.zeros((4, 5), dtype=bool),
+            jnp.zeros((2,), dtype=bool),
         )
-        (data_next, h_touch, a_touch, wall_bank, rod_hits), _ = jax.lax.scan(
+        (data_next, h_touch, a_touch, wall_bank, rod_hits, fig_hits, sw_hits), _ = jax.lax.scan(
             _substep, init_carry, None, length=int(self.cfg.frame_skip)
         )
 
@@ -1035,12 +1210,109 @@ class MJXFoosballEnv:
         is_timeout = (step_count >= self.cfg.max_episode_steps) & (~home_goal) & (~away_goal) & (~oob)
 
         # EventDetector parity logic
-        # Find touched rod (if any)
         any_rod_idx = jnp.argmax(rod_hits)
         pass_completed = h_touch & (state.last_home_rod >= 0) & jnp.any(rod_hits & (jnp.arange(4) != state.last_home_rod))
 
         new_last_team = jnp.where(h_touch, 1, jnp.where(a_touch, 2, state.last_team_touch))
         new_last_home_rod = jnp.where(h_touch, any_rod_idx, jnp.where(a_touch, -1, state.last_home_rod))
+
+        # Debounced Per-Figure Contact & Skill Event Tracking (100% parity with SkillEventTracker)
+        ball_xy = ball_p[:2]
+        has_fig_hit = jnp.any(fig_hits)
+        flat_fig = jnp.argmax(fig_hits.reshape(20)).astype(jnp.int32)
+        hit_rod = flat_fig // 5
+        hit_fig = flat_fig % 5
+
+        first_fig_hit = has_fig_hit & (state.last_fig_rod < 0)
+        same_fig_hit = has_fig_hit & (state.last_fig_rod == hit_rod) & (state.last_fig_idx == hit_fig)
+        diff_fig_hit = has_fig_hit & (state.last_fig_rod >= 0) & (~same_fig_hit)
+
+        dt_fig = step_count - state.last_fig_step
+        dist_fig = jnp.linalg.norm(ball_xy - state.last_fig_ball_xy)
+        debounced = (dt_fig >= int(self.cfg.debounce_steps)) | (dist_fig >= float(self.cfg.debounce_dist_m))
+        valid_transfer = diff_fig_hit & debounced
+
+        same_rod_transfer = valid_transfer & (hit_rod == state.last_fig_rod)
+        fig_diff = jnp.abs(hit_fig - state.last_fig_idx)
+        dribble_adj = same_rod_transfer & (fig_diff == 1)
+        dribble_skip = same_rod_transfer & (fig_diff >= 2)
+
+        is_3bar = same_rod_transfer & (hit_rod == 3)
+        f_lo = jnp.minimum(state.last_fig_idx, hit_fig)
+        f_hi = jnp.maximum(state.last_fig_idx, hit_fig)
+        dribble_3bar_12 = is_3bar & (f_lo == 0) & (f_hi == 1)
+        dribble_3bar_23 = is_3bar & (f_lo == 1) & (f_hi == 2)
+        dribble_3bar_13 = is_3bar & (f_lo == 0) & (f_hi == 2)
+        dribble_5bar = same_rod_transfer & (hit_rod == 2)
+
+        pass_5_to_3 = valid_transfer & (state.last_fig_rod == 2) & (hit_rod == 3)
+
+        update_fig_state = first_fig_hit | same_fig_hit | valid_transfer
+        clear_possession = do_reserve | (a_touch & (~has_fig_hit))
+
+        next_last_fig_rod = jnp.where(
+            clear_possession,
+            jnp.int32(-1),
+            jnp.where(update_fig_state, hit_rod, state.last_fig_rod),
+        )
+        next_last_fig_idx = jnp.where(
+            clear_possession,
+            jnp.int32(-1),
+            jnp.where(update_fig_state, hit_fig, state.last_fig_idx),
+        )
+        next_last_fig_step = jnp.where(update_fig_state, step_count, state.last_fig_step)
+        next_last_fig_xy = jnp.where(update_fig_state, ball_xy, state.last_fig_ball_xy)
+
+        # Sidewall bounces after home touch (debounced per sidewall)
+        wall_base = jnp.where(has_fig_hit | clear_possession, jnp.int32(0), state.wall_contacts_after_home_touch)
+        sw_prev_id = jnp.where(has_fig_hit | clear_possession, jnp.int32(0), state.last_sidewall_id)
+        has_sw = sw_hits[0] | sw_hits[1]
+        sw_id = jnp.where(sw_hits[0], jnp.int32(1), jnp.where(sw_hits[1], jnp.int32(2), jnp.int32(0)))
+        is_new_sw = (
+            (new_last_team == 1)
+            & (~clear_possession)
+            & has_sw
+            & ((sw_id != sw_prev_id) | ((step_count - state.last_sidewall_step) >= SIDEWALL_DEBOUNCE_STEPS))
+        )
+        next_wall_bounces = wall_base + jnp.int32(is_new_sw)
+        next_last_sw_id = jnp.where(is_new_sw, sw_id, sw_prev_id)
+        next_last_sw_step = jnp.where(is_new_sw, step_count, state.last_sidewall_step)
+
+        # Cushioned 3-bar catch (< 0.35 m/s) within window after 5->3 pass
+        speed = jnp.linalg.norm(ball_v)
+        cand_pending_catch = jnp.where(
+            clear_possession,
+            jnp.bool_(False),
+            jnp.where(pass_5_to_3, jnp.bool_(True), state.pending_pass_catch),
+        )
+        cand_pass53_step = jnp.where(pass_5_to_3, step_count, state.pass_53_step)
+        within_catch_win = (step_count - cand_pass53_step) <= PASS_CATCH_WINDOW_STEPS
+        near_3bar = (jnp.abs(ball_p[0] - 0.225) <= 0.065) & (ball_p[2] <= 0.035)
+        pass_5_to_3_catch = cand_pending_catch & (new_last_team == 1) & within_catch_win & near_3bar & (speed < PASS_CATCH_MAX_SPEED)
+        expire_catch = (~within_catch_win) | (new_last_team != 1) | (jnp.abs(ball_p[0] - 0.225) > 0.10)
+        next_pending_catch = jnp.where(pass_5_to_3_catch | expire_catch, jnp.bool_(False), cand_pending_catch)
+
+        # Rolling 2.5s skill timestamps (cleared on opponent touch or reserve)
+        next_adj_drib_step = jnp.where(
+            clear_possession, jnp.int32(-10000), jnp.where(dribble_adj, step_count, state.last_adj_dribble_step)
+        )
+        next_skip_drib_step = jnp.where(
+            clear_possession, jnp.int32(-10000), jnp.where(dribble_skip, step_count, state.last_skip_dribble_step)
+        )
+        next_pass53_roll_step = jnp.where(
+            clear_possession, jnp.int32(-10000), jnp.where(pass_5_to_3, step_count, state.last_pass_53_step)
+        )
+        next_bank_roll_step = jnp.where(
+            clear_possession, jnp.int32(-10000), jnp.where(is_new_sw, step_count, state.last_bank_step)
+        )
+
+        win_steps = int(self.cfg.skill_rolling_window_steps)
+        goal_adj_drib = home_goal & ((step_count - next_adj_drib_step) <= win_steps)
+        goal_skip_drib = home_goal & ((step_count - next_skip_drib_step) <= win_steps)
+        goal_pass53 = home_goal & ((step_count - next_pass53_roll_step) <= win_steps)
+        goal_bank = home_goal & ((next_wall_bounces >= 1) | ((step_count - next_bank_roll_step) <= win_steps))
+        goal_multi_bank = home_goal & (next_wall_bounces >= 2)
+        goal_skill_any = goal_adj_drib | goal_skip_drib | goal_pass53 | goal_bank
 
         # Touch cooldown per rod
         uncooled_mask = rod_hits & ((step_count - state.last_uncooled_rod_step) >= self.cfg.cooldown_steps)
@@ -1072,7 +1344,6 @@ class MJXFoosballEnv:
 
         own_goal = away_goal & (new_last_team == 1)
 
-        speed = jnp.linalg.norm(ball_v)
         stall_steps = jnp.where(speed < self.cfg.stall_speed_threshold, state.stall_steps + 1, 0)
         ball_stalled = stall_steps >= self.cfg.stall_threshold_steps
 
@@ -1093,7 +1364,7 @@ class MJXFoosballEnv:
         )
         spin_spam = spin_spam_steps >= self.cfg.spin_spam_steps
 
-        # AnnealedRewardEngine parity
+        # AnnealedRewardEngine parity + Skill Drill / Goal-Gated Gameplay Rewards
         ap = jnp.clip(jnp.asarray(anneal_progress, dtype=jnp.float32), 0.0, 1.0)
         scale = 1.0 - ap * (1.0 - self.cfg.min_shaping_scale)
         progress_sign = -1.0 if (self.task == "C" and self.control_rod_idx < 0) else 1.0
@@ -1177,17 +1448,8 @@ class MJXFoosballEnv:
         )
         r_upright = -jnp.float32(abs(self.cfg.upright_rod_penalty)) * early_upright_scale * upright_rod_s
 
-        reward = (
-            r_progress
-            + r_track
-            + r_touch
-            + r_touch_fwd
-            + r_shot
-            + r_save
-            + r_pass
-            + r_goal_h
-            + r_goal_a
-            + self.cfg.alive
+        r_reg = (
+            self.cfg.alive
             + r_oob
             + r_timeout
             + r_stall
@@ -1198,7 +1460,78 @@ class MJXFoosballEnv:
             + r_move
             + r_switch
             + r_upright
-        ).astype(jnp.float32)
+        )
+
+        prev_drib_total = state.ep_dribble_adj + state.ep_dribble_skip
+        step_drib = dribble_adj | dribble_skip
+        ep_bank_shaped_next = state.ep_bank_shaped
+
+        if self.task_mode == "game_skilled":
+            # Strict Goal-Gated Bonus Rule: 0.0 immediate per-touch dribbling reward in gameplay.
+            drib_goal_bonus = jnp.where(goal_skip_drib, 0.50, jnp.where(goal_adj_drib, 0.35, 0.0))
+            pb_goal_bonus = jnp.where(goal_pass53 | goal_bank, 0.40, 0.0)
+            r_skill_goal = jnp.where(home_goal, drib_goal_bonus + pb_goal_bonus, 0.0)
+            reward = (
+                r_progress
+                + r_track
+                + r_shot
+                + r_save
+                + r_goal_h
+                + r_skill_goal
+                + r_goal_a
+                + r_reg
+            ).astype(jnp.float32)
+        elif self.task_mode == "drill_dribble":
+            # Cap transfer shaping to at most 2 debounced transfers per episode (+0.25 t1, +0.35 t2, +0.15 skip, 0.0 for t3+)
+            r_t1 = jnp.where(step_drib & (prev_drib_total == 0), 0.25, 0.0)
+            r_t2 = jnp.where(step_drib & (prev_drib_total == 1), 0.35, 0.0)
+            r_skip_b = jnp.where(dribble_skip & (prev_drib_total < 2), 0.15, 0.0)
+            r_drill_goal = jnp.where(home_goal, 1.50, 0.0)
+            reward = (
+                0.25 * (r_progress + r_shot)
+                + r_t1
+                + r_t2
+                + r_skip_b
+                + r_drill_goal
+                + r_goal_a
+                + r_reg
+            ).astype(jnp.float32)
+        elif self.task_mode == "drill_bank":
+            # Reward goals with >=1 sidewall bounce (+1.5, +2.0 for >=2), 0.0 for straight goals
+            r_bank_goal = jnp.where(
+                home_goal,
+                jnp.where(next_wall_bounces >= 2, 2.00, jnp.where(next_wall_bounces == 1, 1.50, 0.0)),
+                0.0,
+            )
+            first_fwd_bank = is_new_sw & (vx > 0.45) & (state.ep_bank_shaped == 0)
+            ep_bank_shaped_next = state.ep_bank_shaped + jnp.int32(first_fwd_bank)
+            r_bank_shape = jnp.where(first_fwd_bank, scale * 0.10, 0.0)
+            reward = (r_bank_goal + r_bank_shape + r_goal_a + r_reg).astype(jnp.float32)
+        elif self.task_mode == "drill_pass":
+            # Clean 5->3 pass + kinetic energy damping (|v_ball| < 0.35 m/s) on 3-bar reception + finish
+            r_p53 = jnp.where(pass_5_to_3 & (state.ep_pass_5_to_3 == 0), 0.60, 0.0)
+            r_c53 = jnp.where(
+                pass_5_to_3_catch & (state.ep_pass_5_to_3_catch == 0),
+                0.75 + 0.25 * jnp.clip(1.0 - speed / PASS_CATCH_MAX_SPEED, 0.0, 1.0),
+                0.0,
+            )
+            had_pass = (state.ep_pass_5_to_3 + jnp.int32(pass_5_to_3)) > 0
+            r_pass_goal = jnp.where(home_goal, jnp.where(had_pass, 1.50, 0.20), 0.0)
+            reward = (0.20 * r_progress + r_p53 + r_c53 + r_pass_goal + r_goal_a + r_reg).astype(jnp.float32)
+        else:
+            # game_baseline: pure game rewards without skill bonuses (matching game_skilled non-skill terms)
+            reward = (
+                r_progress
+                + r_track
+                + r_touch
+                + r_touch_fwd
+                + r_shot
+                + r_save
+                + r_pass
+                + r_goal_h
+                + r_goal_a
+                + r_reg
+            ).astype(jnp.float32)
 
         terminated = home_goal | away_goal | oob
         truncated = (step_count >= self.cfg.max_episode_steps) & (~terminated)
@@ -1213,8 +1546,30 @@ class MJXFoosballEnv:
         ep_pass_completed = state.ep_pass_completed + jnp.int32(pass_completed)
         ep_own_goal = state.ep_own_goal + jnp.int32(own_goal)
         ep_spin_spam = state.ep_spin_spam + jnp.int32(spin_spam & (~state.prev_spin_spam))
-
         ep_pair_switches = state.ep_pair_switches + jnp.int32(charged_switch)
+
+        ep_dribble_adj = state.ep_dribble_adj + jnp.int32(dribble_adj)
+        ep_dribble_skip = state.ep_dribble_skip + jnp.int32(dribble_skip)
+        ep_dribble_3bar_12 = state.ep_dribble_3bar_12 + jnp.int32(dribble_3bar_12)
+        ep_dribble_3bar_23 = state.ep_dribble_3bar_23 + jnp.int32(dribble_3bar_23)
+        ep_dribble_3bar_13 = state.ep_dribble_3bar_13 + jnp.int32(dribble_3bar_13)
+        ep_dribble_5bar = state.ep_dribble_5bar + jnp.int32(dribble_5bar)
+        ep_pass_5_to_3 = state.ep_pass_5_to_3 + jnp.int32(pass_5_to_3)
+        ep_pass_5_to_3_catch = state.ep_pass_5_to_3_catch + jnp.int32(pass_5_to_3_catch)
+        ep_sidewall_bounces = state.ep_sidewall_bounces + jnp.int32(is_new_sw)
+        ep_max_shot_wall_bounces = jnp.maximum(state.ep_max_shot_wall_bounces, next_wall_bounces)
+        ep_goal_adj_dribble = state.ep_goal_adj_dribble + jnp.int32(goal_adj_drib)
+        ep_goal_skip_dribble = state.ep_goal_skip_dribble + jnp.int32(goal_skip_drib)
+        ep_goal_pass_53 = state.ep_goal_pass_53 + jnp.int32(goal_pass53)
+        ep_goal_bank = state.ep_goal_bank + jnp.int32(goal_bank)
+        ep_goal_multi_bank = state.ep_goal_multi_bank + jnp.int32(goal_multi_bank)
+        ep_skill_assisted_goal = state.ep_skill_assisted_goal + jnp.int32(goal_skill_any)
+        ep_home_possession_steps = state.ep_home_possession_steps + jnp.int32(new_last_team == 1)
+
+        obs_raw_next = self.get_obs(data_next, k_obs, active_pair=eff_pair, pair_cooldown=next_cooldown)
+        new_obs_buf = jnp.concatenate([obs_raw_next[None, :], state.obs_delay_buf[:3]], axis=0)
+        obs_running = new_obs_buf[state.obs_delay_steps]
+
         running_state = MJXEnvState(
             data=data_next,
             rng=k_next,
@@ -1262,11 +1617,45 @@ class MJXFoosballEnv:
             ep_dead_reserves_gap=ep_dead_reserves_gap,
             ep_dead_reserves_home=ep_dead_reserves_home,
             ep_dead_reserves_away=ep_dead_reserves_away,
+            obs_delay_buf=new_obs_buf,
+            act_delay_buf=new_act_buf,
+            obs_delay_steps=state.obs_delay_steps,
+            act_delay_steps=state.act_delay_steps,
+            last_fig_rod=next_last_fig_rod,
+            last_fig_idx=next_last_fig_idx,
+            last_fig_step=next_last_fig_step,
+            last_fig_ball_xy=next_last_fig_xy,
+            last_sidewall_id=next_last_sw_id,
+            last_sidewall_step=next_last_sw_step,
+            wall_contacts_after_home_touch=next_wall_bounces,
+            pending_pass_catch=next_pending_catch,
+            pass_53_step=cand_pass53_step,
+            last_adj_dribble_step=next_adj_drib_step,
+            last_skip_dribble_step=next_skip_drib_step,
+            last_pass_53_step=next_pass53_roll_step,
+            last_bank_step=next_bank_roll_step,
+            ep_dribble_adj=ep_dribble_adj,
+            ep_dribble_skip=ep_dribble_skip,
+            ep_dribble_3bar_12=ep_dribble_3bar_12,
+            ep_dribble_3bar_23=ep_dribble_3bar_23,
+            ep_dribble_3bar_13=ep_dribble_3bar_13,
+            ep_dribble_5bar=ep_dribble_5bar,
+            ep_pass_5_to_3=ep_pass_5_to_3,
+            ep_pass_5_to_3_catch=ep_pass_5_to_3_catch,
+            ep_sidewall_bounces=ep_sidewall_bounces,
+            ep_max_shot_wall_bounces=ep_max_shot_wall_bounces,
+            ep_bank_shaped=ep_bank_shaped_next,
+            ep_goal_adj_dribble=ep_goal_adj_dribble,
+            ep_goal_skip_dribble=ep_goal_skip_dribble,
+            ep_goal_pass_53=ep_goal_pass_53,
+            ep_goal_bank=ep_goal_bank,
+            ep_goal_multi_bank=ep_goal_multi_bank,
+            ep_skill_assisted_goal=ep_skill_assisted_goal,
+            ep_home_possession_steps=ep_home_possession_steps,
         )
 
         # Auto-reset branch for terminated/truncated environments
         reset_state, reset_obs = self.reset(k_reset)
-        obs_running = self.get_obs(data_next, k_obs, active_pair=eff_pair, pair_cooldown=next_cooldown)
 
         next_state = jax.tree.map(lambda r_s, c_s: jnp.where(done, r_s, c_s), reset_state, running_state)
         next_obs = jnp.where(done, reset_obs, obs_running)
@@ -1294,5 +1683,22 @@ class MJXFoosballEnv:
             "ep_dead_reserves_gap": ep_dead_reserves_gap.astype(jnp.float32),
             "ep_dead_reserves_home": ep_dead_reserves_home.astype(jnp.float32),
             "ep_dead_reserves_away": ep_dead_reserves_away.astype(jnp.float32),
+            "dribble_adj": (ep_dribble_adj > 0).astype(jnp.float32),
+            "dribble_skip": (ep_dribble_skip > 0).astype(jnp.float32),
+            "dribble_3bar_12": (ep_dribble_3bar_12 > 0).astype(jnp.float32),
+            "dribble_3bar_23": (ep_dribble_3bar_23 > 0).astype(jnp.float32),
+            "dribble_3bar_13": (ep_dribble_3bar_13 > 0).astype(jnp.float32),
+            "dribble_5bar": (ep_dribble_5bar > 0).astype(jnp.float32),
+            "ep_dribble_total": (ep_dribble_adj + ep_dribble_skip).astype(jnp.float32),
+            "pass_5_to_3": (ep_pass_5_to_3 > 0).astype(jnp.float32),
+            "pass_5_to_3_catch": (ep_pass_5_to_3_catch > 0).astype(jnp.float32),
+            "sidewall_bounce": (ep_sidewall_bounces > 0).astype(jnp.float32),
+            "goal_adj_dribble": (ep_goal_adj_dribble > 0).astype(jnp.float32),
+            "goal_skip_dribble": (ep_goal_skip_dribble > 0).astype(jnp.float32),
+            "goal_pass_53": (ep_goal_pass_53 > 0).astype(jnp.float32),
+            "goal_bank": (ep_goal_bank > 0).astype(jnp.float32),
+            "goal_multi_bank": (ep_goal_multi_bank > 0).astype(jnp.float32),
+            "skill_assisted_goal": (ep_skill_assisted_goal > 0).astype(jnp.float32),
+            "home_possession_s": ep_home_possession_steps.astype(jnp.float32) * 0.01,
         }
         return next_state, next_obs, reward, done, metrics

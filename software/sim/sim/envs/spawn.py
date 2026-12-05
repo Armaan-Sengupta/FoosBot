@@ -14,6 +14,9 @@ SPAWN_MODES = (
     "rod_targeted",
     "curriculum_interception",
     "goalie_shots",
+    "drill_dribble",
+    "drill_bank",
+    "drill_pass",
 )
 
 _ROD_ALIASES = {

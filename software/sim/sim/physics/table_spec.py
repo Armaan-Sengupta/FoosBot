@@ -79,12 +79,25 @@ class TableSpec:
     corner_ramp_half_width: float = 0.085
     corner_ramp_half_thickness: float = 0.010
 
-    # Rod bar geometry (150 mm spacing, solid 16 mm bar, 2.0 kg)
+    # Rod bar + translating actuator carriage assembly (solid 16 mm bar 2.0 kg + M8325s 0.84 kg + carriage 0.16 kg = 3.0 kg)
     rod_spacing: float = 0.150
     rod_z: float = 0.079375
     rod_radius: float = 0.008
     rod_half_length: float = 0.50
     rod_mass: float = 2.0
+    moving_motor_mass: float = 0.84
+    linear_carriage_mass: float = 0.16
+    carriage_hub_y_offset: float = 0.54
+
+    @property
+    def carriage_assembly_mass(self) -> float:
+        """Non-rotating mass translating on the linear slide rail (M8325s + carriage = 1.00 kg)."""
+        return self.moving_motor_mass + self.linear_carriage_mass
+
+    @property
+    def translating_hardware_mass(self) -> float:
+        """Total translating hardware mass per rod excluding figures (2.0 + 0.84 + 0.16 = 3.00 kg)."""
+        return self.rod_mass + self.carriage_assembly_mass
 
     # Ordered from -x (home goal) to +x (away goal)
     rod_layout: tuple[tuple[str, str, float], ...] = (
@@ -197,13 +210,13 @@ class PhysicsConfig:
 
     default_solimp: tuple[float, float, float] = (0.9, 0.95, 0.001)
 
-    # Friction triplets (sliding, torsional, rolling) — ITSF laminate/urethane surface + grippy player feet
+    # Friction triplets (sliding, torsional, rolling) — ITSF 1.0 mm (0.001) rolling friction + grippy player feet
     default_friction: tuple[float, float, float] = (0.50, 0.0010, 0.0010)
     floor_friction: tuple[float, float, float] = (0.50, 0.0010, 0.0010)
     ramp_friction: tuple[float, float, float] = (0.50, 0.0010, 0.0010)
     wall_friction: tuple[float, float, float] = (0.25, 0.0004, 0.0003)
     player_friction: tuple[float, float, float] = (0.60, 0.0012, 0.0010)
-    ball_friction: tuple[float, float, float] = (0.35, 0.0008, 0.0008)
+    ball_friction: tuple[float, float, float] = (0.35, 0.0008, 0.0010)
     rod_friction: tuple[float, float, float] = (0.18, 0.0005, 0.0005)
 
     def solref_for(self, restitution: float) -> tuple[float, float]:
@@ -238,22 +251,23 @@ class PhysicsConfig:
     def rod_solref(self) -> tuple[float, float]:
         return self.solref_for(self.rod_restitution)
 
-    # Joint dynamics (Hardware-matched Option A: reflected 42BLS GT2 20T slide inertia, M8325s ~120KV 1:1 spin inertia)
+    # Joint dynamics (3.0 kg translating assembly + 0.18 kg reflected 42BLS rotor inertia; 1.225e-3 kg*m^2 total spin inertia)
     joint_damping: float = 0.05
     joint_armature: float = 0.001
     slide_damping: float = 1.5
     slide_armature: float = 0.18
     spin_damping: float = 0.04
-    spin_armature: float = 0.0006
+    spin_total_inertia: float = 1.225e-3
+    spin_armature: float = 0.000974
 
-    # Hardware-matched Option A Conservative limits (ODrive S1 free-air 20-25A + M8325s ~120KV + NEMA17 42BLS GT2 20T)
+    # Full Capstone hardware limits: +/-81 N GT2 belt slide cap, +/-3.32 N*m M8325s continuous spin torque cap
     slide_v_max: float = 1.5
-    slide_kv: float = 35.0
-    slide_forcerange: tuple[float, float] = (-45.0, 45.0)
+    slide_kv: float = 58.0
+    slide_forcerange: tuple[float, float] = (-81.0, 81.0)
 
     spin_w_max: float = 40.0
-    spin_kv: float = 0.25
-    spin_forcerange: tuple[float, float] = (-1.5, 1.5)
+    spin_kv: float = 0.28
+    spin_forcerange: tuple[float, float] = (-3.32, 3.32)
 
     # Default viewing/rendering camera
     camera_name: str = "top_angled"

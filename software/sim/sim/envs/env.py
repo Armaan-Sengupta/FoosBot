@@ -15,6 +15,7 @@ from sim.classical.controller import ClassicalFoosballPolicy
 from sim.envs.scripted import ScriptedAwayPolicy
 from sim.envs.spawn import BallSpawnConfig, resolve_spawn_call, resolve_target_rod
 from sim.events.detector import HOME_ROD_XS, EventDetector
+from sim.events.skills import SkillEventTracker, TASK_MODES
 from sim.rewards import RewardComputer, RewardConfig
 from sim.rewards.constraints import ConstraintConfig, ConstraintId, ConstraintTracker
 from sim.rewards.v2 import AnnealedRewardConfig, AnnealedRewardEngine
@@ -56,8 +57,20 @@ def _player_geoms(team: str) -> dict[str, str]:
     return geoms
 
 
+def _player_fig_geoms(team: str) -> dict[str, tuple[int, int]]:
+    """Map figure and foot geom names to (rod_idx 0..3, fig_idx 0..4)."""
+    counts = {"gk": 1, "def": 2, "mid": 5, "fwd": 3}
+    geoms: dict[str, tuple[int, int]] = {}
+    for r_idx, rod in enumerate(ROD_NAMES):
+        for i in range(counts[rod]):
+            geoms[f"{team}_{rod}_p{i}"] = (r_idx, i)
+            geoms[f"{team}_{rod}_p{i}_foot"] = (r_idx, i)
+    return geoms
+
+
 HOME_PLAYER_GEOMS = _player_geoms("home")
 AWAY_PLAYER_GEOMS = _player_geoms("away")
+HOME_PLAYER_FIG_GEOMS = _player_fig_geoms("home")
 WALL_PREFIXES = ("wall_", "end_", "floor", "goal_")
 
 
@@ -170,9 +183,19 @@ class FoosballEnv(gym.Env):
         oob_penalty: float | None = None,
         timeout_penalty: float | None = None,
         ball_progress: float | None = None,
-        max_active_rods: int = 0,
+        max_active_rods: int = 2,
         move_slide_penalty: float = 0.0,
         move_spin_penalty: float = 0.0,
+        task_mode: str = "game_baseline",
+        latency_steps: int = 0,
+        latency_min_steps: int = 1,
+        latency_max_steps: int = 3,
+        obs_noise_ball_pos: float = 0.0015,
+        obs_noise_ball_vel: float = 0.025,
+        obs_noise_rod_slide: float = 0.001,
+        obs_noise_rod_vel: float = 0.025,
+        ctrl_scale_jitter: float = 0.06,
+        oob_extra_penalty: float = 0.35,
         render_mode: str | None = None,
         model_path: str | Path | None = None,
     ) -> None:
@@ -190,6 +213,24 @@ class FoosballEnv(gym.Env):
         self.max_active_rods = max(0, int(max_active_rods))
         self.move_slide_penalty = float(move_slide_penalty)
         self.move_spin_penalty = float(move_spin_penalty)
+        tm_norm = str(task_mode).strip().lower()
+        if tm_norm not in TASK_MODES:
+            raise ValueError(f"task_mode must be one of {TASK_MODES}, got {task_mode!r}")
+        self.task_mode = tm_norm
+        self.latency_steps = max(0, min(3, int(latency_steps)))
+        self.latency_min_steps = max(0, min(3, int(latency_min_steps)))
+        self.latency_max_steps = max(self.latency_min_steps, min(3, int(latency_max_steps)))
+        self.obs_noise_ball_pos = float(obs_noise_ball_pos)
+        self.obs_noise_ball_vel = float(obs_noise_ball_vel)
+        self.obs_noise_rod_slide = float(obs_noise_rod_slide)
+        self.obs_noise_rod_vel = float(obs_noise_rod_vel)
+        self.ctrl_scale_jitter = float(ctrl_scale_jitter)
+        self.oob_extra_penalty = float(oob_extra_penalty)
+        self._ctrl_scale = np.ones(2, dtype=np.float64)
+        self._ep_obs_delay = 0
+        self._ep_act_delay = 0
+        self._obs_delay_buf: list[np.ndarray] = []
+        self._act_delay_buf: list[np.ndarray] = []
         task_norm = str(task).strip().upper()
         if task_norm not in ("A", "B", "C"):
             raise ValueError(f"task must be 'A', 'B', or 'C', got {task!r}")
@@ -273,14 +314,20 @@ class FoosballEnv(gym.Env):
                 self._joint_ids[name] = int(jid)
 
         self._geom_id_to_meta: dict[int, tuple[str, str]] = {}
+        self._geom_id_to_home_fig: dict[int, tuple[int, int]] = {}
         for gname, rod in HOME_PLAYER_GEOMS.items():
             gid = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_GEOM, gname)
             if gid >= 0:
                 self._geom_id_to_meta[int(gid)] = ("home", rod)
+                if gname in HOME_PLAYER_FIG_GEOMS:
+                    self._geom_id_to_home_fig[int(gid)] = HOME_PLAYER_FIG_GEOMS[gname]
         for gname, rod in AWAY_PLAYER_GEOMS.items():
             gid = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_GEOM, gname)
             if gid >= 0:
                 self._geom_id_to_meta[int(gid)] = ("away", rod)
+        self._wall_pos_y_id = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_GEOM, "wall_pos_y")
+        self._wall_neg_y_id = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_GEOM, "wall_neg_y")
+        self.skill_tracker = SkillEventTracker()
 
         self._home_actuators: list[tuple[int, int]] = []
         self._away_actuators: list[tuple[int, int]] = []
@@ -571,6 +618,10 @@ class FoosballEnv(gym.Env):
 
     def _apply_domain_rand(self) -> None:
         if not self.domain_rand:
+            self._ctrl_scale = np.ones(2, dtype=np.float64)
+            ep_lat = self.latency_steps
+            self._ep_obs_delay = (ep_lat + 1) // 2
+            self._ep_act_delay = ep_lat // 2
             return
         assert self.np_random is not None
         # Ball mass, narrow band around the 25 g match ball.
@@ -579,13 +630,40 @@ class FoosballEnv(gym.Env):
         # Friction jitter on ball + floor
         scale = float(self.np_random.uniform(0.85, 1.15))
         self.model.geom_friction[:] = self._default_geom_friction * scale
+        j = abs(self.ctrl_scale_jitter)
+        self._ctrl_scale = np.array(
+            [
+                float(self.np_random.uniform(1.0 - j, 1.0 + j)),
+                float(self.np_random.uniform(1.0 - j, 1.0 + j)),
+            ],
+            dtype=np.float64,
+        )
+        ep_lat = int(self.np_random.integers(self.latency_min_steps, self.latency_max_steps + 1))
+        self._ep_obs_delay = (ep_lat + 1) // 2
+        self._ep_act_delay = ep_lat // 2
 
-    def _apply_max_active_rods(self, home_8d: np.ndarray) -> np.ndarray:
-        """Keep only top ``max_active_rods`` home rods active by command norm; zero others."""
+    def _get_obs_maybe_noisy(self) -> np.ndarray:
+        obs = self._get_obs()
+        if not self.domain_rand or self.np_random is None:
+            return obs
+        out = obs.copy()
+        out[:3] += self.obs_noise_ball_pos * self.np_random.standard_normal(3).astype(np.float32)
+        out[3:6] += self.obs_noise_ball_vel * self.np_random.standard_normal(3).astype(np.float32)
+        if self.obs_mode == "full" and out.shape[0] >= 46:
+            scales = np.array(
+                [self.obs_noise_rod_slide, 0.01, 0.01, self.obs_noise_rod_vel, self.obs_noise_rod_vel * 5.0],
+                dtype=np.float32,
+            )
+            rod_noise = (self.np_random.standard_normal((8, 5)).astype(np.float32) * scales).reshape(40)
+            out[6:46] += rod_noise
+        return out
+
+    def _apply_max_active_rods(self, vec_8d: np.ndarray) -> np.ndarray:
+        """Keep only top ``max_active_rods`` rods active by normalized command norm; zero others."""
         k = self.max_active_rods
         if k <= 0 or k >= 4 or self.control_rod is not None:
-            return home_8d
-        cmds = home_8d.reshape(4, 2).copy()
+            return vec_8d
+        cmds = vec_8d.reshape(4, 2).copy()
         tie_eps = np.array([0.0, 1e-7, 2e-7, 3e-7], dtype=np.float64)
         scores = np.hypot(cmds[:, 0], cmds[:, 1]) + tie_eps
         top_idx = np.argsort(scores)[-k:]
@@ -598,14 +676,17 @@ class FoosballEnv(gym.Env):
         home = self._apply_max_active_rods(
             np.clip(self._expand_home_action(home_action), -1.0, 1.0).astype(np.float64)
         )
-        away = np.clip(np.asarray(away_action, dtype=np.float32), -1.0, 1.0).astype(np.float64)
-        if away.shape[0] != ACTION_DIM:
-            raise ValueError(f"Expected away action dim {ACTION_DIM}, got {away.shape[0]}")
+        away_raw = np.clip(np.asarray(away_action, dtype=np.float32), -1.0, 1.0).astype(np.float64)
+        if away_raw.shape[0] != ACTION_DIM:
+            raise ValueError(f"Expected away action dim {ACTION_DIM}, got {away_raw.shape[0]}")
+        away = self._apply_max_active_rods(away_raw)
+        s_max = self.v_slide_max * float(self._ctrl_scale[0])
+        w_max = self.w_spin_max * float(self._ctrl_scale[1])
         for i, (s_aid, r_aid) in enumerate(self._home_actuators):
             if s_aid >= 0:
-                self.data.ctrl[s_aid] = home[2 * i] * self.v_slide_max
+                self.data.ctrl[s_aid] = home[2 * i] * s_max
             if r_aid >= 0:
-                self.data.ctrl[r_aid] = home[2 * i + 1] * self.w_spin_max
+                self.data.ctrl[r_aid] = home[2 * i + 1] * w_max
         for i, (s_aid, r_aid) in enumerate(self._away_actuators):
             if s_aid >= 0:
                 self.data.ctrl[s_aid] = away[2 * i] * self.v_slide_max
@@ -616,6 +697,8 @@ class FoosballEnv(gym.Env):
         step_idx = self._step_count + 1
         for i in range(self.data.ncon):
             contact = self.data.contact[i]
+            if float(contact.dist) > 1e-4:
+                continue
             g1, g2 = int(contact.geom1), int(contact.geom2)
             other = None
             if g1 == self._ball_geom_id:
@@ -628,7 +711,16 @@ class FoosballEnv(gym.Env):
                 team, rod = self._geom_id_to_meta[other]
                 self.constraint_tracker.record_touch(rod, team, self._step_count)
                 self.event_detector.record_contact(team, rod, step_idx)
+                if other in self._geom_id_to_home_fig:
+                    r_i, f_i = self._geom_id_to_home_fig[other]
+                    self.skill_tracker.record_home_figure_contact(r_i, f_i)
+                elif team == "away":
+                    self.skill_tracker.record_away_contact()
             else:
+                if other == self._wall_pos_y_id:
+                    self.skill_tracker.record_sidewall_contact(1)
+                elif other == self._wall_neg_y_id:
+                    self.skill_tracker.record_sidewall_contact(2)
                 name = mujoco.mj_id2name(self.model, mujoco.mjtObj.mjOBJ_GEOM, other) or ""
                 if name.startswith(WALL_PREFIXES) or name in ("floor",):
                     part = name or "wall"
@@ -699,7 +791,41 @@ class FoosballEnv(gym.Env):
             return self._sample_curriculum(cfg)
         if cfg.mode == "goalie_shots":
             return self._sample_goalie_shot(cfg)
+        if cfg.mode in ("drill_dribble", "drill_bank", "drill_pass"):
+            return self._sample_skill_drill(cfg.mode)
         raise ValueError(f"Unknown spawn mode {cfg.mode!r}.")
+
+    def _sample_skill_drill(self, mode: str) -> tuple[np.ndarray, np.ndarray, str]:
+        """Spawn ball directly at a random figure on the target rod for skill drills."""
+        assert self.np_random is not None
+        for name, jid in self._joint_ids.items():
+            if not name.endswith("_slide"):
+                continue
+            lo, hi = self.model.jnt_range[jid]
+            span = 0.25 * (hi - lo)
+            self.data.qpos[self._qpos_adr(name)] = float(self.np_random.uniform(-span, span))
+
+        if mode == "drill_dribble":
+            rod = "fwd" if float(self.np_random.random()) < 0.70 else "mid"
+        elif mode == "drill_bank":
+            rod = "fwd" if float(self.np_random.random()) < 0.65 else "def"
+        else:
+            rod = "mid"
+
+        rod_x = self._rod_x("home", rod)
+        s_name = f"home_{rod}_slide"
+        lo, hi = self.model.jnt_range[self._joint_ids[s_name]]
+        s0 = float(self.np_random.uniform(0.45 * lo, 0.45 * hi))
+        self.data.qpos[self._qpos_adr(s_name)] = s0
+        figs = self._figure_ys("home", rod)
+        fig_y = float(self.np_random.choice(figs)) + s0
+        ball_x = rod_x + float(self.np_random.uniform(0.030, 0.042))
+        y_jit = 0.018 if mode == "drill_bank" else 0.012
+        ball_y = float(np.clip(fig_y + self.np_random.uniform(-y_jit, y_jit), -0.28, 0.28))
+        ball_v = np.zeros(6)
+        ball_v[0] = float(self.np_random.uniform(-0.24, 0.04 if mode == "drill_bank" else -0.05))
+        ball_v[1] = float(self.np_random.uniform(-0.16, 0.16))
+        return np.array([ball_x, ball_y]), ball_v, f"home_{rod}"
 
     def _sample_random_center(self) -> tuple[np.ndarray, np.ndarray]:
         assert self.np_random is not None
@@ -854,6 +980,7 @@ class FoosballEnv(gym.Env):
         self._ep_spin_rad = 0.0
         self.constraint_tracker.reset()
         self.event_detector.reset()
+        self.skill_tracker.reset()
         track_rod = self.control_rod or "fwd"
         init_ball_x = float(self._ball_pos()[0])
         init_track_err = self._track_error("home", track_rod)
@@ -863,11 +990,16 @@ class FoosballEnv(gym.Env):
         if self._away_policy is not None and hasattr(self._away_policy, "reset"):
             self._away_policy.reset(seed)
 
-        obs = self._get_obs()
+        obs0 = self._get_obs_maybe_noisy()
+        self._obs_delay_buf = [obs0.copy() for _ in range(4)]
+        act_dim = 2 if self.control_rod is not None else ACTION_DIM
+        self._act_delay_buf = [np.zeros(act_dim, dtype=np.float32) for _ in range(4)]
+        obs = self._obs_delay_buf[self._ep_obs_delay].copy()
         anneal_scale = self.reward_engine.shaping_scale if self.reward_engine is not None else 1.0
         info = {
             "env_version": self.env_version,
             "task": self.task,
+            "task_mode": self.task_mode,
             "spawn_mode": cfg.mode,
             "target_rod": target_rod,
             "control_rod": self.control_rod,
@@ -877,8 +1009,10 @@ class FoosballEnv(gym.Env):
             "model_variant": self.model_variant,
             "agent_team": self.agent_team,
             "anneal_scale": float(anneal_scale),
+            "ep_latency_steps": int(self._ep_obs_delay + self._ep_act_delay),
             **self.constraint_tracker.info_snapshot(),
             **self.event_detector.to_info_dict(cumulative=True),
+            **self.skill_tracker.to_info_dict(),
         }
         return obs, info
 
@@ -890,7 +1024,9 @@ class FoosballEnv(gym.Env):
             away = np.zeros(ACTION_DIM, dtype=np.float32)
 
         touches_before = len(self.constraint_tracker.touches)
-        action_arr = np.asarray(action, dtype=np.float32)
+        raw_action_arr = np.asarray(action, dtype=np.float32)
+        self._act_delay_buf = [raw_action_arr.copy(), *self._act_delay_buf[:3]]
+        action_arr = self._act_delay_buf[self._ep_act_delay]
 
         # Role swap only for full-table Task C vs scripted opponent; single-rod Task C stays on home_<rod>.
         if self._swap_roles:
@@ -950,6 +1086,7 @@ class FoosballEnv(gym.Env):
                 ball_vel = self._ball_vel()
                 self._dead_ball_steps = 0
                 self._ep_dead_reserves += 1
+                self.skill_tracker.clear_possession_on_reserve()
         else:
             self._dead_ball_steps = 0
 
@@ -983,6 +1120,11 @@ class FoosballEnv(gym.Env):
         track_error = self._track_error("home", track_rod)
         ball_vx = float(ball_vel[0])
 
+        prev_drib_total = self.skill_tracker.ep_dribble_adj + self.skill_tracker.ep_dribble_skip
+        prev_pass_53 = self.skill_tracker.ep_pass_5_to_3
+        prev_catch_53 = self.skill_tracker.ep_pass_5_to_3_catch
+        prev_team_code = 1 if self.event_detector._last_team_touch == "home" else (2 if self.event_detector._last_team_touch == "away" else 0)
+
         events = self.event_detector.step(
             ball,
             ball_vel,
@@ -993,6 +1135,13 @@ class FoosballEnv(gym.Env):
             oob=oob,
             timeout=is_timeout,
             controlled_rod_x=controlled_rod_x,
+        )
+        skill_ev = self.skill_tracker.step(
+            step_count=self._step_count,
+            ball_pos=ball,
+            ball_vel=ball_vel,
+            last_team_touch=prev_team_code,
+            home_goal=home_goal,
         )
         anneal_scale = self.reward_engine.shaping_scale if self.reward_engine is not None else 1.0
 
@@ -1044,6 +1193,7 @@ class FoosballEnv(gym.Env):
             **constraint_eval,
             **self.constraint_tracker.info_snapshot(),
             **self.event_detector.to_info_dict(cumulative=True),
+            **self.skill_tracker.to_info_dict(),
         }
         if self.reward_engine is not None:
             reward, reward_components = self.reward_engine.compute(
@@ -1055,6 +1205,56 @@ class FoosballEnv(gym.Env):
                 rod_slide_delta=rod_slide_delta,
                 rod_spin_delta=rod_spin_delta,
             )
+            if oob and events.oob_fault_team == "home" and self.oob_extra_penalty > 0.0:
+                reward -= abs(self.oob_extra_penalty)
+            # Apply skill drill or goal-gated skilled gameplay reward adjustments
+            if self.task_mode == "game_skilled":
+                if home_goal:
+                    drib_bonus = 0.50 if skill_ev.goal_with_skip_dribble else (0.35 if skill_ev.goal_with_adj_dribble else 0.0)
+                    pb_bonus = 0.40 if (skill_ev.goal_with_pass_53 or skill_ev.goal_with_bank) else 0.0
+                    reward += drib_bonus + pb_bonus
+                    reward_components["skill_goal_bonus"] = drib_bonus + pb_bonus
+            elif self.task_mode == "drill_dribble":
+                base_term = (1.5 if home_goal else 0.0) + (-1.0 if away_goal else 0.0)
+                if oob and events.oob_fault_team == "home":
+                    base_term -= 1.35
+                elif oob and events.oob_fault_team == "away":
+                    base_term += 1.0
+                if is_timeout:
+                    base_term -= 0.35
+                step_drib = skill_ev.dribble_adj or skill_ev.dribble_skip
+                r_drib = 0.25 if (step_drib and prev_drib_total == 0) else (0.35 if (step_drib and prev_drib_total == 1) else 0.0)
+                if skill_ev.dribble_skip and prev_drib_total < 2:
+                    r_drib += 0.15
+                reward = float(base_term + r_drib - self.move_slide_penalty * rod_slide_delta - self.move_spin_penalty * rod_spin_delta)
+            elif self.task_mode == "drill_bank":
+                wb = skill_ev.wall_contacts_after_home_touch
+                r_goal_b = (2.0 if wb >= 2 else (1.5 if wb == 1 else 0.0)) if home_goal else 0.0
+                base_term = r_goal_b + (-1.0 if away_goal else 0.0)
+                if oob and events.oob_fault_team == "home":
+                    base_term -= 1.35
+                if is_timeout:
+                    base_term -= 0.30
+                r_shape = 0.0
+                if skill_ev.sidewall_bounce and ball_vx > 0.45 and self.skill_tracker.ep_first_forward_bank_shaping == 0:
+                    self.skill_tracker.ep_first_forward_bank_shaping = 1
+                    r_shape = 0.10 * float(anneal_scale)
+                reward = float(base_term + r_shape - self.move_slide_penalty * rod_slide_delta - self.move_spin_penalty * rod_spin_delta)
+            elif self.task_mode == "drill_pass":
+                r_p53 = 0.60 if (skill_ev.pass_5_to_3 and prev_pass_53 == 0) else 0.0
+                r_c53 = (
+                    0.75 + 0.25 * max(0.0, 1.0 - skill_ev.catch_speed_mps / 0.35)
+                    if (skill_ev.pass_5_to_3_catch and prev_catch_53 == 0)
+                    else 0.0
+                )
+                r_goal_p = (1.50 if self.skill_tracker.ep_pass_5_to_3 > 0 else 0.20) if home_goal else 0.0
+                base_term = r_goal_p + (-1.0 if away_goal else 0.0)
+                if oob and events.oob_fault_team == "home":
+                    base_term -= 1.35
+                if is_timeout:
+                    base_term -= 0.30
+                reward = float(base_term + r_p53 + r_c53 - self.move_slide_penalty * rod_slide_delta - self.move_spin_penalty * rod_spin_delta)
+
             info["reward_components"] = reward_components
             if home_goal:
                 info["valid_home_goal"] = bool(goal_valid)
@@ -1075,7 +1275,9 @@ class FoosballEnv(gym.Env):
 
         terminated = bool(home_goal or away_goal or oob)
         truncated = bool(self._step_count >= self.max_episode_steps and not terminated)
-        obs = self._get_obs()
+        new_obs = self._get_obs_maybe_noisy()
+        self._obs_delay_buf = [new_obs, *self._obs_delay_buf[:3]]
+        obs = self._obs_delay_buf[self._ep_obs_delay].copy()
 
         if self.render_mode == "human":
             self.render()
