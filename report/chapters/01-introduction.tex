@@ -1,7 +1,7 @@
 \chapter{Introduction and Problem Formulation}\label{ch:introduction-and-problem-formulation}
 
 \section{Background and Motivation}\label{sec:background-and-motivation}
-Table football (foosball) is played competitively under International Table Soccer Federation (ITSF) rules, with eight rods (four per side) carrying the goalkeeper, defence (2-bar), midfield (5-bar) and attack (3-bar) men. At a high level the game is very fast: we measured hard shots at 3.6 m/s on our table, which crosses the 1.2 m playfield in about a third of a second.
+Table football (foosball) is played competitively under International Table Soccer Federation (ITSF) rules~\cite{itsf_rules}, with eight rods (four per side) carrying the goalkeeper, defence (2-bar), midfield (5-bar) and attack (3-bar) men. At a high level the game is very fast: we measured hard shots at 3.6 m/s on our table, which crosses the 1.2 m playfield in about a third of a second.
 
 Practice at this level has four barriers. Partner access: practice depends on another player's time. Skill match: the available opponent may not match the drill being practised. Repeatability: a rally or shot cannot be reproduced exactly. Feedback: fast plays are hard to assess afterwards.
 
@@ -11,9 +11,9 @@ Practice at this level has four barriers. Partner access: practice depends on an
 \caption{The four barriers to effective practice for competitive players (FDP slide 3).}
 \label{fig:barriers}
 \end{figure}
-Robotic foosball has been attempted before, including a 2002 UW capstone that tracked the ball with lasers, the 2018 UW FoosFighter capstone (whose table we now use)~\cite{foosfighter}, EPFL's long-running babyfoot project~\cite{epfl_babyfoot}, a University of Catania/STMicroelectronics design with an under-table camera~\cite{forte_catania_st}, and Cohen's 2022 IEEE Spectrum neuromorphic foosball table~\cite{cohen2022foosball}. Designs using RC-servo linkages have also been tried and proved too slow. The consistent lesson from these projects is that ball tracking and actuator speed are the hard problems. Commercial training devices such as FoosFit motorize a single rod (including the goalie) for drills~\cite{foosfit}, but none provides a complete opponent.
+Robotic foosball has been attempted before, including a 2002--03 University of Waterloo Systems Design capstone, ``Robotic foosball player,'' by Iles, Parry and Patel~\cite{uw_syde_2002_foosball}, the 2018 UW FoosFighter capstone (whose table we now use)~\cite{foosfighter}, EPFL's long-running babyfoot project~\cite{epfl_babyfoot}, a University of Catania/STMicroelectronics design with an under-table camera~\cite{forte_catania_st}, and Cohen's 2022 IEEE Spectrum neuromorphic foosball table~\cite{cohen2022foosball}. Designs using RC-servo linkages have also been tried and proved too slow. The consistent lesson from these projects is that ball tracking and actuator speed are the hard problems. Commercial training devices such as FoosFit motorize a single rod (including the goalie) for drills~\cite{foosfit}, but none provides a complete opponent.
 
-\actionreq{Add a citation for the 2002 UW laser-tracking capstone, and confirm any remaining descriptive details (the earlier draft's ``laser time-of-flight sensor and curved ramp'' on the EPFL table was not verified against the cited project page).}
+The official 2002--03 project listing does not describe the sensing method, so the earlier draft's claim that that capstone tracked the ball with lasers is not repeated here.
 The project began as one of three directions considered (an under-table air-hockey robot, the OpenCAL printer, and an autonomous foosball table). Foosball was selected in September 2026. The table is a competition table loaned by Prof. James Tung (Neural Rehabilitation Engineering Lab), most likely a Tornado T-3000. Two longer-term extensions motivated the platform choice: gamified rehabilitation for patients with spinal or nervous-system injuries, and a physical ``AI gym'' for studying how learned agents behave outside simulation. Both depend on first building a competitive training robot, which is the scope of this report.
 
 \begin{figure}[htbp]
