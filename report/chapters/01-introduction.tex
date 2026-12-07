@@ -27,7 +27,7 @@ Existing alternatives leave a clear capability gap. Human sparring partners prov
 
 Table~\ref{tab:needs-analysis} translates these stakeholder needs into prioritized engineering metrics, target specifications, and verification methods. Every target in Table~\ref{tab:needs-analysis} flows directly into the formal constraints and criteria in Section~\ref{sec:objectives-constraints-and-criteria} and is tracked to design verification in Table~\ref{tab:design-versus-specifications} (Section~\ref{sec:specification-compliance}), providing unbroken traceability from user need to detailed design and verification.
 
-\begin{table}[tbp]
+\begin{table}[!htb]
 \centering
 \caption{Stakeholder needs analysis and verification traceability.}
 \label{tab:needs-analysis}
@@ -47,6 +47,8 @@ Repeatable, low-maintenance operation & Medium & Sensing accuracy \& commissioni
 \end{tabularx}
 \end{table}
 
+Prioritizing these needs established clear design hierarchies: human safety is treated as a critical, non-negotiable gate governing electrical and mechanical protection, while gameplay responsiveness, adjustable difficulty, and ITSF rule compliance directly drive actuator bandwidth and RL control architecture. Non-destructive mounting and low-maintenance sensing ensure the finished kit remains practical in a shared university lab environment.
+
 \section{Problem Statement}\label{sec:problem-statement}
 Design, analyze, and validate an autonomous, non-destructive, eight-degree-of-freedom (8-DOF) mechatronic retrofit kit that converts an existing full-size competition foosball table into an adjustable-difficulty training opponent. The system must perceive ball and rod states in real time, actuate only the four robot-side rods in translation and rotation to replicate a human player's input space, comply with ITSF gameplay rules and human-safe electrical/mechanical limits, and mount without permanent table modification so that players can execute repeatable drills and competitive matches without requiring a second human partner.
 
@@ -65,7 +67,7 @@ The FoosBot system shall:
 \subsection{Engineering Constraints}\label{sec:engineering-constraints}
 Constraints (Table~\ref{tab:engineering-specifications}) are hard pass/fail requirements that any acceptable design must satisfy. Motion targets (3.6~m/s ball speed, 37.7~rad/s spin rounded to 40~rad/s, and 1.2~m/s slide at 27~m/s$^2$) were obtained from 60~fps video of human play recorded on the POETS foosball table (derived in Section~\ref{sec:derivation-of-motion-requirements}); while elite tournament shots can reach 10~m/s, these measured values set the minimum performance floor for club-level play.
 
-\begin{table}[htbp]
+\begin{table}[!htb]
 \centering
 \caption{Hard engineering constraints (pass/fail).}
 \label{tab:engineering-specifications}
@@ -93,7 +95,7 @@ Budget & $\le \$1,800$~CAD & \$600 course + \$1,000 seed + \$200 Gastronomous \\
 \end{tabularx}
 \end{table}
 
-The 250~ms response-time constraint is a conservative allowance for the complete end-to-end loop (camera capture, state estimation, 100~Hz control, CAN dispatch, and rod arrival on target), rather than a laboratory simple-reaction key press (mean $\approx 190$--$220$~ms for college-age adults~\cite{brebner1980,laming1968,kosinski2013}).
+The 250~ms response-time constraint is a conservative allowance for the complete end-to-end loop (camera capture, state estimation, 100~Hz control, CAN dispatch, and rod arrival on target), rather than a laboratory simple-reaction key press (mean $\approx 190$--$220$~ms for college-age adults~\cite{brebner1980,laming1968,kosinski2013}). Similarly, separating mechanical guarding, electrical protection, software safety limits, and the two-rod power cap ensures that no single software fault can violate either human safety or the 350~W CSA supply envelope.
 
 \actionreq{Inconsistent playfield size: the deck uses 1.18 $\times$ 0.68~m, the simulation uses 1.20 $\times$ 0.68~m, the FoosFighter code uses 1179 $\times$ 680~mm and the published T-3000 caliper figures are 1197 $\times$ 683~mm. Measure our table and use one value everywhere.}
 
