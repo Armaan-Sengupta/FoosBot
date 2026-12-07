@@ -2,7 +2,7 @@
 
 Practical guide to running, inspecting, training, and evaluating the MuJoCo foosball simulation, classical AI, and RL stack inside `software/sim/`.
 
-For high-level design rationale, see [ideas.md](../rl/ideas.md). Legacy v1 and hardware specs live in [v1_env_spec.md](sim/docs/v1_env_spec.md), [calibration_checklist.md](sim/docs/calibration_checklist.md), and [hardware_hil.md](sim/docs/hardware_hil.md).
+For high-level design rationale, see [design_notes.md](design_notes.md). Environment and hardware specs live in [env_spec.md](env_spec.md), [calibration_checklist.md](calibration_checklist.md), and [hardware_hil.md](hardware_hil.md).
 
 ---
 
@@ -41,32 +41,32 @@ pip install -e ".[dev]"
 ```text
 software/sim/
 ├── configs/
-│   ├── cpu_single_rod_gk.yaml      # Single-rod goalkeeper defense (Task C)
-│   ├── cpu_single_rod_fwd.yaml     # Single-rod striker curriculum (Task B)
-│   ├── cpu_full_table_vel.yaml     # Full 8-rod velocity RL (Track B)
-│   ├── cpu_full_table_pos.yaml     # Full 8-rod Position+Angle PD RL (Track A)
-│   ├── cpu_full_table_macro.yaml   # Full 8-rod discrete macro-action RL (Track D)
-│   └── ppo_*.yaml                  # Legacy v1 training configs
+│   └── cpu/
+│       ├── single_rod_gk.yaml      # Single-rod goalkeeper defense (Task C)
+│       ├── single_rod_fwd.yaml     # Single-rod striker curriculum (Task B)
+│       ├── full_table_vel.yaml     # Full 8-rod velocity RL (Track B)
+│       ├── full_table_pos.yaml     # Full 8-rod Position+Angle PD RL (Track A)
+│       └── full_table_macro.yaml   # Full 8-rod discrete macro-action RL (Track D)
+├── docs/                           # env_spec.md, walkthrough.md, calibration_checklist.md, hardware_hil.md, design_notes.md
 ├── scripts/
-│   ├── view_table.py               # Interactive MuJoCo viewer (--model v2|v1|single_rod)
+│   ├── view_table.py               # Interactive MuJoCo viewer (--model v2|single_rod)
 │   ├── demo_classical.py           # Live viewer & headless video/keyframe Classical AI demo
-│   ├── train_v2.py                 # CPU SB3 PPO trainer with pause/resume & TensorBoard
-│   ├── overnight_train_v2.py       # Resumable multi-stage overnight CPU training + eval runner
-│   ├── play_policy.py              # Watch any trained SB3 v2 checkpoint live or export GIF/keyframes
+│   ├── train.py                    # CPU SB3 PPO trainer with pause/resume & TensorBoard
+│   ├── overnight_train.py          # Resumable multi-stage overnight CPU training + eval runner
+│   ├── play_policy.py              # Watch any trained SB3 checkpoint live or export GIF/keyframes
 │   ├── smoke_test.py               # Quick env + real_interface sanity check
-│   ├── evaluate.py / diagnose_policy.py / plot_training.py
-├── sim/
-│   ├── physics/                    # TableSpec, PhysicsConfig, procedural xml_builder.py
-│   ├── mujoco_models/              # table_v2.xml, table_single_rod.xml, legacy table_v1.xml
-│   ├── envs/                       # FoosballEnv, spawn.py, scripted.py, debug.py
-│   ├── events/                     # SimEvents & EventDetector (outside policy obs)
-│   ├── rewards/                    # AnnealedRewardEngine (v2.py), legacy RewardComputer, constraints.py
-│   ├── actions/                    # ActionWrappers (vel, pos_pd, hybrid, macro)
-│   ├── classical/                  # Trajectory predictor, primitives, ClassicalFoosballPolicy
-│   ├── training/                   # Windows-safe SubprocVecEnv trainer w/ pause/resume
-│   ├── eval/                       # PolicyAdapter, evaluate_matchup, creativity analysis
-│   └── real_interface/             # LatencyBudget, DomainRandomizationRanges, HIL contracts
-└── tests/                          # Pytest suites (physics, classical, events/rewards/actions, resume)
+│   └── evaluate.py / diagnose_policy.py / plot_training.py / collect_sim_data.py
+└── sim/
+    ├── physics/                    # TableSpec, PhysicsConfig, procedural xml_builder.py
+    ├── mujoco_models/              # table_v2.xml, table_single_rod.xml
+    ├── envs/                       # FoosballEnv, spawn.py, scripted.py, debug.py
+    ├── events.py                   # SimEvents & EventDetector (outside policy obs)
+    ├── rewards/                    # AnnealedRewardEngine (engine.py), constraints.py
+    ├── actions.py                  # ActionWrappers (vel, pos_pd, hybrid, macro)
+    ├── classical/                  # Trajectory predictor, primitives, ClassicalFoosballPolicy
+    ├── training/                   # Windows-safe SubprocVecEnv trainer w/ pause/resume
+    ├── eval/                       # PolicyAdapter, evaluate_matchup, creativity analysis
+    └── real_interface.py           # LatencyBudget, DomainRandomizationRanges, HIL contracts
 ```
 
 ---
@@ -78,24 +78,22 @@ Table geometry and motor limits are defined once in `sim/physics/table_spec.py` 
 - **Generated models (`sim/mujoco_models/`):**
   - `table_v2.xml`: Default (`model_variant="v2"`). Full 8-rod ITSF-scale table (`1.20 m × 0.68 m`, `150 mm` rod pitch, `1-2-5-3` lineup, `36 mm` / `25 g` ball, `8 mm` foot-to-floor clearance).
   - `table_single_rod.xml`: (`model_variant="single_rod"`). Same table walls, corner ramps, and goals, isolating `home_gk_rod` at `x = -0.525` for focused defense/interception training.
-  - `table_v1.xml`: Legacy static XML (`model_variant="v1"`, uses `.obj` corner ramp meshes).
 - **MJX-friendly corner ramps:** The 4 `7°` corner wedges (`0.15 m` legs) are built from tilted primitive `box` geoms flush with the walls and floor (`z = 0`). Removing `.obj` meshes eliminates corner dead spots and keeps `table_v2.xml` compatible with Cloud GPU MuJoCo MJX.
 - **Actuator & solver limits:** `FoosballEnv` (`ENV_VERSION = "2.0.0"`) defaults to `v_slide_max = 1.5 m/s` (`kv = 60`, `forcerange = [-120, 120]`) and `w_spin_max = 40.0 rad/s` (`kv = 2.0`, `forcerange = [-10, 10]`). Solver uses `timestep = 0.0005 s` (`frame_skip = 20` -> `100 Hz` control), `implicitfast`, `pyramidal` friction cone, `condim = 3`, and `ccd_iterations = 50` so `40 rad/s` strikes never tunnel through ball or walls.
-- **Observation & reward modes:** `obs_spin_encoding="sincos"` is the default (`50-D` full / `15-D` reduced with `[slide, sin(spin), cos(spin), slide_v, spin_v]` per rod); pass `obs_spin_encoding="angle"` for legacy `42-D` / `14-D` observations. `reward_mode="v2"` uses `EventDetector` + `AnnealedRewardEngine` (`set_anneal_progress(frac)`), with `reward_mode="v1"` available for legacy `RewardComputer`.
+- **Observation & reward pipeline:** Uses `50-D` full / `15-D` reduced `sincos` observations (`[slide, sin(spin), cos(spin), slide_v, spin_v]` per rod) and `EventDetector` + `AnnealedRewardEngine` (`set_anneal_progress(frac)`).
 
 ---
 
 ## 4. Interactive MuJoCo Viewer
 
-Inspect the table, bounce physics, and corner ramps interactively using [scripts/view_table.py](scripts/view_table.py):
+Inspect the table, bounce physics, and corner ramps interactively using [scripts/view_table.py](../scripts/view_table.py):
 
 ```bash
 # Default v2 full table (drops ball from above with random lateral velocity)
 python scripts/view_table.py --model v2
 
-# Single-rod goalkeeper table or legacy v1 XML
+# Single-rod goalkeeper table
 python scripts/view_table.py --model single_rod
-python scripts/view_table.py --model v1
 ```
 
 Press **Backspace** (Reset) or **Reload** inside the MuJoCo viewer to drop a fresh ball onto the field. The model includes a pre-framed `top_angled` camera for both interactive inspection and offscreen rendering.
@@ -113,7 +111,7 @@ The classical controller lives in `sim/classical/` and runs in real time from ra
    - `timed_kick`: Cocks figures back as the ball approaches the strike window (`[x_rod - 0.03, x_rod + 0.06]`) and whips forward cleanly without backward self-kicks.
    - `lift_out_of_way`: Rotates rod horizontal (`±pi/2`) to clear shooting lanes for back-line rods.
    - `execute_rod_skill(skill, ...)`: Dispatcher supporting `"defend"`, `"block_lane"`, `"clear"`, `"pass_to"`, `"shoot"`, `"catch"`, `"lift"` (reused by Track D macro wrappers).
-3. **Policy Controller (`controller.py`):** `ClassicalFoosballPolicy(team="home"|"away", difficulty="easy"|"medium"|"hard")` calls `configure_from_model(model)` to adapt to any MuJoCo XML, handles both `42-D` v1 and `50-D` v2 (`sin/cos`) observations, and mirrors coordinates cleanly when playing `"away"`. Also selectable directly in `FoosballEnv(away_policy="classical_easy"|"classical_medium"|"classical_hard")`.
+3. **Policy Controller (`controller.py`):** `ClassicalFoosballPolicy(team="home"|"away", difficulty="easy"|"medium"|"hard")` calls `configure_from_model(model)` to adapt to any MuJoCo XML, consumes `50-D` (`sin/cos`) observations, and mirrors coordinates cleanly when playing `"away"`. Also selectable directly in `FoosballEnv(away_policy="classical_easy"|"classical_medium"|"classical_hard")`.
 
 **Run the demo:**
 
@@ -129,20 +127,20 @@ python scripts/demo_classical.py --headless --episodes 3 --save-video runs/class
 
 ## 6. Events, Annealed Rewards & RL Action Wrappers
 
-### `SimEvents` (`sim/events/detector.py`)
+### `SimEvents` (`sim/events.py`)
 `EventDetector` scans MuJoCo contacts and ball kinematics each step and outputs a `SimEvents` dataclass (and `Monitor`-safe scalar keys in `info`) **strictly separate** from the agent's kinematic `Observation`:
 - Touch & possession: `home_touched`, `away_touched`, `home_touch_rod`, `away_touch_rod`, `wall_bank`, `pass_completed`.
 - Shot & defense quality: `shot_on_target`, `save_block`, `own_goal`.
 - Outcome & anti-exploit flags: `goal_home`, `goal_away`, `oob`, `ball_stalled` (`< 0.03 m/s` for 50 steps), `spin_spam` (`|spin_cmd| > 0.75` off-ball for 15 steps), and `touch_cooldown_active` (`5`-step anti-juggle lock).
 
-### `AnnealedRewardEngine` (`sim/rewards/v2.py`)
+### `AnnealedRewardEngine` (`sim/rewards/engine.py`)
 Consumes `SimEvents` and kinematics to return `(total_reward, components)`:
 - **Unannealed outcomes:** `goal_home = +1.0`, `goal_away = -1.0`.
 - **Annealed dense shaping (`shaping_scale` decays linearly `1.0 -> 0.05` via `set_anneal_progress`):** `ball_progress` (`0.02`, sign-flipped only on full-table `task = "C"` role-swap; positive clearance for single-rod `control_rod = "gk"` defense), `ball_track` (`0.08`), `touch` (`0.02`, gated by cooldown), `touch_forward` (`0.05`), `shot_on_target` (`0.08`), `save_block` (`0.15`), `pass_completed` (`0.05`).
 - **Unannealed anti-hack penalties:** `alive = -0.0001`, `oob_penalty = 0.25`, `stall_penalty = 0.005`, `spin_spam_penalty = 0.002`, `own_goal_penalty = 0.30`.
 - Rule-layer constraints (`no_direct`, `require_pass`, `no_same_rod_spam`) remain available via `sim/rewards/constraints.py`.
 
-### RL Action Wrappers (`sim/actions/wrappers.py`)
+### RL Action Wrappers (`sim/actions.py`)
 Wrap any 2-D (`control_rod`) or 8-D `FoosballEnv` using `wrap_action_mode(env, mode=...)`:
 
 | `mode` | Wrapper Class | Policy Command Meaning |
@@ -156,29 +154,29 @@ Wrap any 2-D (`control_rod`) or 8-D `FoosballEnv` using `wrap_action_mode(env, m
 
 ## 7. CPU RL Training, Pause/Resume & Monitoring
 
-### Ready-to-Run CPU Configs (`configs/`)
-- `configs/cpu_single_rod_gk.yaml` — Single-rod goalkeeper defense (`model_variant: single_rod`, `control_rod: gk`, `task: C`, `reset_mode: goalie_shots`, `500k` steps).
-- `configs/cpu_single_rod_fwd.yaml` — Single-rod forward striker (`control_rod: fwd`, `task: B`, `rod_targeted`, `500k` steps).
-- `configs/cpu_full_table_vel.yaml` — Full 8-rod velocity RL (`action_mode: vel`, `away_policy: scripted`, `2M` steps).
-- `configs/cpu_full_table_pos.yaml` — Full 8-rod Position+Angle PD RL (`action_mode: pos_pd`, `away_policy: scripted`, `2M` steps).
-- `configs/cpu_full_table_macro.yaml` — Full 8-rod discrete macro-action RL (`action_mode: macro`, `decision_skip: 10`, `away_policy: scripted`, `300k` steps).
+### Ready-to-Run CPU Configs (`configs/cpu/`)
+- `configs/cpu/single_rod_gk.yaml` — Single-rod goalkeeper defense (`model_variant: single_rod`, `control_rod: gk`, `task: C`, `reset_mode: goalie_shots`, `500k` steps).
+- `configs/cpu/single_rod_fwd.yaml` — Single-rod forward striker (`control_rod: fwd`, `task: B`, `rod_targeted`, `500k` steps).
+- `configs/cpu/full_table_vel.yaml` — Full 8-rod velocity RL (`action_mode: vel`, `away_policy: scripted`, `2M` steps).
+- `configs/cpu/full_table_pos.yaml` — Full 8-rod Position+Angle PD RL (`action_mode: pos_pd`, `away_policy: scripted`, `2M` steps).
+- `configs/cpu/full_table_macro.yaml` — Full 8-rod discrete macro-action RL (`action_mode: macro`, `decision_skip: 10`, `away_policy: scripted`, `300k` steps).
 
-### Launching, Pausing & Resuming (`scripts/train_v2.py` & `scripts/overnight_train_v2.py`)
+### Launching, Pausing & Resuming (`scripts/train.py` & `scripts/overnight_train.py`)
 
 `sim/training/trainer.py` uses a top-level picklable `FoosballEnvFactory` for Windows-safe `SubprocVecEnv`, wraps with `Monitor` + `VecNormalize(norm_obs=True, norm_reward=False)`, syncs normalization stats to `eval_env`, and updates `anneal_progress` over training.
 
 ```bash
 # Start a fresh single-rod striker run
-python scripts/train_v2.py --config configs/cpu_single_rod_fwd.yaml --output runs/fwd_v2
+python scripts/train.py --config configs/cpu/single_rod_fwd.yaml --output runs/fwd
 
 # Override parallelism, action wrapper, or total steps from CLI
-python scripts/train_v2.py --config configs/cpu_full_table_pos.yaml --output runs/full_pos --n-envs 8 --timesteps 1000000 --action-mode pos_pd
+python scripts/train.py --config configs/cpu/full_table_pos.yaml --output runs/full_pos --n-envs 8 --timesteps 1000000 --action-mode pos_pd
 
 # Interrupt safely anytime with Ctrl+C (SIGINT), then resume to the target step count:
-python scripts/train_v2.py --config configs/cpu_full_table_pos.yaml --output runs/full_pos --resume
+python scripts/train.py --config configs/cpu/full_table_pos.yaml --output runs/full_pos --resume
 
 # Run all 5 stages sequentially overnight (resumable, generates plots/diagnostics/summary.md):
-python scripts/overnight_train_v2.py --output runs/overnight_v2 --n-envs 6
+python scripts/overnight_train.py --output runs/overnight --n-envs 6
 ```
 
 Each run folder stores:
@@ -193,12 +191,12 @@ Each run folder stores:
 tensorboard --logdir runs/
 
 # Watch a trained policy live or export headless GIF + keyframes
-python scripts/play_policy.py --model runs/overnight_v2/02_single_rod_fwd/best_model.zip --config configs/cpu_single_rod_fwd.yaml --episodes 3
-python scripts/play_policy.py --model runs/overnight_v2/02_single_rod_fwd/best_model.zip --config configs/cpu_single_rod_fwd.yaml --headless --save-video runs/fwd_rollout.mp4
+python scripts/play_policy.py --model runs/overnight/02_single_rod_fwd/best_model.zip --config configs/cpu/single_rod_fwd.yaml --episodes 3
+python scripts/play_policy.py --model runs/overnight/02_single_rod_fwd/best_model.zip --config configs/cpu/single_rod_fwd.yaml --headless --save-video runs/fwd_rollout.mp4
 
 # Diagnostics & training curves
-python scripts/diagnose_policy.py --model runs/overnight_v2/02_single_rod_fwd/best_model.zip --config configs/cpu_single_rod_fwd.yaml
-python scripts/plot_training.py --run runs/overnight_v2/02_single_rod_fwd
+python scripts/diagnose_policy.py --model runs/overnight/02_single_rod_fwd/best_model.zip --config configs/cpu/single_rod_fwd.yaml
+python scripts/plot_training.py --run runs/overnight/02_single_rod_fwd
 ```
 
 For head-to-head evaluation across backends, `sim/eval/adapter.py` defines `PolicyAdapter`:
@@ -210,10 +208,10 @@ For head-to-head evaluation across backends, `sim/eval/adapter.py` defines `Poli
 
 ## 8. Running Tests
 
-Run the simulation test suite from `software/sim/` (using `PYTHONPATH` if inside a worktree):
+Run the simulation smoke check from `software/sim/` (using `PYTHONPATH` if inside a worktree):
 
 ```bash
-pytest -v tests/
+python scripts/smoke_test.py
 ```
 
 ---

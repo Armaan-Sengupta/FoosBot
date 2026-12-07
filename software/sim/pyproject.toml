@@ -28,4 +28,4 @@ where = ["."]
 include = ["sim*"]
 
 [tool.setuptools.package-data]
-sim = ["mujoco_models/*.xml", "docs/*.md"]
+sim = ["mujoco_models/*.xml"]
