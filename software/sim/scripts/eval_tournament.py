@@ -89,6 +89,13 @@ def run_tournament(n_episodes: int = 20, out_prefix: Path = SIM_ROOT / "runs" / 
         ("R5_Macro_20hz_dr", "sb3", "runs/round5_cpu_macro/r5_macro_20hz_mixed_dr/best_model.zip", {"_mode": "macro", "decision_skip": 5, "skills": ["defend", "block_lane", "clear", "clear_soft", "pass_to", "shoot", "shoot_soft", "catch", "lift"]}),
         ("R6_Macro_20hz", "sb3", "runs/round6_cpu_macro/r6_macro_20hz_sharp/best_model.zip", {"_mode": "macro", "decision_skip": 5, "skill_power": 0.66, "skills": ["defend", "block_lane", "clear_soft", "pass_to", "shoot", "lift"]}),
         ("R6_Macro_20hz_dr", "sb3", "runs/round6_cpu_macro/r6_macro_20hz_sharp_dr/best_model.zip", {"_mode": "macro", "decision_skip": 5, "skill_power": 0.66, "skills": ["defend", "block_lane", "clear_soft", "pass_to", "shoot", "lift"]}),
+        ("Seed_R6_2rod_WarmStart", "npz", "runs/seeds/r6_vel_optA_2rod_v2_calm_best.npz", {"_mode": "vel", "_max_active_rods": 2, "_latency_steps": 2}),
+        ("pi_dribble", "npz", "runs/skills/pi_dribble/best_policy.npz", {"_mode": "vel", "_max_active_rods": 2, "_latency_steps": 2}),
+        ("pi_bank", "npz", "runs/skills/pi_bank/best_policy.npz", {"_mode": "vel", "_max_active_rods": 2, "_latency_steps": 2}),
+        ("pi_pass", "npz", "runs/skills/pi_pass/best_policy.npz", {"_mode": "vel", "_max_active_rods": 2, "_latency_steps": 2}),
+        ("pi_game_baseline", "npz", "runs/skills/pi_game_baseline/best_policy.npz", {"_mode": "vel", "_max_active_rods": 2, "_latency_steps": 2}),
+        ("pi_game_skilled_phase4a", "npz", "runs/skills/pi_game_skilled_phase4a/best_policy.npz", {"_mode": "vel", "_max_active_rods": 2, "_latency_steps": 2}),
+        ("pi_game_skilled_phase4b_koth", "npz", "runs/skills/pi_game_skilled_phase4b_koth/best_policy.npz", {"_mode": "vel", "_max_active_rods": 2, "_latency_steps": 2}),
     ]
 
     full_results: list[dict[str, Any]] = []
@@ -97,22 +104,27 @@ def run_tournament(n_episodes: int = 20, out_prefix: Path = SIM_ROOT / "runs" / 
         if loaded is None:
             continue
         name, adp, mode, akw = loaded
-        max_active_rods = int(akw.pop("_max_active_rods", 0))
+        max_active_rods = int(akw.pop("_max_active_rods", 2))
+        latency_steps = int(akw.pop("_latency_steps", 2))
         entry: dict[str, Any] = {"name": name, "mode": mode, "matchups": {}}
         for oname, oadp in opps.items():
             res = evaluate_matchup(
                 adp,
                 oadp,
-                lambda m=mode, kw=akw, mar=max_active_rods: wrap_action_mode(
+                lambda m=mode, kw=akw, mar=max_active_rods, lat=latency_steps: wrap_action_mode(
                     FoosballEnv(
                         task="B",
+                        task_mode="game_skilled",
                         obs_mode="full",
                         reset_mode="random",
                         away_policy="zero",
                         max_episode_steps=4000,
                         dead_ball_reserve_steps=150,
+                        dead_ball_unreachable_steps=50,
+                        dead_ball_reachable_steps=200,
                         oob_fault_loss=True,
                         max_active_rods=mar,
+                        latency_steps=lat,
                     ),
                     mode=m,
                     **kw,

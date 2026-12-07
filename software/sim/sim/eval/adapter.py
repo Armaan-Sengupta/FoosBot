@@ -222,6 +222,37 @@ def mirror_obs_50d(obs_50d: np.ndarray) -> np.ndarray:
     return np.concatenate([ball, new_home, new_away, new_goals]).astype(np.float32)
 
 
+class AwayVelAdapter(PolicyAdapter):
+    """Adapts a Home 50-D/8-D continuous velocity MLP checkpoint to play Away symmetrically."""
+
+    _ACT_FLIP = np.array([1.0, -1.0, 1.0, -1.0, 1.0, -1.0, 1.0, -1.0], dtype=np.float32)
+
+    def __init__(self, adapter: NumpyMLPPolicyAdapter, *, latency_steps: int = 0) -> None:
+        self.ad = adapter
+        self.latency_steps = max(0, min(3, int(latency_steps)))
+        self._obs_delay = (self.latency_steps + 1) // 2
+        self._act_delay = self.latency_steps // 2
+        self._obs_buf: list[np.ndarray] = []
+        self._act_buf: list[np.ndarray] = []
+
+    def reset(self, seed: int | None = None) -> None:
+        self.ad.reset(seed)
+        self._obs_buf = []
+        self._act_buf = [np.zeros(8, dtype=np.float32) for _ in range(4)]
+
+    def act(self, obs_50d: np.ndarray) -> np.ndarray:
+        m50 = mirror_obs_50d(obs_50d)
+        if not self._obs_buf:
+            self._obs_buf = [m50.copy() for _ in range(4)]
+        else:
+            self._obs_buf = [m50.copy(), *self._obs_buf[:3]]
+        delayed_obs = self._obs_buf[self._obs_delay]
+        vel_home = np.clip(self.ad.act(delayed_obs)[:8], -1.0, 1.0).astype(np.float32)
+        world_away = np.clip(vel_home * self._ACT_FLIP, -1.0, 1.0).astype(np.float32)
+        self._act_buf = [world_away, *self._act_buf[:3]]
+        return self._act_buf[self._act_delay].copy()
+
+
 class AwayVelPairAdapter(PolicyAdapter):
     """Adapts a Home vel_pair MLP checkpoint to play the Away side cleanly."""
 
@@ -341,6 +372,22 @@ def evaluate_matchup(
     dead_reserves_gap = 0
     dead_reserves_home = 0
     dead_reserves_away = 0
+    dribble_adj_eps = 0
+    dribble_skip_eps = 0
+    dribble_3bar_12_eps = 0
+    dribble_3bar_23_eps = 0
+    dribble_3bar_13_eps = 0
+    dribble_5bar_eps = 0
+    pass_53_eps = 0
+    pass_53_catch_eps = 0
+    bank_eps = 0
+    skill_goals = 0
+    adj_drib_goals = 0
+    skip_drib_goals = 0
+    pass_53_goals = 0
+    bank_goals = 0
+    multi_bank_goals = 0
+    possession_s_list: list[float] = []
     step_counts: list[int] = []
     episode_rewards: list[float] = []
 
@@ -377,6 +424,22 @@ def evaluate_matchup(
             dead_reserves_gap += int(round(float(last_info.get("dead_ball_reserves_gap", 0.0))))
             dead_reserves_home += int(round(float(last_info.get("dead_ball_reserves_home", 0.0))))
             dead_reserves_away += int(round(float(last_info.get("dead_ball_reserves_away", 0.0))))
+            dribble_adj_eps += int(float(last_info.get("skill_dribble_adj", 0.0)) > 0)
+            dribble_skip_eps += int(float(last_info.get("skill_dribble_skip", 0.0)) > 0)
+            dribble_3bar_12_eps += int(float(last_info.get("skill_dribble_3bar_12", 0.0)) > 0)
+            dribble_3bar_23_eps += int(float(last_info.get("skill_dribble_3bar_23", 0.0)) > 0)
+            dribble_3bar_13_eps += int(float(last_info.get("skill_dribble_3bar_13", 0.0)) > 0)
+            dribble_5bar_eps += int(float(last_info.get("skill_dribble_5bar", 0.0)) > 0)
+            pass_53_eps += int(float(last_info.get("skill_pass_5_to_3", 0.0)) > 0)
+            pass_53_catch_eps += int(float(last_info.get("skill_pass_5_to_3_catch", 0.0)) > 0)
+            bank_eps += int(float(last_info.get("skill_sidewall_bounces", 0.0)) > 0)
+            skill_goals += int(float(last_info.get("skill_assisted_goal", 0.0)) > 0)
+            adj_drib_goals += int(float(last_info.get("skill_goal_adj_dribble", 0.0)) > 0)
+            skip_drib_goals += int(float(last_info.get("skill_goal_skip_dribble", 0.0)) > 0)
+            pass_53_goals += int(float(last_info.get("skill_goal_pass_53", 0.0)) > 0)
+            bank_goals += int(float(last_info.get("skill_goal_bank", 0.0)) > 0)
+            multi_bank_goals += int(float(last_info.get("skill_goal_multi_bank", 0.0)) > 0)
+            possession_s_list.append(float(last_info.get("home_possession_s", 0.0)))
             step_counts.append(steps)
             episode_rewards.append(ep_reward)
     finally:
@@ -403,6 +466,24 @@ def evaluate_matchup(
         "mean_dead_ball_reserves_gap": float(dead_reserves_gap / n_eps),
         "mean_dead_ball_reserves_home": float(dead_reserves_home / n_eps),
         "mean_dead_ball_reserves_away": float(dead_reserves_away / n_eps),
+        "dribble_adj_rate": float(dribble_adj_eps / n_eps),
+        "dribble_skip_rate": float(dribble_skip_eps / n_eps),
+        "dribble_3bar_12_rate": float(dribble_3bar_12_eps / n_eps),
+        "dribble_3bar_23_rate": float(dribble_3bar_23_eps / n_eps),
+        "dribble_3bar_13_rate": float(dribble_3bar_13_eps / n_eps),
+        "dribble_5bar_rate": float(dribble_5bar_eps / n_eps),
+        "pass_5_to_3_rate": float(pass_53_eps / n_eps),
+        "pass_5_to_3_catch_rate": float(pass_53_catch_eps / n_eps),
+        "sidewall_bounce_rate": float(bank_eps / n_eps),
+        "skill_assisted_goals": skill_goals,
+        "skill_assisted_goal_rate": float(skill_goals / n_eps),
+        "skill_share_of_goals": float(skill_goals / max(1, home_goals)),
+        "goal_adj_dribble": adj_drib_goals,
+        "goal_skip_dribble": skip_drib_goals,
+        "goal_pass_53": pass_53_goals,
+        "goal_bank": bank_goals,
+        "goal_multi_bank": multi_bank_goals,
+        "mean_possession_s": float(np.mean(possession_s_list) if possession_s_list else 0.0),
         "mean_steps": float(np.mean(step_counts)),
         "mean_reward": float(np.mean(episode_rewards)),
         "home_win_rate": float(home_wins / n_eps),

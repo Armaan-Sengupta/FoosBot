@@ -47,6 +47,10 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--log-std-init", type=float, default=None)
     parser.add_argument("--lr", type=float, default=None)
     parser.add_argument("--self-play-classical-prob", type=float, default=None)
+    parser.add_argument("--koth-champion", type=str, default=None, help="Path to frozen Champion A .npz for KotH")
+    parser.add_argument("--seed-pool-dir", type=str, default=None, help="Directory of historical PFSP .npz checkpoints")
+    parser.add_argument("--koth-eval-every", type=int, default=None)
+    parser.add_argument("--koth-eval-episodes", type=int, default=None)
     return parser
 
 
@@ -84,6 +88,14 @@ def main() -> None:
         raw["learning_rate"] = float(args.lr)
     if args.self_play_classical_prob is not None:
         raw["self_play_classical_prob"] = float(args.self_play_classical_prob)
+    if args.koth_champion is not None:
+        raw["koth_champion_path"] = str(args.koth_champion)
+    if args.seed_pool_dir is not None:
+        raw["seed_pool_dir"] = str(args.seed_pool_dir)
+    if args.koth_eval_every is not None:
+        raw["koth_eval_every_steps"] = int(args.koth_eval_every)
+    if args.koth_eval_episodes is not None:
+        raw["koth_eval_episodes"] = int(args.koth_eval_episodes)
 
     env_cfg = MJXEnvConfig(**_filter_dataclass(MJXEnvConfig, raw))
     ppo_cfg = MJXPPOConfig(**_filter_dataclass(MJXPPOConfig, raw))

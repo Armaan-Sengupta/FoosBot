@@ -6,6 +6,8 @@ import json
 import os
 import pickle
 import signal
+import subprocess
+import sys
 import threading
 import time
 from dataclasses import dataclass, field
@@ -21,7 +23,13 @@ from sim.actions.wrappers import wrap_action_mode
 from sim.classical.controller import ClassicalFoosballPolicy
 from sim.envs.env import FoosballEnv
 from sim.envs.scripted import ScriptedAwayPolicy
-from sim.eval.adapter import AwayVelPairAdapter, CallablePolicyAdapter, NumpyMLPPolicyAdapter, evaluate_matchup
+from sim.eval.adapter import (
+    AwayVelAdapter,
+    AwayVelPairAdapter,
+    CallablePolicyAdapter,
+    NumpyMLPPolicyAdapter,
+    evaluate_matchup,
+)
 from sim.mjx.env import MJXEnvConfig, MJXEnvState, MJXFoosballEnv, PAIR_MASKS_8_JAX
 from sim.mjx.opponents import (
     classical_lite_opponent,
@@ -38,6 +46,7 @@ OPPONENT_IDS: dict[str, int] = {
     "classical_medium": 3,
     "classical_hard": 4,
     "self_play": 5,
+    "koth": 5,
 }
 
 
@@ -71,12 +80,29 @@ class MJXPPOConfig:
     curriculum: list[list[Any]] = field(default_factory=list)
 
     # PFSP self-play pool & opponent diversity
-    pool_update_every_steps: int = 4_000_000
+    pool_update_every_steps: int = 10_000_000
     pool_max_size: int = 8
-    self_play_classical_prob: float = 0.20
+    self_play_classical_prob: float = 0.40
     opponent_style_rand: bool = False
     seed_pool_paths: list[str] = field(default_factory=list)
+    seed_pool_dir: str = ""
     eval_nn_opponent_path: str = ""
+    eval_latency_steps: int = 2
+
+    # Sparse on-disk historical PFSP checkpoints (rolling cap of top-K)
+    pool_snapshot_every_steps: int = 10_000_000
+    pool_snapshot_keep: int = 6
+
+    # Phase 4B Anchored King-of-the-Hill (KotH) escalation
+    koth_champion_path: str = ""
+    koth_champion_prob: float = 0.70
+    koth_pfsp_prob: float = 0.20
+    koth_classical_prob: float = 0.10
+    koth_eval_every_steps: int = 5_000_000
+    koth_eval_episodes: int = 500
+    koth_promote_win_rate: float = 0.55
+    koth_max_oob_rate: float = 0.05
+    koth_eval_workers: int = 16
 
     # Warm-start / BC-to-RL stabilization
     critic_warmup_updates: int = 0
@@ -321,6 +347,7 @@ def _run_cpu_eval(
     *,
     progress: float = 1.0,
     eval_nn_opponent_path: str = "",
+    eval_latency_steps: int = 2,
 ) -> tuple[dict[str, float], float]:
     """Evaluate exported GPU checkpoint on CPU MuJoCo FoosballEnv for true parity."""
     adapter = NumpyMLPPolicyAdapter(checkpoint_path, clip_obs=10.0)
@@ -359,10 +386,68 @@ def _run_cpu_eval(
             score = float(res["home_win_rate"]) + 0.1 * float(res["mean_reward"])
         return metrics, score
 
+    probe = FoosballEnv(away_policy="zero")
+    c_hard = ClassicalFoosballPolicy(team="away", difficulty="hard", obs_spin_encoding="sincos")
+    c_hard.configure_from_model(probe.model)
+
+    tm = str(env_cfg.task_mode).strip().lower()
+    if tm in ("drill_dribble", "drill_bank", "drill_pass"):
+        probe.close()
+        n_drill = max(12, int(n_episodes) * 2)
+
+        def _make_drill() -> Any:
+            base = FoosballEnv(
+                task=env_cfg.task,
+                task_mode=tm,
+                obs_mode="full",
+                reset_mode=tm,
+                away_policy="zero",
+                domain_rand=False,
+                max_episode_steps=int(env_cfg.max_episode_steps),
+                dead_ball_reserve_steps=0,
+                oob_fault_loss=True,
+                max_active_rods=env_cfg.max_active_rods,
+                latency_steps=eval_latency_steps,
+                move_slide_penalty=env_cfg.move_slide_penalty,
+                move_spin_penalty=env_cfg.move_spin_penalty,
+            )
+            return wrap_action_mode(base, mode=env_cfg.action_mode)
+
+        res = evaluate_matchup(adapter, CallablePolicyAdapter(c_hard), _make_drill, n_episodes=n_drill, base_seed=700)
+        goal_rate = float(res["home_goals"] / max(1, res["n_episodes"]))
+        oob_h_rate = float(res["oob_home_faults"] / max(1, res["n_episodes"]))
+        metrics = {
+            "cpu_eval/drill_goal_rate": goal_rate,
+            "cpu_eval/drill_oob_h": oob_h_rate,
+            "cpu_eval/drill_dribble_adj_rate": float(res["dribble_adj_rate"]),
+            "cpu_eval/drill_dribble_skip_rate": float(res["dribble_skip_rate"]),
+            "cpu_eval/drill_3bar_12_rate": float(res["dribble_3bar_12_rate"]),
+            "cpu_eval/drill_3bar_23_rate": float(res["dribble_3bar_23_rate"]),
+            "cpu_eval/drill_3bar_13_rate": float(res["dribble_3bar_13_rate"]),
+            "cpu_eval/drill_pass_53_rate": float(res["pass_5_to_3_rate"]),
+            "cpu_eval/drill_pass_catch_rate": float(res["pass_5_to_3_catch_rate"]),
+            "cpu_eval/drill_bank_rate": float(res["sidewall_bounce_rate"]),
+            "cpu_eval/drill_skill_goal_rate": float(res["skill_assisted_goal_rate"]),
+        }
+        if tm == "drill_dribble":
+            score = goal_rate + 0.35 * float(res["dribble_adj_rate"]) + 0.45 * float(res["dribble_skip_rate"]) - 0.50 * oob_h_rate
+        elif tm == "drill_bank":
+            bank_g = float(res["goal_bank"] / max(1, res["n_episodes"]))
+            mbank_g = float(res["goal_multi_bank"] / max(1, res["n_episodes"]))
+            metrics["cpu_eval/drill_bank_goal_rate"] = bank_g
+            metrics["cpu_eval/drill_multi_bank_goal_rate"] = mbank_g
+            score = bank_g + 0.35 * mbank_g + 0.15 * float(res["sidewall_bounce_rate"]) - 0.50 * oob_h_rate
+        else:
+            p_goal = float(res["goal_pass_53"] / max(1, res["n_episodes"]))
+            metrics["cpu_eval/drill_pass_goal_rate"] = p_goal
+            score = 0.65 * float(res["pass_5_to_3_catch_rate"]) + 0.40 * float(res["pass_5_to_3_rate"]) + 0.65 * p_goal - 0.50 * oob_h_rate
+        return metrics, score
+
     def _make_full() -> Any:
         is_vp = str(env_cfg.action_mode).strip().lower() == "vel_pair"
         base = FoosballEnv(
             task=env_cfg.task,
+            task_mode=env_cfg.task_mode,
             obs_mode="full",
             reset_mode="random",
             away_policy="zero",
@@ -373,6 +458,7 @@ def _run_cpu_eval(
             dead_ball_reachable_steps=env_cfg.dead_ball_reachable_steps,
             oob_fault_loss=env_cfg.oob_fault_loss,
             max_active_rods=0 if is_vp else env_cfg.max_active_rods,
+            latency_steps=eval_latency_steps,
             move_slide_penalty=env_cfg.move_slide_penalty,
             move_spin_penalty=env_cfg.move_spin_penalty,
         )
@@ -386,11 +472,8 @@ def _run_cpu_eval(
             )
         return wrap_action_mode(base, mode=env_cfg.action_mode)
 
-    probe = FoosballEnv(away_policy="zero")
     c_med = ClassicalFoosballPolicy(team="away", difficulty="medium", obs_spin_encoding="sincos")
     c_med.configure_from_model(probe.model)
-    c_hard = ClassicalFoosballPolicy(team="away", difficulty="hard", obs_spin_encoding="sincos")
-    c_hard.configure_from_model(probe.model)
     c_hard_val = ClassicalFoosballPolicy(team="away", difficulty="hard_alt", obs_spin_encoding="sincos")
     c_hard_val.configure_from_model(probe.model)
     probe.close()
@@ -409,6 +492,7 @@ def _run_cpu_eval(
         "cpu_eval/vs_classical_hard_win_rate": float(vs_hard["home_win_rate"]),
         "cpu_eval/vs_classical_hard_goal_diff": float(gd_hard),
         "cpu_eval/vs_classical_hard_oob_h": float(vs_hard["oob_home_faults"] / max(1, vs_hard["n_episodes"])),
+        "cpu_eval/vs_classical_hard_skill_goal_rate": float(vs_hard["skill_assisted_goal_rate"]),
         "cpu_eval/vs_classical_hard_reserves": float(vs_hard["mean_dead_ball_reserves"]),
         "cpu_eval/vs_classical_hard_reserves_gap": float(vs_hard["mean_dead_ball_reserves_gap"]),
         "cpu_eval/vs_classical_hard_reserves_home": float(vs_hard["mean_dead_ball_reserves_home"]),
@@ -421,12 +505,15 @@ def _run_cpu_eval(
     if eval_nn_opponent_path:
         nn_path = _resolve_ckpt_path(eval_nn_opponent_path)
         nn_base = NumpyMLPPolicyAdapter(nn_path, clip_obs=10.0)
-        nn_away = AwayVelPairAdapter(
-            nn_base,
-            cd_steps=env_cfg.pair_switch_cooldown_steps,
-            settle_max=env_cfg.inactive_rod_settle_max_cmd,
-            w_spin_max=env_cfg.w_spin_max,
-        )
+        if str(getattr(nn_base, "action_mode", "vel")).strip().lower() == "vel_pair":
+            nn_away: Any = AwayVelPairAdapter(
+                nn_base,
+                cd_steps=env_cfg.pair_switch_cooldown_steps,
+                settle_max=env_cfg.inactive_rod_settle_max_cmd,
+                w_spin_max=env_cfg.w_spin_max,
+            )
+        else:
+            nn_away = AwayVelAdapter(nn_base, latency_steps=eval_latency_steps)
         vs_nn = evaluate_matchup(adapter, nn_away, _make_full, n_episodes=n_hard, base_seed=600)
         gd_nn = (vs_nn["home_wins"] - vs_nn["away_wins"]) / max(1, vs_nn["n_episodes"])
         metrics["cpu_eval/vs_nn_win_rate"] = float(vs_nn["home_win_rate"])
@@ -563,9 +650,47 @@ def train_mjx_ppo(
     if not pfsp_pool:
         pfsp_pool.append((params, obs_mean, obs_var))
     fixed_pool: list[tuple[dict[str, Any], jax.Array, jax.Array]] = []
-    for raw_seed_path in ppo_cfg.seed_pool_paths:
+    seed_paths: list[str] = list(ppo_cfg.seed_pool_paths)
+    if ppo_cfg.seed_pool_dir:
+        sp_dir = Path(ppo_cfg.seed_pool_dir)
+        if not sp_dir.is_absolute():
+            sp_dir = Path(__file__).resolve().parents[2] / sp_dir
+        if sp_dir.is_dir():
+            seed_paths.extend(str(p) for p in sorted(sp_dir.glob("*.npz")))
+    for raw_seed_path in seed_paths:
         sp, sm, sv, _ = load_policy_npz(_resolve_ckpt_path(str(raw_seed_path)))
+        if int(sm.shape[0]) != int(env.obs_dim):
+            print(f"[POOL] skipping incompatible seed {raw_seed_path} (obs_dim={sm.shape[0]})", flush=True)
+            continue
         fixed_pool.append((sp, sm, sv))
+    print(f"[POOL] loaded {len(fixed_pool)} fixed historical opponents", flush=True)
+
+    # Phase 4B KotH champion (frozen) — persisted across resume via koth_state.json
+    koth_dir = output_dir / "koth"
+    koth_state_json = koth_dir / "koth_state.json"
+    koth_log_jsonl = output_dir / "koth_log.jsonl"
+    pool_snap_dir = output_dir / "pfsp_pool"
+    is_koth = bool(ppo_cfg.koth_champion_path) or ppo_cfg.opponent == "koth"
+    champion: tuple[dict[str, Any], jax.Array, jax.Array] | None = None
+    champion_path_cur = ""
+    koth_round = 0
+    koth_promotions = 0
+    if is_koth:
+        koth_dir.mkdir(parents=True, exist_ok=True)
+        if koth_state_json.exists():
+            kst = json.loads(koth_state_json.read_text(encoding="utf-8"))
+            champion_path_cur = str(kst.get("champion_path", ""))
+            koth_round = int(kst.get("round", 0))
+            koth_promotions = int(kst.get("promotions", 0))
+        if not champion_path_cur:
+            src = _resolve_ckpt_path(ppo_cfg.koth_champion_path)
+            champion_path_cur = str(koth_dir / "champion_000.npz")
+            import shutil as _sh
+
+            _sh.copyfile(src, champion_path_cur)
+        cp, cm, cv, _ = load_policy_npz(Path(champion_path_cur))
+        champion = (cp, cm, cv)
+        print(f"[KOTH] frozen Champion A = {champion_path_cur} (round={koth_round}, promotions={koth_promotions})", flush=True)
 
     env_keys = jax.random.split(k_envs, n_envs)
     v_reset = jax.jit(jax.vmap(env.reset))
@@ -842,6 +967,23 @@ def train_mjx_ppo(
             "ep_dead_reserves_gap": _ep_mean("ep_dead_reserves_gap"),
             "ep_dead_reserves_home": _ep_mean("ep_dead_reserves_home"),
             "ep_dead_reserves_away": _ep_mean("ep_dead_reserves_away"),
+            "dribble_adj_rate": _ep_mean("dribble_adj"),
+            "dribble_skip_rate": _ep_mean("dribble_skip"),
+            "dribble_3bar_12_rate": _ep_mean("dribble_3bar_12"),
+            "dribble_3bar_23_rate": _ep_mean("dribble_3bar_23"),
+            "dribble_3bar_13_rate": _ep_mean("dribble_3bar_13"),
+            "dribble_5bar_rate": _ep_mean("dribble_5bar"),
+            "ep_dribble_total": _ep_mean("ep_dribble_total"),
+            "pass_5_to_3_rate": _ep_mean("pass_5_to_3"),
+            "pass_5_to_3_catch_rate": _ep_mean("pass_5_to_3_catch"),
+            "sidewall_bounce_rate": _ep_mean("sidewall_bounce"),
+            "goal_adj_dribble_rate": _ep_mean("goal_adj_dribble"),
+            "goal_skip_dribble_rate": _ep_mean("goal_skip_dribble"),
+            "goal_pass_53_rate": _ep_mean("goal_pass_53"),
+            "goal_bank_rate": _ep_mean("goal_bank"),
+            "goal_multi_bank_rate": _ep_mean("goal_multi_bank"),
+            "skill_assisted_goal_rate": _ep_mean("skill_assisted_goal"),
+            "home_possession_s": _ep_mean("home_possession_s"),
             "policy_loss": pg_loss,
             "value_loss": v_loss,
             "entropy": ent,
@@ -909,6 +1051,34 @@ def train_mjx_ppo(
     last_ckpt_step = start_step
     last_eval_step = start_step
     last_pool_step = start_step
+    last_snap_step = start_step
+    last_koth_step = start_step
+    last_eval_score = -1e9
+    koth_proc: subprocess.Popen | None = None
+    koth_chal_path: Path = koth_dir / "challenger.npz"
+    koth_out_path: Path = koth_dir / "eval.json"
+    koth_launch_step = start_step
+    snap_scores: dict[str, float] = {}
+    if (pool_snap_dir / "scores.json").exists():
+        try:
+            snap_scores = {k: float(v) for k, v in json.loads((pool_snap_dir / "scores.json").read_text()).items()}
+        except Exception:  # noqa: BLE001
+            snap_scores = {}
+
+    def _save_params_npz(path: Path, p: Any, m: Any, v: Any, c: Any) -> None:
+        save_policy_npz(
+            path,
+            p,
+            m,
+            v,
+            c,
+            action_mode=env_cfg.action_mode,
+            activation=ppo_cfg.activation,
+            clip_obs=ppo_cfg.clip_obs,
+            pair_switch_cooldown_steps=env_cfg.pair_switch_cooldown_steps,
+            pair_switch_penalty=env_cfg.pair_switch_penalty,
+            inactive_rod_settle_max_cmd=env_cfg.inactive_rod_settle_max_cmd,
+        )
     py_rng = np.random.default_rng(int(ppo_cfg.seed) + 777)
 
     # First JIT compile happens on update 0; track SPS after compile
@@ -925,8 +1095,23 @@ def train_mjx_ppo(
             freeze_actor = jnp.bool_((updates_done_start + update_idx) < int(ppo_cfg.critic_warmup_updates))
             current_opp_name = _select_curriculum_opponent(progress, ppo_cfg.opponent, ppo_cfg.curriculum)
 
-            # PFSP + fixed league pool sampling when opponent == "self_play"
-            if current_opp_name == "self_play":
+            # Phase 4B Anchored KotH: 70% frozen Champion A / 20% PFSP pool / 10% Zero-OOB Classical Hard
+            if current_opp_name == "koth" and champion is not None:
+                u = py_rng.random()
+                p_ch = float(ppo_cfg.koth_champion_prob)
+                p_pf = float(ppo_cfg.koth_pfsp_prob)
+                if u < p_ch:
+                    opp_name_eff = "koth"
+                    opp_p, opp_m, opp_v = champion
+                elif u < p_ch + p_pf:
+                    opp_name_eff = "self_play"
+                    all_pool = fixed_pool + pfsp_pool
+                    opp_p, opp_m, opp_v = all_pool[int(py_rng.integers(0, len(all_pool)))]
+                else:
+                    opp_name_eff = "classical_hard"
+                    opp_p, opp_m, opp_v = champion
+            # Phase 4A PFSP: (1 - self_play_classical_prob) historical pool + self_play_classical_prob Classical Hard
+            elif current_opp_name == "self_play":
                 if py_rng.random() < ppo_cfg.self_play_classical_prob:
                     opp_name_eff = "classical_hard"
                     opp_p, opp_m, opp_v = pfsp_pool[-1]
@@ -1008,6 +1193,17 @@ def train_mjx_ppo(
                         "ep_dead_reserves_gap",
                         "ep_dead_reserves_home",
                         "ep_dead_reserves_away",
+                        "dribble_adj_rate",
+                        "dribble_skip_rate",
+                        "dribble_3bar_12_rate",
+                        "dribble_3bar_23_rate",
+                        "dribble_3bar_13_rate",
+                        "pass_5_to_3_rate",
+                        "pass_5_to_3_catch_rate",
+                        "sidewall_bounce_rate",
+                        "skill_assisted_goal_rate",
+                        "goal_bank_rate",
+                        "home_possession_s",
                     ):
                         writer.add_scalar(f"rollout/{key}", s[key], completed_steps)
 
@@ -1043,6 +1239,103 @@ def train_mjx_ppo(
                     pfsp_pool = pfsp_pool[-int(ppo_cfg.pool_max_size) :]
                 last_pool_step = completed_steps
 
+            # Sparse on-disk PFSP snapshots (every 10M, rolling cap of top-K by latest CPU eval score)
+            if (completed_steps - last_snap_step) >= int(ppo_cfg.pool_snapshot_every_steps):
+                pool_snap_dir.mkdir(parents=True, exist_ok=True)
+                snap_path = pool_snap_dir / f"pool_{completed_steps // 1_000_000:04d}M.npz"
+                _save_params_npz(snap_path, params, obs_mean, obs_var, obs_count)
+                snap_scores[str(snap_path)] = float(last_eval_score)
+                keep_k = max(1, int(ppo_cfg.pool_snapshot_keep))
+                if len(snap_scores) > keep_k:
+                    ranked = sorted(snap_scores.items(), key=lambda kv: kv[1], reverse=True)
+                    for drop_path, _ in ranked[keep_k:]:
+                        Path(drop_path).unlink(missing_ok=True)
+                        snap_scores.pop(drop_path, None)
+                (pool_snap_dir / "scores.json").write_text(json.dumps(snap_scores, indent=2), encoding="utf-8")
+                last_snap_step = completed_steps
+
+            # Phase 4B non-blocking KotH evaluation (CPU subprocess; GPU keeps training)
+            if is_koth and champion is not None:
+                if koth_proc is not None and koth_proc.poll() is not None:
+                    res_k: dict[str, Any] = {}
+                    try:
+                        lines = [ln for ln in koth_out_path.read_text(encoding="utf-8").splitlines() if ln.strip().startswith("{")]
+                        res_k = json.loads(lines[-1]) if lines else {}
+                    except Exception as exc:  # noqa: BLE001
+                        print(f"[KOTH] failed to parse eval output: {exc}", flush=True)
+                    if res_k:
+                        koth_round += 1
+                        wr = float(res_k.get("challenger_win_rate", 0.0))
+                        oobr = float(res_k.get("challenger_oob_rate", 1.0))
+                        promote = (wr >= float(ppo_cfg.koth_promote_win_rate)) and (oobr < float(ppo_cfg.koth_max_oob_rate))
+                        event = {
+                            "round": koth_round,
+                            "eval_launch_step": int(koth_launch_step),
+                            "result_step": int(completed_steps),
+                            "challenger_path": str(koth_chal_path),
+                            "champion_path": champion_path_cur,
+                            "promoted": bool(promote),
+                            **res_k,
+                        }
+                        if promote:
+                            koth_promotions += 1
+                            # Push old Champion A into the historical PFSP pool (persisted on disk too)
+                            fixed_pool.append(champion)
+                            pool_snap_dir.mkdir(parents=True, exist_ok=True)
+                            import shutil as _sh
+
+                            _sh.copyfile(champion_path_cur, pool_snap_dir / f"ex_champion_{koth_promotions - 1:03d}.npz")
+                            new_champ_path = koth_dir / f"champion_{koth_promotions:03d}.npz"
+                            os.replace(koth_chal_path, new_champ_path)
+                            champion_path_cur = str(new_champ_path)
+                            cp_n, cm_n, cv_n, _ = load_policy_npz(new_champ_path)
+                            champion = (cp_n, cm_n, cv_n)
+                            event["new_champion_path"] = champion_path_cur
+                            print(f"[KOTH] PROMOTION #{koth_promotions}: B beat A wr={wr:.3f} oob={oobr:.3f} -> new Champion {new_champ_path.name}", flush=True)
+                        else:
+                            Path(koth_chal_path).unlink(missing_ok=True)
+                            print(f"[KOTH] round {koth_round}: B vs A wr={wr:.3f} oob={oobr:.3f} (no promotion)", flush=True)
+                        writer.add_scalar("koth/challenger_win_rate", wr, completed_steps)
+                        writer.add_scalar("koth/challenger_oob_rate", oobr, completed_steps)
+                        writer.add_scalar("koth/promotions", koth_promotions, completed_steps)
+                        with koth_log_jsonl.open("a", encoding="utf-8") as f:
+                            f.write(json.dumps(event) + "\n")
+                        koth_state_json.write_text(
+                            json.dumps({"champion_path": champion_path_cur, "round": koth_round, "promotions": koth_promotions}, indent=2),
+                            encoding="utf-8",
+                        )
+                    koth_proc = None
+
+                if koth_proc is None and (completed_steps - last_koth_step) >= int(ppo_cfg.koth_eval_every_steps):
+                    koth_chal_path = koth_dir / f"challenger_{completed_steps // 1_000_000:04d}M.npz"
+                    _save_params_npz(koth_chal_path, params, obs_mean, obs_var, obs_count)
+                    koth_out_path = koth_dir / f"eval_{completed_steps // 1_000_000:04d}M.json"
+                    script = Path(__file__).resolve().parents[2] / "scripts" / "eval_koth_h2h.py"
+                    sub_env = dict(os.environ)
+                    sub_env["CUDA_VISIBLE_DEVICES"] = ""
+                    sub_env["JAX_PLATFORMS"] = "cpu"
+                    sub_env.pop("XLA_PYTHON_CLIENT_MEM_FRACTION", None)
+                    with open(koth_out_path, "w", encoding="utf-8") as fout:
+                        koth_proc = subprocess.Popen(
+                            [
+                                sys.executable,
+                                str(script),
+                                "--challenger", str(koth_chal_path),
+                                "--champion", champion_path_cur,
+                                "--episodes", str(int(ppo_cfg.koth_eval_episodes)),
+                                "--workers", str(int(ppo_cfg.koth_eval_workers)),
+                                "--latency-steps", str(int(ppo_cfg.eval_latency_steps)),
+                                "--seed", str(10000 + 1000 * koth_round),
+                            ],
+                            stdout=fout,
+                            stderr=subprocess.STDOUT,
+                            env=sub_env,
+                            cwd=str(Path(__file__).resolve().parents[2]),
+                        )
+                    koth_launch_step = completed_steps
+                    last_koth_step = completed_steps
+                    print(f"[KOTH] launched CPU H2H eval ({ppo_cfg.koth_eval_episodes} eps) for {koth_chal_path.name}", flush=True)
+
             if (completed_steps - last_ckpt_step) >= int(ppo_cfg.checkpoint_every_steps):
                 _save_all(completed_steps, progress, current_opp_name)
                 last_ckpt_step = completed_steps
@@ -1055,25 +1348,15 @@ def train_mjx_ppo(
                     n_episodes=int(ppo_cfg.eval_episodes),
                     progress=progress,
                     eval_nn_opponent_path=ppo_cfg.eval_nn_opponent_path,
+                    eval_latency_steps=int(ppo_cfg.eval_latency_steps),
                 )
+                last_eval_score = float(eval_score)
                 for ek, ev in eval_metrics.items():
                     writer.add_scalar(ek, ev, completed_steps)
                 writer.flush()
-                if eval_score >= best_eval_score:
+                if (not is_koth) and eval_score >= best_eval_score:
                     best_eval_score = eval_score
-                    save_policy_npz(
-                        best_npz,
-                        params,
-                        obs_mean,
-                        obs_var,
-                        obs_count,
-                        action_mode=env_cfg.action_mode,
-                        activation=ppo_cfg.activation,
-                        clip_obs=ppo_cfg.clip_obs,
-                        pair_switch_cooldown_steps=env_cfg.pair_switch_cooldown_steps,
-                        pair_switch_penalty=env_cfg.pair_switch_penalty,
-                        inactive_rod_settle_max_cmd=env_cfg.inactive_rod_settle_max_cmd,
-                    )
+                    _save_params_npz(best_npz, params, obs_mean, obs_var, obs_count)
                 print(
                     f"[CPU_EVAL] step={completed_steps:,} | score={eval_score:+.3f} (best={best_eval_score:+.3f}) | "
                     + " ".join(f"{k.split('/')[-1]}={v:.3f}" for k, v in eval_metrics.items()),
@@ -1085,21 +1368,65 @@ def train_mjx_ppo(
                 t_prev = time.monotonic()
                 steps_prev = completed_steps
 
+        # Harvest any in-flight KotH evaluation before exiting
+        if is_koth and champion is not None and koth_proc is not None:
+            koth_proc.wait()
+            try:
+                lines = [ln for ln in koth_out_path.read_text(encoding="utf-8").splitlines() if ln.strip().startswith("{")]
+                res_k = json.loads(lines[-1]) if lines else {}
+            except Exception:  # noqa: BLE001
+                res_k = {}
+            if res_k:
+                koth_round += 1
+                wr = float(res_k.get("challenger_win_rate", 0.0))
+                oobr = float(res_k.get("challenger_oob_rate", 1.0))
+                promote = (wr >= float(ppo_cfg.koth_promote_win_rate)) and (oobr < float(ppo_cfg.koth_max_oob_rate))
+                event = {
+                    "round": koth_round,
+                    "eval_launch_step": int(koth_launch_step),
+                    "result_step": int(completed_steps),
+                    "challenger_path": str(koth_chal_path),
+                    "champion_path": champion_path_cur,
+                    "promoted": bool(promote),
+                    **res_k,
+                }
+                if promote:
+                    koth_promotions += 1
+                    new_champ_path = koth_dir / f"champion_{koth_promotions:03d}.npz"
+                    os.replace(koth_chal_path, new_champ_path)
+                    champion_path_cur = str(new_champ_path)
+                    event["new_champion_path"] = champion_path_cur
+                    print(f"[KOTH] FINAL PROMOTION #{koth_promotions}: wr={wr:.3f} oob={oobr:.3f}", flush=True)
+                else:
+                    Path(koth_chal_path).unlink(missing_ok=True)
+                with koth_log_jsonl.open("a", encoding="utf-8") as f:
+                    f.write(json.dumps(event) + "\n")
+                koth_state_json.write_text(
+                    json.dumps({"champion_path": champion_path_cur, "round": koth_round, "promotions": koth_promotions}, indent=2),
+                    encoding="utf-8",
+                )
+            koth_proc = None
+
+        if is_koth and champion_path_cur and Path(champion_path_cur).exists():
+            import shutil as _sh
+
+            _sh.copyfile(champion_path_cur, best_npz)
+
         progress = float(np.clip(completed_steps / max(1, ppo_cfg.total_timesteps), 0.0, 1.0))
         _save_all(completed_steps, progress, current_opp_name)
         if not best_npz.exists():
-            save_policy_npz(
-                best_npz,
-                params,
-                obs_mean,
-                obs_var,
-                obs_count,
-                action_mode=env_cfg.action_mode,
-                activation=ppo_cfg.activation,
-                clip_obs=ppo_cfg.clip_obs,
-                pair_switch_cooldown_steps=env_cfg.pair_switch_cooldown_steps,
-                pair_switch_penalty=env_cfg.pair_switch_penalty,
-                inactive_rod_settle_max_cmd=env_cfg.inactive_rod_settle_max_cmd,
+            _save_params_npz(best_npz, params, obs_mean, obs_var, obs_count)
+        if completed_steps >= ppo_cfg.total_timesteps and not stop_event.is_set():
+            (output_dir / "DONE.json").write_text(
+                json.dumps(
+                    {
+                        "completed_timesteps": int(completed_steps),
+                        "best_policy": str(best_npz.resolve()),
+                        "koth_promotions": int(koth_promotions),
+                    },
+                    indent=2,
+                ),
+                encoding="utf-8",
             )
     finally:
         if is_main_thread:

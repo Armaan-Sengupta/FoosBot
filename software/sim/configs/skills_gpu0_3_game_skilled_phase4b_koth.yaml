@@ -1,0 +1,105 @@
+# GPU 0 Stage 3: pi_game_skilled Phase 4B — Anchored King-of-the-Hill Escalation (80M steps)
+# 70% Frozen Champion A + 20% PFSP historical pool + 10% Zero-OOB Classical Hard
+# Promotes B -> A every 5M steps when B achieves >= 55% win rate (< 5% self-OOB) over 500 H2H episodes.
+seed: 2103
+model_variant: "v2"
+obs_mode: "full"
+task: "B"
+task_mode: "game_skilled"
+action_mode: "vel"
+reset_mode: "random"
+frame_skip: 20
+max_episode_steps: 3000
+dead_ball_reserve_steps: 1
+dead_ball_unreachable_steps: 50
+dead_ball_reachable_steps: 200
+stall_penalty_reachable_only: true
+reachable_stall_fault_penalty: 0.35
+v_slide_max: 1.5
+w_spin_max: 40.0
+max_active_rods: 2
+mjx_iterations: 4
+mjx_ls_iterations: 4
+
+# Hardware DR: 1-3 control steps (10-30 ms) latency + gentle obs/vel/ctrl noise
+domain_rand: true
+latency_min_steps: 1
+latency_max_steps: 3
+obs_noise_ball_pos: 0.0015
+obs_noise_ball_vel: 0.025
+obs_noise_rod_slide: 0.001
+obs_noise_rod_vel: 0.025
+ctrl_scale_jitter: 0.06
+
+# Strict Goal-Gated Bonus Rule
+goal_home: 1.0
+goal_away: -1.0
+oob_fault_loss: true
+oob_extra_penalty: 0.35
+timeout_penalty: 0.50
+alive: -0.00025
+ball_progress: 0.02
+ball_track: 0.04
+touch: 0.0
+touch_forward: 0.0
+pass_completed: 0.0
+shot_on_target: 0.06
+save_block: 0.12
+airborne_penalty: 0.015
+spin_spam_penalty: 0.0025
+no_contact_spin_penalty: 0.0008
+no_contact_spin_dist: 0.12
+move_slide_penalty: 0.00015
+move_spin_penalty: 0.000008
+upright_rod_penalty: 0.020
+upright_rod_angle_deg: 65.0
+upright_rod_anneal_end: 1.50
+min_shaping_scale: 0.10
+
+# PPO + Anchored KotH (70% Champion A + 20% PFSP + 10% Classical Hard)
+n_envs: 2048
+unroll_length: 32
+total_timesteps: 80000000
+n_epochs: 4
+num_minibatches: 16
+learning_rate: 2.0e-5
+lr_end: 3.0e-6
+gamma: 0.995
+gae_lambda: 0.95
+clip_range: 0.10
+vf_coef: 0.5
+ent_coef: 0.0012
+max_grad_norm: 0.5
+hidden_sizes: [512, 512, 256]
+activation: "silu"
+log_std_init: -1.55
+reset_log_std: true
+critic_warmup_updates: 20
+clip_obs: 10.0
+anneal_start: 0.50
+
+opponent: "koth"
+opponent_style_rand: true
+koth_champion_path: "runs/skills/pi_game_skilled_phase4a/best_policy.npz"
+seed_pool_dir: "runs/skills/pi_game_skilled_phase4a/pfsp_pool"
+seed_pool_paths:
+  - "runs/seeds/r6_vel_optA_2rod_v2_calm_best.npz"
+koth_champion_prob: 0.70
+koth_pfsp_prob: 0.20
+koth_classical_prob: 0.10
+koth_eval_every_steps: 5000000
+koth_eval_episodes: 500
+koth_promote_win_rate: 0.55
+koth_max_oob_rate: 0.05
+koth_eval_workers: 10
+
+pool_update_every_steps: 10000000
+pool_max_size: 8
+pool_snapshot_every_steps: 10000000
+pool_snapshot_keep: 6
+
+log_every_updates: 10
+checkpoint_every_steps: 5000000
+eval_every_steps: 10000000
+eval_episodes: 8
+eval_latency_steps: 2
