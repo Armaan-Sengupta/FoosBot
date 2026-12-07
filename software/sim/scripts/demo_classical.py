@@ -615,7 +615,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--max-steps", type=int, default=1000, help="Max steps per episode")
     parser.add_argument("--headless", action="store_true", help="Run without interactive viewer")
     parser.add_argument("--save-video", type=str, default=None, help="Output video/GIF/PNG path (headless)")
-    parser.add_argument("--model-variant", choices=("v2", "v1"), default="v2", help="Table model variant (default: v2)")
+    parser.add_argument("--model-variant", choices=("v2",), default="v2", help="Table model variant (default: v2)")
     parser.add_argument("--model-path", type=str, default=None, help="Optional MuJoCo XML path (overrides --model-variant)")
     parser.add_argument("--v-slide-max", type=float, default=1.5, help="Max rod slide velocity (m/s)")
     parser.add_argument("--w-spin-max", type=float, default=40.0, help="Max rod spin velocity (rad/s)")

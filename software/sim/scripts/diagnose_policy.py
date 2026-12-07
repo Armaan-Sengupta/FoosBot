@@ -4,8 +4,8 @@
 Critical for sparse-goal envs where shaped reward can rise without scoring.
 
 Examples:
-  python scripts/diagnose_policy.py --model runs/overnight_v2/02_single_rod_fwd/best_model.zip --config configs/cpu_single_rod_fwd.yaml
-  python scripts/diagnose_policy.py --random --config configs/cpu_full_table_vel.yaml --episodes 40
+  python scripts/diagnose_policy.py --model runs/overnight/02_single_rod_fwd/best_model.zip --config configs/cpu/single_rod_fwd.yaml
+  python scripts/diagnose_policy.py --random --config configs/cpu/full_table_vel.yaml --episodes 40
 """
 
 from __future__ import annotations
@@ -18,11 +18,11 @@ from typing import Any, Callable
 import numpy as np
 import yaml
 
-from sim.actions.wrappers import wrap_action_mode
+from sim.actions import wrap_action_mode
 from sim.envs.env import FoosballEnv
 from sim.envs.scripted import RandomPolicy
 from sim.eval.adapter import SB3PolicyAdapter, resolve_vecnormalize_path
-from sim.training.trainer import env_kwargs_from_config_v2
+from sim.training import env_kwargs_from_config
 
 
 def _rollout(
@@ -158,7 +158,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Diagnose foosball policy rollouts")
     parser.add_argument("--model", type=str, default=None, help="SB3 model .zip")
     parser.add_argument("--vecnorm", type=str, default=None, help="Optional VecNormalize .pkl override")
-    parser.add_argument("--config", type=str, default="configs/cpu_single_rod_fwd.yaml")
+    parser.add_argument("--config", type=str, default="configs/cpu/single_rod_fwd.yaml")
     parser.add_argument("--random", action="store_true", help="Evaluate random actions instead")
     parser.add_argument("--stochastic", action="store_true", help="Use stochastic policy actions")
     parser.add_argument("--episodes", type=int, default=40)
@@ -172,7 +172,7 @@ def main() -> None:
     with open(args.config, encoding="utf-8") as f:
         config = yaml.safe_load(f) or {}
 
-    env_kwargs = env_kwargs_from_config_v2(config)
+    env_kwargs = env_kwargs_from_config(config)
     base_env = FoosballEnv(
         task=config.get("task", "B"),
         constraint=config.get("constraint", "none"),

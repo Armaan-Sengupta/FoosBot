@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Open a foosball table model in the interactive MuJoCo viewer.
 
-Supports ``--model v2|v1|single_rod`` (default ``v2``), named camera selection
+Supports ``--model v2|single_rod`` (default ``v2``), named camera selection
 (``top_angled`` by default with clean fallback to the free camera), and
 interactive ball drops (press ``Enter`` to drop a new ball, ``Esc`` or ``[``/``]``
 to switch cameras, ``Space`` to pause/resume, or ``Backspace`` to reset and drop).
@@ -19,7 +19,6 @@ import numpy as np
 MODELS_DIR = Path(__file__).resolve().parent.parent / "sim" / "mujoco_models"
 MODEL_PATHS: dict[str, Path] = {
     "v2": MODELS_DIR / "table_v2.xml",
-    "v1": MODELS_DIR / "table_v1.xml",
     "single_rod": MODELS_DIR / "table_single_rod.xml",
 }
 DROP_Z = 0.35
@@ -31,7 +30,7 @@ _rng = np.random.default_rng()
 
 
 def resolve_model_path(model_name: str) -> Path:
-    """Resolve ``v2``, ``v1``, or ``single_rod`` to an existing MJCF XML path."""
+    """Resolve ``v2`` or ``single_rod`` to an existing MJCF XML path."""
     key = model_name.strip().lower()
     if key not in MODEL_PATHS:
         raise ValueError(f"Unknown model {model_name!r}; expected one of {tuple(MODEL_PATHS)}")

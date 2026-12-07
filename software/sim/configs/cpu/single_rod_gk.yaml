@@ -14,7 +14,7 @@ reset_mode: goalie_shots
 away_policy: zero
 domain_rand: false
 
-# Dense shaping compatible with v1/v2 FoosballEnv.
+# Dense shaping terms.
 ball_track: 0.1
 touch: 0.03
 touch_forward: 0.0

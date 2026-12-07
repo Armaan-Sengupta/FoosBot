@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Train a foosball policy with SB3."""
+"""Train or resume a foosball PPO policy with SB3."""
 
 from __future__ import annotations
 
@@ -8,31 +8,89 @@ from pathlib import Path
 
 import yaml
 
-from sim.training import train_ppo, train_sac
+from sim.training import VALID_ACTION_MODES, train_sb3_ppo
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description="Train or resume foosball RL policy")
+    parser.add_argument(
+        "--config",
+        type=str,
+        default="configs/cpu/single_rod_fwd.yaml",
+        help="Path to YAML training config",
+    )
+    parser.add_argument(
+        "--output",
+        type=str,
+        default="runs/ppo",
+        help="Output directory for checkpoints, VecNormalize stats, and TensorBoard logs",
+    )
+    parser.add_argument(
+        "--timesteps",
+        type=int,
+        default=None,
+        help="Override total target timesteps",
+    )
+    parser.add_argument(
+        "--n-envs",
+        type=int,
+        default=None,
+        help="Override number of parallel environments",
+    )
+    parser.add_argument(
+        "--seed",
+        type=int,
+        default=None,
+        help="Override random seed",
+    )
+    parser.add_argument(
+        "--resume",
+        action="store_true",
+        help="Resume from latest_model.zip and latest_vecnormalize.pkl if present",
+    )
+    parser.add_argument(
+        "--init-from",
+        type=str,
+        default=None,
+        help="Warm-start policy and VecNormalize stats from an existing SB3 .zip checkpoint",
+    )
+    parser.add_argument(
+        "--domain-rand",
+        action="store_true",
+        help="Enable domain randomization in the environment",
+    )
+    parser.add_argument(
+        "--action-mode",
+        type=str,
+        choices=list(VALID_ACTION_MODES),
+        default=None,
+        help="Override action wrapper mode (vel | pos_pd | hybrid | macro)",
+    )
+    return parser
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Train foosball RL policy")
-    parser.add_argument("--config", type=str, default="configs/ppo_config.yaml")
-    parser.add_argument("--output", type=str, default="runs/ppo")
-    parser.add_argument("--timesteps", type=int, default=None)
-    parser.add_argument("--seed", type=int, default=None)
-    args = parser.parse_args()
+    args = build_parser().parse_args()
+    with open(args.config, encoding="utf-8") as f:
+        config = yaml.safe_load(f) or {}
 
-    with open(args.config) as f:
-        config = yaml.safe_load(f)
     if args.timesteps is not None:
-        config["total_timesteps"] = args.timesteps
+        config["total_timesteps"] = int(args.timesteps)
+    if args.n_envs is not None:
+        config["n_envs"] = int(args.n_envs)
     if args.seed is not None:
-        config["seed"] = args.seed
+        config["seed"] = int(args.seed)
+    if args.action_mode is not None:
+        config["action_mode"] = args.action_mode
+    if args.domain_rand:
+        config["domain_rand"] = True
 
-    algo = config.get("algo", "ppo").lower()
     out = Path(args.output)
-    if algo == "sac":
-        train_sac(config, output_dir=out)
-    else:
-        train_ppo(config, output_dir=out)
-    print(f"Training complete. Artifacts in {out.resolve()}")
+    model = train_sb3_ppo(config, output_dir=out, resume=args.resume, init_from=args.init_from)
+    print(
+        f"Training complete at {model.num_timesteps} timesteps. "
+        f"Artifacts in {out.resolve()}"
+    )
 
 
 if __name__ == "__main__":
