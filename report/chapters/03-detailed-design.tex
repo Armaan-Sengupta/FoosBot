@@ -15,6 +15,15 @@ The system has three subsystems:
 \label{fig:elec}
 \end{figure}
 
+Before finalizing the mounting brackets and simulation geometry, the loaned table's playfield and rod-position dimensions were compared against published Tornado T-3000 specifications and two candidate CAD models (Fig.~\ref{fig:tablecmp}).
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.85\linewidth,height=0.36\textheight,keepaspectratio]{figures/tablecmp}
+\caption{Playfield and rod-position comparison against Tornado T-3000 dimensions.}
+\label{fig:tablecmp}
+\end{figure}
+
 \section{Mechanical Design}\label{sec:mechanical-design}
 
 \subsection{Rod module (rung actuator)}\label{sec:rod-module-rung-actuator}
@@ -354,27 +363,40 @@ The software drives at most two rods hard at once, which also makes the robot pl
 \begin{align}
 P_{\mathrm{peak}} &= 2 \times  (P_{\mathrm{lin}} + P_{\mathrm{rot}}) \nonumber \\
 P_{\mathrm{peak}} &= 2 \times  (122\,\mathrm{W} + 20\,\mathrm{W}) \nonumber \\
-P_{\mathrm{peak}} &= 284\,\mathrm{W} \mathrm{mechanical} \label{eq:p-peak}
+P_{\mathrm{peak}} &= 284\,\mathrm{W}_{\mathrm{mech}} \label{eq:p-peak}
 \end{align}
-Normal play is expected to draw under 100 W. If all eight motors stalled simultaneously the draw could approach 1000 W, so the supply's current limit and the software two-rod limit cap it.
-
+Normal play is expected to draw under 100~W. If all eight motors stalled simultaneously the draw could approach 1,000~W, so both the software two-rod limit and ODrive firmware bus-current caps bound peak load.
 
 \subsection{Power supply}\label{sec:power-supply}
-The supply is a Mean Well LRS-350-24 (24 V, 14.6 A, 350 W)~\cite{meanwell_lrs350}, which covers the 284 W two-rod mechanical peak with 66 W to spare.
-
-\actionreq{The 66 W margin ignores motor and drive losses. At an assumed 85\% efficiency the electrical peak is 284 / 0.85 ≈ 334 W (95\% of the supply rating). Either justify the efficiency with data, rely on the two-rod limit plus ODrive bus-current limits, or move to the LRS-600-24 (25 A). Note that claiming 350 W fixes the CSA certification scope.}
+The motor bus is powered by a Mean Well LRS-350-24 supply (24~V, 14.6~A, 350~W)~\cite{meanwell_lrs350}, selected to keep the drive system within the 350~W CSA certification scope. Accounting for combined motor and drive losses at an assumed 85\% efficiency, the 284~W mechanical two-rod peak corresponds to
+\begin{align}
+P_{\mathrm{elec}} &= \frac{284\,\mathrm{W}_{\mathrm{mech}}}{0.85} \approx 334\,\mathrm{W} \quad (\approx 95\%\text{ of supply rating}). \label{eq:p-elec}
+\end{align}
+Although this leaves tight steady-state margin under simultaneous full-power two-rod peaks, total bus current is hard-capped below 14.6~A by combining the software two-rod active limit (Section~\ref{sec:rl-runtime-deployment}) with per-drive ODrive firmware limits (\texttt{dc\_bus\_max\_positive\_current}). The sensor hub and logic electronics draw an additional $\approx 5$--$10$~W, which is supplied by a dedicated 5~V wall adapter (keeping logic isolated from motor-bus transients, or optionally budgeted on the 24~V bus via a buck converter).
 
 \subsection{Power distribution and protection}\label{sec:power-distribution-and-protection}
-The 24 V supply feeds a parallel bus to the 8 ODrive S1 drives (12–48 V input~\cite{odrive_s1}). A hardware E-stop interrupts the +24 V feed only; ground runs directly to the bus. Each S1 has a brake resistor (2 Ω, 50 W unit included with the S1) to absorb regenerated energy when a rod decelerates.
+The 24~V supply feeds the eight ODrive~S1 drives (12--48~V input~\cite{odrive_s1}) through a star distribution architecture: a 12--14~AWG main trunk protected by a 15--20~A main fuse feeds individual 14--16~AWG twisted-pair branches, each protected by a 10--15~A branch fuse to its ODrive~S1.
 
-\actionreq{Confirm the brake resistor decision (it was removed from the FDP diagram for clarity; the hazard form assumes one per S1). Add a regenerative energy check per stop: ½ m v² = ½ × 3 × 1.5² = 3.4 J per linear stop.}
+A hardware E-stop interrupts the +24~V main feed \emph{upstream} of all eight ODrive~S1 drives (never between an S1 and its brake resistor), while ground runs directly to the star bus. Each ODrive~S1 retains its dedicated 2~$\Omega$, 50~W brake resistor (matching the hazard assessment) so regenerated braking energy still dumps safely during an emergency stop. Because the sensor-hub logic rail is powered upstream of the motor E-stop, telemetry, rod state, and fault diagnostics remain live when motor power is cut.
 
-\subsection{Communication and sensors}\label{sec:communication-and-sensors}
-The control computer connects over UART to a microcontroller, which talks to the S1 drives over CAN (the S1 has CAN onboard; the MCU needs a transceiver) and reads the 8 IR sensors through its ADC.
+During a full-speed linear deceleration of a 3~kg rod-and-carriage assembly from 1.5~m/s, the kinetic energy returned to the drive is
+\begin{align}
+E_{\mathrm{regen}} &= \tfrac{1}{2} m v^2 = \tfrac{1}{2}(3\,\mathrm{kg})(1.5\,\mathrm{m/s})^2 = 3.4\,\mathrm{J}. \label{eq:e-regen}
+\end{align}
+Even under an extreme duty cycle of 10 full-speed stops per second, average dissipated power is 34~W---comfortably within each 50~W brake resistor's continuous rating.
 
-Figure~\ref{fig:elec} does not yet show how the 8 Cypher MAX encoders are powered or read. The 4 human-side rods have no S1, so those encoders cannot take power or a readout from a drive. A 5 December discussion proposed a custom sensor-hub board that would power and read all 8 Cyphers, with a possible quadrature breakout to the S1s on the powered rods; that choice is not final.
+\subsection{Communication, sensors, and custom sensor-hub PCB}\label{sec:communication-and-sensors}
+% TODO: Update Figure 3.1 (elec.jpg) to show 12 Cypher MAX encoders and custom sensor-hub PCB.
+Motor commutation and closed-loop velocity control are handled independently by each ODrive~S1 over the 1~Mbps CAN bus, while the overhead camera (Cognex or JAI) streams ball coordinates directly to the host PC over Ethernet/USB (bypassing the microcontroller). The host PC executes the classical or RL controller at 100~Hz and communicates with both the ODrive~S1 CAN bus and a custom \textbf{2-layer sensor-hub carrier PCB} (schematic currently in progress) that aggregates all table sensing, CAN interfacing, and user-interface peripherals.
 
-\actionreq{Update Figure~\ref{fig:elec} and this section with the encoder and IR power and data paths. Choose the wiring (S1 encoder ports on the powered rods, a single sensor-hub board for all 8 Cyphers, or a mix) and then select the microcontroller (ADC channels $\ge$ 8, CAN, UART/USB, and enough hardware encoder or timer inputs if the board counts quadrature in software). Add wire gauges and fusing for the 24 V bus at 14.6 A.}
+\subsubsection{Microcontroller and sensing interfaces}
+All \textbf{12 Studica Cypher MAX encoders} (configured for 3.3~V, 1-wire Absolute PWM output across the eight rods and four linear axes) and all \textbf{8 Sharp GP2Y0A21YK0F analog IR range sensors} terminate directly onto the carrier PCB via locking, keyed \textbf{JST-XH connectors} to prevent accidental disconnection or reverse-polarity wiring. The hub is built around an \textbf{STM32G474} 32-bit ARM Cortex-M4 microcontroller (170~MHz), chosen for its hardware FDCAN peripheral (paired with an external CAN transceiver and switchable 120~$\Omega$ termination), multiple 12-bit ADCs (sampling all 8 IR channels with hardware oversampling), and ample hardware timer input-capture channels to decode all 12 Cypher MAX PWM streams concurrently with zero CPU bit-banging overhead.
+
+\subsubsection{Power architecture, protection, and mechanical reliability}
+The PCB accepts a keyed \textbf{5~V wall barrel-jack input} (isolating logic power from 24~V motor-bus switching noise and keeping telemetry active during an E-stop). An onboard \textbf{3~A+ synchronous buck converter} steps 5~V down to 3.3~V: the 12 Cypher MAX encoders alone draw up to 1.2~A at 3.3~V, leaving ample headroom for the STM32G474, CAN transceiver, display, and indicator LEDs. The Sharp IR sensors run from the 5~V rail with \textbf{local decoupling capacitors} (10~$\mu$F bulk + 0.1~$\mu$F ceramic at each IR header) to suppress their periodic IR-LED current pulses, with resistive dividers/clamps protecting the 3.3~V ADC pins. Board-level protection and testability include an input \textbf{TVS diode} against ESD/voltage transients, \textbf{bulk rail capacitance}, dedicated \textbf{5~V and 3.3~V power-rail indicator LEDs}, and accessible \textbf{oscilloscope test points} (GND, 5~V, 3.3~V, CANH/CANL, and sample PWM/ADC nets) for commissioning debug. Because hard foosball shots transmit high-impulse mechanical shocks through the cabinet, the PCB is mounted on \textbf{rubber vibration-isolation padding/standoffs} to protect solder joints and wire-to-board connectors.
+
+\subsubsection{Gameplay UI, audio, and live telemetry}
+To support standalone demonstrations and player feedback without a laptop monitor, the sensor-hub PCB integrates tactile \textbf{mode/reset buttons}, \textbf{gameplay status LEDs}, a small \textbf{audio amplifier and speaker} (for stadium airhorn goal celebrations, power-down tones, and arcade sound effects), and a \textbf{live metric display} (SPI/I$^2$C OLED/TFT showing live score, measured shot speed, active difficulty tier, and RL policy status).
 
 \subsection{Electrical safety and certification}\label{sec:electrical-safety-and-certification}
 A live demonstration requires CSA approval and an MME clinic safety inspection with a power tree diagram. MESS advised that only one CSA attempt is free and a retry costs at least about \$600 CAD, so the design uses certified off-the-shelf supply and drives and keeps all custom wiring at 24 V.
@@ -480,7 +502,7 @@ In reinforcement learning, a \emph{policy} $\pi_\theta(\mathbf{a}\mid\mathbf{o})
 Combining the actor and critic into one shared-trunk model is well suited to FoosBot's compact 42-D observation space: both heads rely on the same low-level ball-and-rod spatial features, so sharing the trunk cuts total parameter count nearly in half compared to separate networks and speeds up training convergence without sacrificing representational capacity.
 
 \subsubsection{MDP observation and action spaces}
-In full-table mode, the policy receives a 42-dimensional state vector comprising the ball position and linear velocity (6~dims), the state of all four home rods and four away rods (32~dims: slide position, wrapped spin angle $\theta \in [-\pi, \pi]$, slide velocity, and spin velocity per rod), and the planar ball-to-goal vectors for both goals (4~dims). An optional $\sin/\cos$ spin encoding expands each rod tuple from 4 to 5~dims (50-D total) to avoid angle wraparound discontinuities. The policy outputs an 8-dimensional continuous velocity command $\mathbf{u} \in [-1, 1]^8$ (interleaved slide and spin for the goalkeeper, defence, midfield, and forward rods), which is clipped to $[-1, 1]$ and scaled by $\pm v_{\text{slide,max}}$ and $\pm \omega_{\text{spin,max}}$ (table-spec nominal $\pm 1.5\text{ m/s}$ and $\pm 40\text{ rad/s}$; v1 baseline $\pm 0.8\text{ m/s}$ and $\pm 25\text{ rad/s}$). As shown in Section~\ref{sec:control-strategy-alternatives} (Fig.~\ref{fig:rl_tracks}), from-scratch RL over 20-game evaluations failed under position-PD (0-13-7), raw 100~Hz velocity (0-12-8), hybrid slide-plus-trigger (1-10-9), and 10~Hz macro-skills (3-3-14) because random exploration rarely discovers a synchronized intercept-and-kick sequence. Once imitation warm-starting solved that exploration bottleneck, continuous 100~Hz velocity control outperformed all alternatives and position-PD and hybrid action spaces were dropped. Table~\ref{tab:mdp-io} summarizes the MDP interface.
+In full-table mode, the policy receives a 42-dimensional state vector comprising the ball position and linear velocity (6~dims), the state of all four home rods and four away rods (32~dims: slide position, wrapped spin angle $\theta \in [-\pi, \pi]$, slide velocity, and spin velocity per rod), and the planar ball-to-goal vectors for both goals (4~dims). An optional $\sin/\cos$ spin encoding expands each rod tuple from 4 to 5~dims (50-D total) to avoid angle wraparound discontinuities. The policy outputs an 8-dimensional continuous velocity command $\mathbf{u} \in [-1, 1]^8$ (interleaved slide and spin for the goalkeeper, defence, midfield, and forward rods), which is clipped to $[-1, 1]$ and scaled by $\pm v_{\text{slide,max}}$ and $\pm \omega_{\text{spin,max}}$ (table-spec nominal $\pm 1.5\text{ m/s}$ and $\pm 40\text{ rad/s}$; v1 baseline $\pm 0.8\text{ m/s}$ and $\pm 25\text{ rad/s}$). As noted in Section~\ref{sec:control-strategy-alternatives}, from-scratch RL over 20-game evaluations failed under position-PD (0-13-7), raw 100~Hz velocity (0-12-8), hybrid slide-plus-trigger (1-10-9), and 10~Hz macro-skills (3-3-14) because random exploration rarely discovers a synchronized intercept-and-kick sequence. Once imitation warm-starting solved that exploration bottleneck, continuous 100~Hz velocity control outperformed all alternatives and position-PD and hybrid action spaces were dropped. Table~\ref{tab:mdp-io} summarizes the MDP interface.
 
 \begin{table}[H]
 \centering
