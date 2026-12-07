@@ -33,4 +33,52 @@ Camera height h & 1.15 m & Frame design \tbd{confirm} \\
 \end{table}
 All derivations are shown in Sections~\ref{sec:derivation-of-motion-requirements}, \ref{sec:linear-axis-analysis}, \ref{sec:rotation-axis-analysis}, \ref{sec:electrical-and-power-design} and \ref{sec:sensing-design}.
 
+\section{Reinforcement-Learning Parameters}\label{app:rl-parameters}
+Tables~\ref{tab:ppo-hyperparameters} and~\ref{tab:domain-rand-ranges} document the PPO training configuration (\texttt{software/\allowbreak{}sim/\allowbreak{}configs/\allowbreak{}ppo\_config.yaml}) and planned sim-to-real domain randomization bounds (\texttt{Domain\allowbreak{}Randomization\allowbreak{}Ranges} in \texttt{software/\allowbreak{}sim/\allowbreak{}sim/\allowbreak{}real\_interface/\allowbreak{}\_\_init\_\_.py}) referenced in Sections~\ref{sec:reinforcement-learning-agent} and~\ref{sec:hardware-realistic-retraining}.
+
+\begin{table}[htbp]
+\centering
+\caption{PPO and network hyperparameters (\texttt{ppo\_config.yaml} and MJX runs)}
+\label{tab:ppo-hyperparameters}
+\small
+\begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash}p{3.8cm}>{\raggedright\arraybackslash}p{3.4cm}>{\raggedright\arraybackslash}X@{}}
+\toprule
+\textbf{Parameter} & \textbf{Value} & \textbf{Notes} \\
+\midrule
+Policy / value network & $[512, 512, 256]$ SiLU MLP & Shared-topology actor and critic \\
+Algorithm & PPO (SB3 / MJX GPU) & Warm-started via BC + 2$\times$ DAgger ($>1$M transitions) \\
+Parallel environments & 1,024--2,048 (MJX); 8 (CPU) & Nebula 2$\times$ RTX A4500 Ada (7,100--7,900 steps/s) \\
+Total constrained steps & 180,000,000 & Retraining under motor, friction, and 2-rod limits \\
+Rollout horizon (\texttt{n\_steps}) & 512 & Steps per environment per policy update \\
+Minibatch (\texttt{batch\_size}) & 256 & SGD minibatch size \\
+Optimization epochs (\texttt{n\_epochs}) & 8 & Passes per collected rollout batch \\
+Learning rate & $1\times 10^{-4}$ & Constant Adam step size \\
+Clip range / target KL & 0.2 / 0.01 & Dual trust-region brake against policy collapse \\
+Discount / GAE ($\gamma$ / $\lambda$) & 0.99 / 0.95 & Balances 100~Hz credit assignment over rallies \\
+Entropy coefficient & 0.00 & Zeroed out; non-zero entropy drowned sparse goal rewards \\
+Evaluation cadence & Every 100k steps, 20 games & Checkpoint saved on best evaluation win rate \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\begin{table}[htbp]
+\centering
+\caption{Planned domain randomization ranges for sim-to-real transfer (\texttt{DomainRandomizationRanges})}
+\label{tab:domain-rand-ranges}
+\small
+\begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash}p{4.0cm}>{\raggedright\arraybackslash}p{3.0cm}>{\raggedright\arraybackslash}X@{}}
+\toprule
+\textbf{Physical Parameter} & \textbf{Nominal Value} & \textbf{Planned Randomization Range} \\
+\midrule
+Ball mass & 0.025~kg & 0.022--0.028~kg (implemented in \texttt{FoosballEnv}) \\
+Surface / ball friction scale & $1.0\times$ (calibrated v2.1) & 0.85--1.15$\times$ (implemented in \texttt{FoosballEnv}) \\
+Restitution (COR) scale & $1.0\times$ (0.339 floor / 0.655 wall) & 0.90--1.10$\times$ (planned for transfer retraining) \\
+Rod damping scale & $1.0\times$ & 0.80--1.20$\times$ (planned for transfer retraining) \\
+Actuator / CAN delay & 0~ms & 0--3 control steps (0--30~ms at 100~Hz) \\
+Ball pos / vel noise ($\sigma$) & 0~m / 0~m/s & 0.002~m (2~mm) / 0.05~m/s \\
+Rod pos / vel noise ($\sigma$) & 0~m / 0~m/s & 0.001~m (1~mm) / 0.02~m/s \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
 \actionreq{Optionally add the motor-sizing scripts in tools/ (\texttt{motor\_\allowbreak{}sizing.py}, \texttt{motor\_\allowbreak{}sizing\_\allowbreak{}linear.py}) and their output plots (geared rotation comparison: 60:1 vs 19.2:1) as figures.}

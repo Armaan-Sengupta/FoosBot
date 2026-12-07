@@ -541,7 +541,7 @@ Regularization / anti-hack & \texttt{alive} ($-0.0001$/step), \texttt{spin\_spam
 \subsection{Evaluation protocol and hardware-realistic retraining}\label{sec:hardware-realistic-retraining}
 
 \paragraph{Evaluation protocol.}
-All reported win rates are evaluated in \texttt{FoosballEnv} (\texttt{task="B"}, \texttt{constraint="none"}, \texttt{reset\_mode="random"}) against the audited \texttt{classical\_hard} controller (Section~\ref{sec:classical-controller}). Each match runs up to 3,000 control steps (30~s at 100~Hz) with a 1.5~s (150-step) dead-ball serve reserve and randomized central-box ball spawns across fixed evaluation seeds: 20-game sets for round checkpoints and constraint ablations, and 80-game validation for the round-5 unconstrained policy.
+All reported win rates are evaluated in \texttt{FoosballEnv} (\texttt{task="B"}, \texttt{constraint="none"}, \texttt{reset\_\allowbreak{}mode="random"}) against the audited \texttt{classical\_hard} controller (Section~\ref{sec:classical-controller}). Each match runs up to 3,000 control steps (30~s at 100~Hz) with a 1.5~s (150-step) dead-ball serve reserve and randomized central-box ball spawns across fixed evaluation seeds: 20-game sets for round checkpoints and constraint ablations, and 80-game validation for the round-5 unconstrained policy.
 
 \paragraph{Zero-shot degradation and constrained retraining.}
 The 95\% (19-1-0) unconstrained agent relied on $\pm 120$~N slide forces, $\pm 10$~N$\cdot$m spin torques, simultaneous actuation of all four home rods, and lower initial friction. When hardware constraints were introduced zero-shot, its win rate fell from 95\% to 85\% under reduced motor limits ($\pm 45$~N, $\pm 1.5$~N$\cdot$m), 50\% with ITSF-like friction, and 20\% when the two-rod-at-a-time limit was added (Fig.~\ref{fig:rlpre}). The sharp drop under the two-rod limit occurs because unconstrained policies frequently command small positioning adjustments on three or four rods simultaneously; masking all but two rods breaks off-ball defensive positioning and multi-rod passing timing.
@@ -586,7 +586,7 @@ A parameter audit (Table~\ref{tab:sim-to-real-alignment}) shows that the constra
 \caption{Sim-to-real parameter alignment and actuator bandwidth gap}
 \label{tab:sim-to-real-alignment}
 \small
-\begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash}p{2.6cm}>{\centering\arraybackslash}p{2.0cm}>{\centering\arraybackslash}p{2.0cm}>{\centering\arraybackslash}p{2.2cm}>{\raggedright\arraybackslash}X@{}}
+\begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash}p{2.5cm}>{\centering\arraybackslash}p{1.9cm}>{\centering\arraybackslash}p{1.9cm}>{\centering\arraybackslash}p{2.4cm}>{\raggedright\arraybackslash}X@{}}
 \toprule
 \textbf{Parameter} & \textbf{Unconstrained Sim} & \textbf{Constrained Sim} & \textbf{Final Hardware} & \textbf{Implication} \\
 \midrule
@@ -627,7 +627,7 @@ At runtime, the exported policy executes on the host PC at 100~Hz (10~ms control
 \end{figure}
 
 \paragraph{Hard two-rod limit enforcement.}
-In both simulation (\texttt{FoosballEnv.\_apply\_max\_active\_rods}) and the hardware safety layer, the two-rod power limit is enforced \emph{hard} at every 100~Hz step rather than as a soft reward penalty. Each home rod $i \in \{0,1,2,3\}$ is scored by its Euclidean normalized command norm $\sqrt{u_{\text{slide},i}^2 + u_{\text{spin},i}^2}$; only the top two rods are passed to the velocity scalers and ODrive S1 drives, while the remaining two rods are zeroed. This guarantees the 350~W supply budget is never exceeded regardless of policy output.
+In both simulation (\texttt{FoosballEnv.\allowbreak{}\_apply\_\allowbreak{}max\_\allowbreak{}active\_rods}) and the hardware safety layer, the two-rod power limit is enforced \emph{hard} at every 100~Hz step rather than as a soft reward penalty. Each home rod $i \in \{0,1,2,3\}$ is scored by its Euclidean normalized command norm $\sqrt{u_{\text{slide},i}^2 + u_{\text{spin},i}^2}$; only the top two rods are passed to the velocity scalers and ODrive S1 drives, while the remaining two rods are zeroed. This guarantees the 350~W supply budget is never exceeded regardless of policy output.
 
 \paragraph{Adjustable difficulty and verification linkage.}
 Adjustable difficulty is supported through the three classical presets (Easy, Medium, Hard) and by selecting RL checkpoints from the historical self-play pool or scaling the velocity caps ($v_{\text{slide,max}}, \omega_{\text{spin,max}}$). Within Table~\ref{tab:design-versus-specifications}, simulation already verifies adjustable difficulty (40\% vs.\ Hard under constraints), ITSF rule compliance (0 own OOB faults), and two-rod actuation compliance. Physical verification will follow the four-stage HIL progression in \texttt{hardware\_hil.md}: (1)~sim observations + sim actuators, (2)~real camera/encoder observations + sim actuators, (3)~sim observations + single-rod real actuator, and (4)~full closed-loop table play under conservative speed and current limits.
