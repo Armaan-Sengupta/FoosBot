@@ -435,7 +435,12 @@ def mlp_opponent(
             next_cd,
         )
 
-    norm_obs = jnp.clip((m_obs - obs_mean) / jnp.sqrt(obs_var + 1e-8), -clip_obs, clip_obs)
+    if int(obs_mean.shape[-1]) > int(m_obs.shape[-1]):
+        pad_dim = int(obs_mean.shape[-1]) - int(m_obs.shape[-1])
+        m_obs_in = jnp.concatenate([m_obs, jnp.zeros(batch_shape + (pad_dim,), dtype=jnp.float32)], axis=-1)
+    else:
+        m_obs_in = m_obs
+    norm_obs = jnp.clip((m_obs_in - obs_mean) / jnp.sqrt(obs_var + 1e-8), -clip_obs, clip_obs)
     raw_action = mlp_forward(params, norm_obs, activation=activation, clip_out=True)
 
     # Mirror away rod states into canonical home frame: negate spin & spin_v
