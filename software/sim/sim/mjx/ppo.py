@@ -62,6 +62,7 @@ class MJXPPOConfig:
     num_minibatches: int = 16
     learning_rate: float = 3e-4
     lr_end: float = 3e-5
+    lr_schedule: str = "linear"  # "linear" or "cosine"
     gamma: float = 0.995
     gae_lambda: float = 0.95
     clip_range: float = 0.2
@@ -105,7 +106,10 @@ class MJXPPOConfig:
     koth_eval_workers: int = 16
 
     # Warm-start / BC-to-RL stabilization
+    init_checkpoint: str = ""
     critic_warmup_updates: int = 0
+    critic_warmup_steps: int = 0
+    reset_critic: bool = False
     anneal_start: float = 0.0
     reset_log_std: bool = False
 
@@ -327,6 +331,39 @@ def load_policy_npz(path: Path) -> tuple[dict[str, Any], jax.Array, jax.Array, j
     return params, obs_mean, obs_var, obs_count
 
 
+def pad_policy_obs_dim(
+    params: dict[str, Any],
+    obs_mean: jax.Array,
+    obs_var: jax.Array,
+    target_obs_dim: int,
+) -> tuple[dict[str, Any], jax.Array, jax.Array]:
+    """Zero-pad input layer weights (w_0 / cw_0) and obs stats when expanding obs_dim."""
+    cur_dim = int(obs_mean.shape[0])
+    if cur_dim == int(target_obs_dim):
+        return params, obs_mean, obs_var
+    if cur_dim > int(target_obs_dim):
+        raise ValueError(f"Cannot shrink checkpoint obs_dim {cur_dim} -> {target_obs_dim}")
+    pad = int(target_obs_dim) - cur_dim
+    new_obs_mean = jnp.concatenate([obs_mean, jnp.zeros((pad,), dtype=jnp.float32)], axis=0)
+    new_obs_var = jnp.concatenate([obs_var, jnp.ones((pad,), dtype=jnp.float32)], axis=0)
+
+    new_actor = list(params["actor"])
+    w0 = new_actor[0]["w"]
+    new_actor[0] = {
+        **new_actor[0],
+        "w": jnp.concatenate([w0, jnp.zeros((pad, int(w0.shape[1])), dtype=jnp.float32)], axis=0),
+    }
+    new_critic = list(params["critic"])
+    if new_critic:
+        cw0 = new_critic[0]["w"]
+        new_critic[0] = {
+            **new_critic[0],
+            "w": jnp.concatenate([cw0, jnp.zeros((pad, int(cw0.shape[1])), dtype=jnp.float32)], axis=0),
+        }
+    new_params = {**params, "actor": new_actor, "critic": new_critic}
+    return new_params, new_obs_mean, new_obs_var
+
+
 def _select_curriculum_opponent(
     progress: float,
     default_opponent: str,
@@ -458,7 +495,11 @@ def _run_cpu_eval(
             dead_ball_reachable_steps=env_cfg.dead_ball_reachable_steps,
             oob_fault_loss=env_cfg.oob_fault_loss,
             max_active_rods=0 if is_vp else env_cfg.max_active_rods,
+            latency_obs=env_cfg.latency_obs,
             latency_steps=eval_latency_steps,
+            slide_cmd_ema_alpha=env_cfg.slide_cmd_ema_alpha,
+            spin_cmd_ema_alpha=env_cfg.spin_cmd_ema_alpha,
+            spin_cmd_max_slew=env_cfg.spin_cmd_max_slew,
             move_slide_penalty=env_cfg.move_slide_penalty,
             move_spin_penalty=env_cfg.move_spin_penalty,
         )
@@ -575,11 +616,22 @@ def train_mjx_ppo(
     minibatch_size = max(1, batch_size // int(ppo_cfg.num_minibatches))
     effective_minibatches = batch_size // minibatch_size
 
-    lr_schedule = optax.linear_schedule(
-        init_value=float(ppo_cfg.learning_rate),
-        end_value=float(ppo_cfg.lr_end),
-        transition_steps=total_updates * int(ppo_cfg.n_epochs) * effective_minibatches,
-    )
+    total_grad_steps = max(1, total_updates * int(ppo_cfg.n_epochs) * effective_minibatches)
+    lr_sched_kind = str(ppo_cfg.lr_schedule).strip().lower()
+    if lr_sched_kind == "cosine":
+        lr_init = float(ppo_cfg.learning_rate)
+        lr_alpha = float(ppo_cfg.lr_end) / max(lr_init, 1e-12)
+        lr_schedule = optax.cosine_decay_schedule(
+            init_value=lr_init,
+            decay_steps=total_grad_steps,
+            alpha=lr_alpha,
+        )
+    else:
+        lr_schedule = optax.linear_schedule(
+            init_value=float(ppo_cfg.learning_rate),
+            end_value=float(ppo_cfg.lr_end),
+            transition_steps=total_grad_steps,
+        )
     optimizer = optax.chain(
         optax.clip_by_global_norm(float(ppo_cfg.max_grad_norm)),
         optax.adam(learning_rate=lr_schedule, eps=1e-5),
@@ -602,6 +654,7 @@ def train_mjx_ppo(
     actor_out_dim = 14 if is_vel_pair else env.action_dim
     log_std_dim = 8 if is_vel_pair else env.action_dim
 
+    resolved_init_from = init_from if init_from is not None else (ppo_cfg.init_checkpoint or None)
     if resume and latest_npz.exists() and latest_pkl.exists():
         params, obs_mean, obs_var, obs_count = load_policy_npz(latest_npz)
         if not params["critic"]:
@@ -624,10 +677,13 @@ def train_mjx_ppo(
                     jnp.asarray(snap_v, dtype=jnp.float32),
                 )
             )
-    elif init_from is not None:
-        init_path = Path(init_from)
+    elif resolved_init_from is not None:
+        init_path = _resolve_ckpt_path(str(resolved_init_from))
         params, obs_mean, obs_var, obs_count = load_policy_npz(init_path)
-        if not params["critic"]:
+        if int(obs_mean.shape[0]) != int(env.obs_dim):
+            print(f"[INIT] zero-padding checkpoint obs_dim {int(obs_mean.shape[0])} -> {int(env.obs_dim)}", flush=True)
+            params, obs_mean, obs_var = pad_policy_obs_dim(params, obs_mean, obs_var, env.obs_dim)
+        if (not params["critic"]) or ppo_cfg.reset_critic:
             fresh = init_ppo_params(
                 k_init, env.obs_dim, env.action_dim, ppo_cfg.hidden_sizes, ppo_cfg.log_std_init,
                 actor_out_dim=actor_out_dim, log_std_dim=log_std_dim,
@@ -659,7 +715,9 @@ def train_mjx_ppo(
             seed_paths.extend(str(p) for p in sorted(sp_dir.glob("*.npz")))
     for raw_seed_path in seed_paths:
         sp, sm, sv, _ = load_policy_npz(_resolve_ckpt_path(str(raw_seed_path)))
-        if int(sm.shape[0]) != int(env.obs_dim):
+        if int(sm.shape[0]) < int(env.obs_dim):
+            sp, sm, sv = pad_policy_obs_dim(sp, sm, sv, env.obs_dim)
+        elif int(sm.shape[0]) != int(env.obs_dim):
             print(f"[POOL] skipping incompatible seed {raw_seed_path} (obs_dim={sm.shape[0]})", flush=True)
             continue
         fixed_pool.append((sp, sm, sv))
@@ -967,6 +1025,7 @@ def train_mjx_ppo(
             "ep_dead_reserves_gap": _ep_mean("ep_dead_reserves_gap"),
             "ep_dead_reserves_home": _ep_mean("ep_dead_reserves_home"),
             "ep_dead_reserves_away": _ep_mean("ep_dead_reserves_away"),
+            "home_dead_ball_resets": _ep_mean("home_dead_ball_resets"),
             "dribble_adj_rate": _ep_mean("dribble_adj"),
             "dribble_skip_rate": _ep_mean("dribble_skip"),
             "dribble_3bar_12_rate": _ep_mean("dribble_3bar_12"),
@@ -983,7 +1042,11 @@ def train_mjx_ppo(
             "goal_bank_rate": _ep_mean("goal_bank"),
             "goal_multi_bank_rate": _ep_mean("goal_multi_bank"),
             "skill_assisted_goal_rate": _ep_mean("skill_assisted_goal"),
+            "tactical_finish_goal_rate": _ep_mean("tactical_finish_goal"),
             "home_possession_s": _ep_mean("home_possession_s"),
+            "trap_rate": _ep_mean("trap_rate"),
+            "mean_possession_duration": _ep_mean("mean_possession_duration"),
+            "p99_delta_a": jnp.percentile(traj_metrics["step_delta_a_l2"], 99.0),
             "policy_loss": pg_loss,
             "value_loss": v_loss,
             "entropy": ent,
@@ -1092,7 +1155,13 @@ def train_mjx_ppo(
         while completed_steps < ppo_cfg.total_timesteps and not stop_event.is_set():
             progress = float(np.clip(completed_steps / max(1, ppo_cfg.total_timesteps), 0.0, 1.0))
             eff_anneal = float(np.clip(ppo_cfg.anneal_start + (1.0 - ppo_cfg.anneal_start) * progress, 0.0, 1.0))
-            freeze_actor = jnp.bool_((updates_done_start + update_idx) < int(ppo_cfg.critic_warmup_updates))
+            eff_critic_warmup_updates = int(ppo_cfg.critic_warmup_updates)
+            if int(ppo_cfg.critic_warmup_steps) > 0:
+                eff_critic_warmup_updates = max(
+                    eff_critic_warmup_updates,
+                    int(np.ceil(float(ppo_cfg.critic_warmup_steps) / float(steps_per_update))),
+                )
+            freeze_actor = jnp.bool_((updates_done_start + update_idx) < eff_critic_warmup_updates)
             current_opp_name = _select_curriculum_opponent(progress, ppo_cfg.opponent, ppo_cfg.curriculum)
 
             # Phase 4B Anchored KotH: 70% frozen Champion A / 20% PFSP pool / 10% Zero-OOB Classical Hard
@@ -1193,6 +1262,7 @@ def train_mjx_ppo(
                         "ep_dead_reserves_gap",
                         "ep_dead_reserves_home",
                         "ep_dead_reserves_away",
+                        "home_dead_ball_resets",
                         "dribble_adj_rate",
                         "dribble_skip_rate",
                         "dribble_3bar_12_rate",
@@ -1202,8 +1272,12 @@ def train_mjx_ppo(
                         "pass_5_to_3_catch_rate",
                         "sidewall_bounce_rate",
                         "skill_assisted_goal_rate",
+                        "tactical_finish_goal_rate",
                         "goal_bank_rate",
                         "home_possession_s",
+                        "trap_rate",
+                        "mean_possession_duration",
+                        "p99_delta_a",
                     ):
                         writer.add_scalar(f"rollout/{key}", s[key], completed_steps)
 
@@ -1226,8 +1300,9 @@ def train_mjx_ppo(
                     f"[MJX] step={completed_steps:,}/{ppo_cfg.total_timesteps:,} "
                     f"| sps={sps:,.0f} | opp={opp_name_eff} | anneal={progress:.2f} "
                     f"| ret={s['ep_return']:+.3f} | gH={s['home_goal_rate']:.2f} "
-                    f"| gA={s['away_goal_rate']:.2f} | oobH={s['oob_home_fault_rate']:.2f} | spam={s['spin_spam_rate']:.2f} "
+                    f"| gA={s['away_goal_rate']:.2f} | ownG={s.get('own_goal_rate', 0.0):.2f} | oobH={s['oob_home_fault_rate']:.2f} | spam={s['spin_spam_rate']:.2f} "
                     f"| slide={s.get('ep_slide_m', 0.0):.2f}m spin={s.get('ep_spin_rad', 0.0):.1f}rad"
+                    f" | trap={s.get('trap_rate', 0.0):.2f} poss={s.get('mean_possession_duration', 0.0):.2f}s da99={s.get('p99_delta_a', 0.0):.2f}"
                     f" | rst={s.get('ep_dead_reserves', 0.0):.2f}({s.get('ep_dead_reserves_gap', 0.0):.2f}g/{s.get('ep_dead_reserves_home', 0.0):.2f}h/{s.get('ep_dead_reserves_away', 0.0):.2f}a)"
                     f"{pair_str} | kl={s['approx_kl']:.4f}",
                     flush=True,
