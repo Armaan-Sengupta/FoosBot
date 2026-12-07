@@ -49,6 +49,13 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--log-std-init", type=float, default=None)
     parser.add_argument("--lr", type=float, default=None)
     parser.add_argument("--self-play-classical-prob", type=float, default=None)
+    parser.add_argument(
+        "--opp-obs-mask",
+        type=str,
+        choices=["none", "pos", "all"],
+        default=None,
+        help="Hide opponent rods from the policy obs: pos = slide + rotation to 0, all = also their velocities",
+    )
     parser.add_argument("--koth-champion", type=str, default=None, help="Path to frozen Champion A .npz for KotH")
     parser.add_argument("--seed-pool-dir", type=str, default=None, help="Directory of historical PFSP .npz checkpoints")
     parser.add_argument("--koth-eval-every", type=int, default=None)
@@ -100,6 +107,8 @@ def main() -> None:
         raw["learning_rate"] = float(args.lr)
     if args.self_play_classical_prob is not None:
         raw["self_play_classical_prob"] = float(args.self_play_classical_prob)
+    if args.opp_obs_mask is not None:
+        raw["opp_obs_mask"] = args.opp_obs_mask
     if args.koth_champion is not None:
         raw["koth_champion_path"] = str(args.koth_champion)
     if args.seed_pool_dir is not None:

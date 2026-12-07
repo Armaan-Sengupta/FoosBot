@@ -34,6 +34,10 @@ ROD_NAMES = ("gk", "def", "mid", "fwd")
 N_RODS_PER_TEAM = len(ROD_NAMES)
 ACTION_DIM = N_RODS_PER_TEAM * 2
 # v1 angle encoding: 4 floats per rod (slide, spin, slide_v, spin_v)
+# Opponent-rod observation masking (ablation): "pos" hides opponent slide + rotation (rotation 0 rad),
+# "all" also hides their slide/spin velocities. Observation shape never changes.
+OPP_OBS_MASK_MODES = ("none", "pos", "all")
+
 OBS_DIM_V1 = 6 + (N_RODS_PER_TEAM * 2) * 4 + 4
 OBS_DIM_REDUCED_V1 = 6 + 4 + 4
 # v2 sincos encoding: 5 floats per rod (slide, sin(spin), cos(spin), slide_v, spin_v)
@@ -203,6 +207,7 @@ class FoosballEnv(gym.Env):
         spin_cmd_max_slew: float = 0.35,
         task_mode: str = "game_baseline",
         latency_obs: bool = False,
+        opp_obs_mask: str = "none",  # none | pos | all: hide the opponent rods from the home policy obs
         latency_steps: int = 0,
         latency_min_steps: int = 1,
         latency_max_steps: int = 3,
@@ -246,6 +251,10 @@ class FoosballEnv(gym.Env):
             raise ValueError(f"task_mode must be one of {TASK_MODES}, got {task_mode!r}")
         self.task_mode = tm_norm
         self.latency_obs = bool(latency_obs)
+        opp_mask_norm = str(opp_obs_mask).strip().lower()
+        if opp_mask_norm not in OPP_OBS_MASK_MODES:
+            raise ValueError(f"opp_obs_mask must be one of {OPP_OBS_MASK_MODES}, got {opp_obs_mask!r}")
+        self.opp_obs_mask = opp_mask_norm
         self.latency_steps = max(0, min(3, int(latency_steps)))
         self.latency_min_steps = max(0, min(3, int(latency_min_steps)))
         self.latency_max_steps = max(self.latency_min_steps, min(3, int(latency_max_steps)))
@@ -710,10 +719,30 @@ class FoosballEnv(gym.Env):
         self._ep_obs_delay = (ep_lat + 1) // 2
         self._ep_act_delay = ep_lat // 2
 
+    def _mask_opp_rods(self, obs: np.ndarray) -> np.ndarray:
+        """Zero the opponent rods in the home policy obs (slide 0, rotation 0 rad); same shape out."""
+        if self.opp_obs_mask == "none" or self.obs_mode != "full":
+            return obs
+        n_rods = len(ROD_NAMES)
+        per_rod = 5 if self.obs_spin_encoding == "sincos" else 4
+        start = 6 + n_rods * per_rod
+        block = obs[start : start + n_rods * per_rod].reshape(n_rods, per_rod)
+        block[:, 0] = 0.0  # linear position
+        if self.obs_spin_encoding == "sincos":
+            block[:, 1] = 0.0  # sin(0)
+            block[:, 2] = 1.0  # cos(0)
+            if self.opp_obs_mask == "all":
+                block[:, 3:] = 0.0
+        else:
+            block[:, 1] = 0.0  # rotation angle
+            if self.opp_obs_mask == "all":
+                block[:, 2:] = 0.0
+        return obs
+
     def _get_obs_maybe_noisy(self) -> np.ndarray:
         obs = self._get_obs()
         if not self.domain_rand or self.np_random is None:
-            return obs
+            return self._mask_opp_rods(obs.copy())
         out = obs.copy()
         out[:3] += self.obs_noise_ball_pos * self.np_random.standard_normal(3).astype(np.float32)
         out[3:6] += self.obs_noise_ball_vel * self.np_random.standard_normal(3).astype(np.float32)
@@ -724,7 +753,7 @@ class FoosballEnv(gym.Env):
             )
             rod_noise = (self.np_random.standard_normal((8, 5)).astype(np.float32) * scales).reshape(40)
             out[6:46] += rod_noise
-        return out
+        return self._mask_opp_rods(out)
 
     def _apply_max_active_rods(self, vec_8d: np.ndarray) -> np.ndarray:
         """Keep only top ``max_active_rods`` rods active by normalized command norm; zero others."""
