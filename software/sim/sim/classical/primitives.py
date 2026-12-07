@@ -9,7 +9,7 @@ import numpy as np
 
 from sim.classical.predictor import predict_ball_intercept
 
-# MuJoCo foot geometry relative to rod axis (table_v1 / ITSF specs).
+# MuJoCo foot geometry relative to rod axis (table_v2 / ITSF specs).
 _FOOT_LOCAL_X = 0.012
 _FOOT_LOCAL_Z = -0.062875
 _BALL_RADIUS = 0.018

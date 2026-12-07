@@ -1,4 +1,4 @@
-"""Annealed event-driven reward computation (v2) for foosball RL."""
+"""Annealed event-driven reward computation for foosball RL."""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from sim.events.detector import SimEvents
+from sim.events import SimEvents
 
 
 @dataclass

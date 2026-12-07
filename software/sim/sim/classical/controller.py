@@ -1,4 +1,4 @@
-"""Classical multi-rod foosball controller supporting home/away mirroring, v1/v2 obs, and difficulty tiers."""
+"""Classical multi-rod foosball controller supporting home/away mirroring and difficulty tiers."""
 
 from __future__ import annotations
 
@@ -20,7 +20,7 @@ from sim.classical.primitives import (
 
 ROD_NAMES = ("gk", "def", "mid", "fwd")
 
-# ITSF / table_v1 & table_v2 defaults when configure_from_model is not called.
+# ITSF / table_v2 defaults when configure_from_model is not called.
 _DEFAULT_ROD_X: dict[str, dict[str, float]] = {
     "home": {"gk": -0.525, "def": -0.375, "mid": -0.075, "fwd": 0.225},
     "away": {"gk": 0.525, "def": 0.375, "mid": 0.075, "fwd": -0.225},
@@ -97,7 +97,6 @@ class ClassicalFoosballPolicy:
         difficulty: str = "hard",
         v_slide_max: float = 1.5,
         w_spin_max: float = 40.0,
-        obs_spin_encoding: str = "auto",
     ) -> None:
         team_norm = str(team).strip().lower()
         if team_norm not in ("home", "away"):
@@ -105,16 +104,12 @@ class ClassicalFoosballPolicy:
         diff_norm = _DIFFICULTY_ALIASES.get(str(difficulty).strip().lower())
         if diff_norm is None:
             raise ValueError(f"difficulty must be easy|medium|hard, got {difficulty!r}")
-        enc_norm = str(obs_spin_encoding).strip().lower()
-        if enc_norm not in ("auto", "angle", "raw", "v1", "sincos", "sin_cos", "v2"):
-            raise ValueError(f"Unsupported obs_spin_encoding {obs_spin_encoding!r}")
 
         self.team = team_norm
         self.difficulty = diff_norm
         self.profile = _DIFFICULTIES[diff_norm]
         self.v_slide_max = max(float(v_slide_max), 1e-3)
         self.w_spin_max = max(float(w_spin_max), 1e-3)
-        self.obs_spin_encoding = enc_norm
 
         # Geometry defaults (overwritten cleanly by configure_from_model).
         self.rod_x: dict[str, dict[str, float]] = {
@@ -169,48 +164,26 @@ class ClassicalFoosballPolicy:
         if goal_id >= 0:
             self.goal_half_w = float(model.site_size[goal_id][1])
 
-    def _detect_per_rod_dim(self, obs_len: int) -> int:
-        if self.obs_spin_encoding in ("angle", "raw", "v1"):
-            return 4
-        if self.obs_spin_encoding in ("sincos", "sin_cos", "v2"):
-            return 5
-        if obs_len == 42:
-            return 4
-        if obs_len == 50:
-            return 5
-        rem = obs_len - 10
-        if rem > 0 and rem % 8 == 0 and (rem // 8) in (4, 5):
-            return rem // 8
-        raise ValueError(
-            f"Expected 42-D (v1) or 50-D (v2) full observation, got length {obs_len}."
-        )
-
     def _unpack_obs(
         self, obs: np.ndarray
     ) -> tuple[float, float, float, float, list[tuple[float, float, float, float]], list[tuple[float, float, float, float]]]:
-        """Parse observation and mirror into canonical home coordinates (+x attack)."""
+        """Parse 50-D sincos observation and mirror into canonical home coordinates (+x attack)."""
         arr = np.asarray(obs, dtype=np.float64).reshape(-1)
-        per_rod = self._detect_per_rod_dim(arr.shape[0])
+        if arr.shape[0] != 50:
+            raise ValueError(f"Expected 50-D full observation, got length {arr.shape[0]}.")
 
         bx, by = float(arr[0]), float(arr[1])
         bvx, bvy = float(arr[3]), float(arr[4])
+        per_rod = 5
 
         def _parse_team(start: int, spin_sign: float) -> list[tuple[float, float, float, float]]:
             rods: list[tuple[float, float, float, float]] = []
             for i in range(4):
                 base = start + per_rod * i
-                if per_rod == 4:
-                    slide = float(arr[base])
-                    spin = float(arr[base + 1])
-                    slide_v = float(arr[base + 2])
-                    spin_v = float(arr[base + 3])
-                else:
-                    slide = float(arr[base])
-                    sin_s = float(arr[base + 1])
-                    cos_s = float(arr[base + 2])
-                    spin = math.atan2(sin_s, cos_s)
-                    slide_v = float(arr[base + 3])
-                    spin_v = float(arr[base + 4])
+                slide = float(arr[base])
+                spin = math.atan2(float(arr[base + 1]), float(arr[base + 2]))
+                slide_v = float(arr[base + 3])
+                spin_v = float(arr[base + 4])
                 rods.append((slide, spin * spin_sign, slide_v, spin_v * spin_sign))
             return rods
 
