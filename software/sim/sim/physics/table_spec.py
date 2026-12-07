@@ -201,7 +201,7 @@ class PhysicsConfig:
 
     # Calibrated direct solref (-stiffness, -damping)
     contact_stiffness: float = 1.0e5  # tau = 1/sqrt(k) = 3.16 ms = 6.3*dt (CPU/MJX stable)
-    ball_restitution: float = 0.95
+    ball_restitution: float = 0.40
     floor_restitution: float = 0.25
     ramp_restitution: float = 0.25
     wall_restitution: float = 0.65
@@ -216,6 +216,7 @@ class PhysicsConfig:
     ramp_friction: tuple[float, float, float] = (0.50, 0.0010, 0.0010)
     wall_friction: tuple[float, float, float] = (0.25, 0.0004, 0.0003)
     player_friction: tuple[float, float, float] = (0.60, 0.0012, 0.0010)
+    foot_friction: tuple[float, float, float] = (0.60, 0.0150, 0.0020)
     ball_friction: tuple[float, float, float] = (0.35, 0.0008, 0.0010)
     rod_friction: tuple[float, float, float] = (0.18, 0.0005, 0.0005)
 
@@ -257,6 +258,9 @@ class PhysicsConfig:
     slide_damping: float = 1.5
     slide_armature: float = 0.18
     spin_damping: float = 0.04
+    spin_frictionloss: float = 0.03
+    spin_limited: bool = True
+    spin_range: tuple[float, float] = (-1.6, 1.6)
     spin_total_inertia: float = 1.225e-3
     spin_armature: float = 0.000974
 

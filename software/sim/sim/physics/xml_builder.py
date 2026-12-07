@@ -187,7 +187,8 @@ def build_xml_string(
         "    </default>",
         '    <default class="spin">',
         f'      <joint type="hinge" axis="0 1 0" damping="{cfg.spin_damping:g}" '
-        f'armature="{cfg.spin_armature:g}" limited="false"/>',
+        f'armature="{cfg.spin_armature:g}" frictionloss="{cfg.spin_frictionloss:g}" '
+        f'limited="{str(cfg.spin_limited).lower()}" range="{_fmt(cfg.spin_range)}"/>',
         "    </default>",
         f'    <geom friction="{_fmt(cfg.default_friction)}" solref="{_fmt(cfg.default_solref)}" '
         f'solimp="{_fmt(cfg.default_solimp)}" condim="{cfg.condim}"/>',
@@ -210,13 +211,13 @@ def build_xml_string(
         "    </default>",
         '    <default class="foot">',
         f'      <geom type="box" size="{_fmt(spec.foot_half_size)}" rgba="0.15 0.35 0.85 1" '
-        f'friction="{_fmt(cfg.player_friction)}" contype="1" conaffinity="1" '
+        f'friction="{_fmt(cfg.foot_friction)}" contype="1" conaffinity="1" '
         f'mass="{spec.foot_mass:g}" solref="{_fmt(cfg.player_solref)}" '
         f'solimp="{_fmt(cfg.default_solimp)}" condim="{cfg.condim}"/>',
         "    </default>",
         '    <default class="foot_away">',
         f'      <geom type="box" size="{_fmt(spec.foot_half_size)}" rgba="0.85 0.2 0.15 1" '
-        f'friction="{_fmt(cfg.player_friction)}" contype="1" conaffinity="1" '
+        f'friction="{_fmt(cfg.foot_friction)}" contype="1" conaffinity="1" '
         f'mass="{spec.foot_mass:g}" solref="{_fmt(cfg.player_solref)}" '
         f'solimp="{_fmt(cfg.default_solimp)}" condim="{cfg.condim}"/>',
         "    </default>",
