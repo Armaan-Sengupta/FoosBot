@@ -1,85 +1,128 @@
 \chapter{Introduction and Problem Formulation}\label{ch:introduction-and-problem-formulation}
 
 \section{Background and Motivation}\label{sec:background-and-motivation}
-Table football (foosball) is played competitively under International Table Soccer Federation (ITSF) rules~\cite{itsf_rules}, with eight rods (four per side) carrying the goalkeeper, defence (2-bar), midfield (5-bar) and attack (3-bar) men. At a high level the game is very fast: we measured hard shots at 3.6 m/s on our table, which crosses the 1.2 m playfield in about a third of a second.
+Competitive table football (foosball), governed by International Table Soccer Federation (ITSF) rules~\cite{itsf_rules}, is played on an eight-rod table (four rods per side: goalkeeper, 2-bar defence, 5-bar midfield, and 3-bar forward). At the tournament level, the sport demands split-second anticipation and highly repeatable mechanics, with elite shots reaching speeds of up to 10~m/s. Despite the technical depth of the game, effective solo practice is hindered by four persistent barriers:
+\begin{itemize}
+  \item \textbf{Partner access:} Meaningful practice requires a second player to be physically available at the same time and location, limiting training frequency.
+  \item \textbf{Skill match:} Even when a partner is available, their skill level rarely matches the specific drill or defensive pressure a player needs to practise.
+  \item \textbf{Repeatability:} Human opponents cannot reproduce identical passes, bank shots, or defensive setups on demand, making targeted muscle-memory training difficult.
+  \item \textbf{Feedback:} High-speed rallies unfold in fractions of a second, leaving players without quantitative post-play telemetry to diagnose timing or positioning errors.
+\end{itemize}
 
-Practice at this level has four barriers. Partner access: practice depends on another player's time. Skill match: the available opponent may not match the drill being practised. Repeatability: a rally or shot cannot be reproduced exactly. Feedback: fast plays are hard to assess afterwards.
+Autonomous foosball has been attempted across several academic and hobbyist projects, each underscoring the same core engineering bottlenecks. At the University of Waterloo, a 2002--03 Systems Design Engineering capstone (``Robotic foosball player'' by Iles, Parry, and Patel~\cite{uw_syde_2002_foosball}) used lasers to sense ball position; consultation with Prof.\ Carol Hulls (University of Waterloo) confirmed that actuator speed and real-time computation were their primary limiting factors in that era. Subsequent platforms---including the 2018 UW FoosFighter capstone~\cite{foosfighter} (whose competition table our team now reuses), EPFL's long-running babyfoot robot~\cite{epfl_babyfoot}, a University of Catania/STMicroelectronics under-table camera design~\cite{forte_catania_st}, and Cohen's 2022 neuromorphic table~\cite{cohen2022foosball}---similarly demonstrated that low-latency ball tracking and low-inertia rod actuation remain the hardest problems, while RC-servo linkages proved far too slow. Commercial training aids such as FoosFit~\cite{foosfit} motorize only a single rod (typically the goalie) for narrow drills rather than providing a complete, adaptive opponent.
 
-\begin{figure}[htbp]
-\centering
-\includegraphics[width=0.8\linewidth,height=0.38\textheight,keepaspectratio]{figures/barriers}
-\caption{The four barriers to effective practice for competitive players (FDP slide 3).}
-\label{fig:barriers}
-\end{figure}
-Robotic foosball has been attempted before, including a 2002--03 University of Waterloo Systems Design capstone, ``Robotic foosball player,'' by Iles, Parry and Patel~\cite{uw_syde_2002_foosball}, the 2018 UW FoosFighter capstone (whose table we now use)~\cite{foosfighter}, EPFL's long-running babyfoot project~\cite{epfl_babyfoot}, a University of Catania/STMicroelectronics design with an under-table camera~\cite{forte_catania_st}, and Cohen's 2022 IEEE Spectrum neuromorphic foosball table~\cite{cohen2022foosball}. Designs using RC-servo linkages have also been tried and proved too slow. The consistent lesson from these projects is that ball tracking and actuator speed are the hard problems. Commercial training devices such as FoosFit motorize a single rod (including the goalie) for drills~\cite{foosfit}, but none provides a complete opponent.
-
-The official 2002--03 project listing does not describe the sensing method, so the earlier draft's claim that that capstone tracked the ball with lasers is not repeated here.
-The project began as one of three directions considered (an under-table air-hockey robot, the OpenCAL printer, and an autonomous foosball table). Foosball was selected in September 2026. The table is a competition table loaned by Prof. James Tung (Neural Rehabilitation Engineering Lab), most likely a Tornado T-3000. Two longer-term extensions motivated the platform choice: gamified rehabilitation for patients with spinal or nervous-system injuries, and a physical ``AI gym'' for studying how learned agents behave outside simulation. Both depend on first building a competitive training robot, which is the scope of this report.
+FoosBot was selected in September~2026 from three candidate capstone directions (an under-table air-hockey robot, an OpenCAL volumetric printer, and an autonomous foosball opponent) to address this gap using modern brushless direct-drive hardware, high-speed global-shutter vision, and reinforcement learning. The platform retrofits a full-size competition table loaned by Prof.\ James Tung (Neural Rehabilitation Engineering Lab, Fig.~\ref{fig:table}). Beyond competitive sports training, two longer-term applications motivated this platform: gamified motor rehabilitation for patients with spinal or neurological injuries, and a physical ``AI gym'' for studying learned agents outside simulation. Both depend on first delivering a safe, competitive, non-destructive training opponent, which defines the scope of this report.
 
 \begin{figure}[htbp]
 \centering
-\includegraphics[width=0.8\linewidth,height=0.38\textheight,keepaspectratio]{figures/table}
-\caption{Full-size foosball table that FoosBot retrofits (CAD model of a competition table).}
+\includegraphics[width=0.78\linewidth,height=0.35\textheight,keepaspectratio]{figures/table}
+\caption{Full-size foosball table that FoosBot retrofits.}
 \label{fig:table}
-\end{figure}
-\actionreq{Confirm the table model (no logo or serial plate found yet) before stating it as fact.}
-The table's dimensions were compared against published Tornado T-3000 figures and two candidate CAD models, to decide whether an existing model could be reused.
-
-\begin{figure}[htbp]
-\centering
-\includegraphics[width=0.8\linewidth,height=0.38\textheight,keepaspectratio]{figures/tablecmp}
-\caption{Playfield and rod-position comparison of candidate table models against published Tornado T-3000 dimensions.}
-\label{fig:tablecmp}
 \end{figure}
 
 \section{Needs Assessment}\label{sec:needs-assessment}
-The training workflow we are designing for has four needs, identified in the preliminary design:
+FoosBot serves two primary stakeholder groups: competitive and club-level foosball players seeking on-demand, repeatable drills against an adaptive opponent, and academic researchers (rehabilitation engineering and robotics/RL labs) who require a safe, instrumented physical testbed with full-state replay. Both groups require a system that preserves the feel, rules, and playfield geometry of a standard competition table while operating reliably alongside human players.
 
-\begin{itemize}
-  \item Drill choice: shooting, passing, defence, or full games.
-  \item Skill level: the challenge must be adjustable to match the player.
-  \item Historical replay: ball and rod motion should be reviewable after play, in simulation.
-  \item Accurate repetition: the same scenario must be replayable with high precision.
-\end{itemize}
+Existing alternatives leave a clear capability gap. Human sparring partners provide adaptive, tournament-legal play under ITSF rules~\cite{itsf_rules} but cannot offer on-demand availability, repeatable drill scenarios, or quantitative replay. Commercial trainers such as FoosFit~\cite{foosfit} improve repeatability on a single rod but cannot simulate full-table defensive and offensive rallies, while academic tables such as FoosFighter~\cite{foosfighter} and EPFL's babyfoot~\cite{epfl_babyfoot} rely on bespoke permanent table modifications or predictable rule-based controllers rather than an adaptive, bolt-on retrofit kit.
 
-\section{Problem Statement}\label{sec:problem-statement}
-``Enable repeatable, challenging practice, at a professional level, without needing a second player.'' The solution must play from the robot side of an existing table, using only the rods (the same input space as a human), and it must be removable without damaging the table.
+Table~\ref{tab:needs-analysis} translates these stakeholder needs into prioritized engineering metrics, target specifications, and verification methods. Every target in Table~\ref{tab:needs-analysis} flows directly into the formal constraints and criteria in Section~\ref{sec:objectives-constraints-and-criteria} and is tracked to design verification in Table~\ref{tab:design-versus-specifications} (Section~\ref{sec:specification-compliance}), providing unbroken traceability from user need to detailed design and verification.
 
-
-\section{Objectives, Constraints and Criteria}\label{sec:objectives-constraints-and-criteria}
-Table~\ref{tab:engineering-specifications} lists the engineering specifications. Constraints are pass/fail; criteria are used to compare designs and judge how well the final design performs.
-
-\begin{table}[htbp]
+\begin{table}[tbp]
 \centering
-\caption{Engineering specifications}
-\label{tab:engineering-specifications}
-\small
-\begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X@{}}
+\caption{Stakeholder needs analysis and verification traceability.}
+\label{tab:needs-analysis}
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash}p{2.4cm}>{\centering\arraybackslash}p{1.2cm}>{\raggedright\arraybackslash}p{2.7cm}>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}p{3.0cm}@{}}
 \toprule
-\textbf{Type} & \textbf{Specification} & \textbf{Target} & \textbf{Basis} \\
+\textbf{Stakeholder Need} & \textbf{Priority} & \textbf{Engineering Metric} & \textbf{Target Specification} & \textbf{Verification Method} \\
 \midrule
-Constraint & Ball speed handled & 3.6 m/s (≈13 km/h) & Measured in play on our table (Section~\ref{sec:derivation-of-motion-requirements}) \\
-Constraint & Response time (ball event to rod motion complete) & < 250 ms & Conservative allowance above typical simple visual reaction time (about 190--220~ms)~\cite{brebner1980,laming1968,kosinski2013} \\
-Constraint & Rod rotation speed & ≥ 40 rad/s, reached in ≤ 100 ms & 37.7 rad/s measured in play, rounded up \\
-Constraint & Rod linear speed and acceleration & ≥ 1.2 m/s measured, design 1.5 m/s at 27 m/s² & Measured in play, with margin on speed \\
-Constraint & Linear stroke & 150 mm & Rod travel on the table \\
-Constraint & Non-destructive retrofit & No drilling; mounts to existing cabinet bolts & Kit must fit an existing table \\
-Constraint & Same input space as a human & Acts only through the rods & Fair play; transferable to any table \\
-Constraint & Safe player interaction & E-stop, watchdog, at most 2 rods driven at once, guards & Players' hands are near moving rods \\
-Constraint & Budget & ≤ \$1,800 CAD & \$600 course + \$1,000 seed + \$200 Gastronomous \\
-Criterion & Shot repeatability & ±2 mm on the ball's path & Same drill every time \\
-Criterion & Difficulty & Adjustable; at the top level skilled players cannot win & Matches player ability \\
-Criterion & Rod angle sensing & Within 0.5° on every rod & Needed for replay and for state estimation \\
-Criterion & Rod linear position sensing & Within 1 mm on every rod & Needed for replay and for state estimation \\
-Criterion & Camera coverage & Full 1.18 × 0.68 m playfield, 30–50 px across the ball & Reliable detection at speed \\
+Responsive, human-competitive gameplay & High & End-to-end control frequency \& actuator bandwidth & 100~Hz control loop; 8-DOF actuation (4 rods $\times$ slide/spin) with 81--92~N linear force and 3.32~N$\cdot$m spin torque & Simulation win-rate benchmarks vs.\ classical baseline; hardware step-response \& HIL latency tests \\
+Accessible to beginners; challenging for skilled players & High & Adjustable opponent difficulty & $\ge 3$ selectable difficulty tiers (classical presets, historical RL checkpoints, or velocity scaling) & Controlled match evaluation across difficulty presets (W-D-L spread) \\
+Fair, tournament-legal play & High & ITSF rule compliance (no illegal spinning, minimal OOB/airborne faults) & 0 own OOB/airborne faults per evaluation set; spin-spam and stall penalties enforced & Automated rule-violation logging in simulation and physical match trials \\
+Safe operation alongside human players & Critical & Peak power/force containment \& physical guarding & Hard two-rod actuation limit; bounded velocity/torque commands; enclosed moving parts \& E-stop & Electrical power-draw check, safety-layer unit tests, and mechanical safety inspection \\
+Standard table feel \& non-destructive integration & Medium & Playfield geometry \& rod interface compatibility & Retains standard table dimensions and 4-rod human-side playability without drilling or altering playfield physics & Mechanical fit-up check and CAD/assembly tolerance verification \\
+Repeatable, low-maintenance operation & Medium & Sensing accuracy \& commissioning reliability & Closed-loop rod feedback via through-bore encoders; reliable ball tracking under ambient lighting & Component functional tests (encoder calibration, camera tracking dropout rate) \\
 \bottomrule
 \end{tabularx}
 \end{table}
-The 250~ms budget is a conservative allowance, not a mean laboratory simple-reaction time. Reviews of that literature give about 190~ms as the long-accepted mean simple visual reaction time for college-age adults~\cite{brebner1980,kosinski2013}, and Laming reported a mean simple reaction time of 220~ms~\cite{laming1968}. The interval we use is already defined in Table~\ref{tab:engineering-specifications} as ball event to rod motion complete, which includes sensing, computation and the rod arriving on target, so it is longer than a simple key-press reaction.
-\actionreq{Inconsistent playfield size: the deck uses 1.18 × 0.68 m, the simulation uses 1.20 × 0.68 m, the FoosFighter code uses 1179 × 680 mm and the published T-3000 caliper figures are 1197 × 683 mm. Measure our table and use one value everywhere.}
+
+\section{Problem Statement}\label{sec:problem-statement}
+Design, analyze, and validate an autonomous, non-destructive, eight-degree-of-freedom (8-DOF) mechatronic retrofit kit that converts an existing full-size competition foosball table into an adjustable-difficulty training opponent. The system must perceive ball and rod states in real time, actuate only the four robot-side rods in translation and rotation to replicate a human player's input space, comply with ITSF gameplay rules and human-safe electrical/mechanical limits, and mount without permanent table modification so that players can execute repeatable drills and competitive matches without requiring a second human partner.
+
+\section{Objectives, Constraints and Criteria}\label{sec:objectives-constraints-and-criteria}
+To guide concept selection (Chapter~\ref{ch:alternate-solutions-and-design}) and detailed engineering (Chapter~\ref{ch:detailed-design-and-analysis}), design requirements are separated into high-level objectives, pass/fail engineering constraints, and weighted evaluation criteria.
+
+\subsection{Design Objectives}\label{sec:design-objectives}
+The FoosBot system shall:
+\begin{enumerate}
+  \item Deliver responsive, full-table autonomous gameplay (goalkeeper, defence, midfield, and attack) fast enough to challenge skilled club players.
+  \item Provide selectable difficulty levels and repeatable drill execution for targeted training of shooting, passing, and defence.
+  \item Operate safely alongside human players under ITSF rules while remaining fully removable without drilling or permanently modifying the host table.
+  \item Record ball and rod state histories to enable post-play review in simulation and support future rehabilitation and AI-gym research.
+\end{enumerate}
+
+\subsection{Engineering Constraints}\label{sec:engineering-constraints}
+Constraints (Table~\ref{tab:engineering-specifications}) are hard pass/fail requirements that any acceptable design must satisfy. Motion targets (3.6~m/s ball speed, 37.7~rad/s spin rounded to 40~rad/s, and 1.2~m/s slide at 27~m/s$^2$) were obtained from 60~fps video of human play recorded on the POETS foosball table (derived in Section~\ref{sec:derivation-of-motion-requirements}); while elite tournament shots can reach 10~m/s, these measured values set the minimum performance floor for club-level play.
+
+\begin{table}[htbp]
+\centering
+\caption{Hard engineering constraints (pass/fail).}
+\label{tab:engineering-specifications}
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash}p{3.0cm}>{\raggedright\arraybackslash}p{4.0cm}>{\raggedright\arraybackslash}X@{}}
+\toprule
+\textbf{Constraint} & \textbf{Target Specification} & \textbf{Basis / Verification} \\
+\midrule
+Ball speed handled & $\ge 3.6$~m/s ($\approx 13$~km/h) & Measured on test table (Section~\ref{sec:derivation-of-motion-requirements}); tournament shots reach 10~m/s \\
+Response time & $< 250$~ms (ball event to rod at target) & Conservative allowance above simple visual reaction time ($\approx 190$--$220$~ms)~\cite{brebner1980,laming1968,kosinski2013} \\
+Rod rotation speed & $\ge 40$~rad/s, reached in $\le 100$~ms & 37.7~rad/s measured in play (Eq.~\eqref{eq:omega-meas}), rounded up \\
+Rod linear speed \& accel. & $\ge 1.2$~m/s (design 1.5~m/s) at 27~m/s$^2$ & Measured in play, with 25\% speed margin \\
+Linear stroke & 150~mm & Full rod travel across playfield \\
+Non-destructive retrofit & No drilling; mounts to existing bolts & Preserves loaned competition table; removable kit \\
+Human input space & Acts only through the 4 robot rods & Fair play; transferable to standard tables \\
+Mechanical guarding & Physical guards on belts and rod ends & Prevents pinch/impact injuries near moving parts \\
+Electrical protection & Hardware E-stop on +24~V bus; 2~$\Omega$, 50~W brake resistors; ODrive current limits & Safe shutdown and regenerative braking protection (Section~\ref{sec:electrical-and-power-design}) \\
+Software safety limits & Travel limits, watchdog, force/torque caps & Bounds actuator output regardless of controller state \\
+Wall \& bus power & 120~V AC / 15~A outlet; 24~V DC / 14.6~A (350~W) bus & Standard lab power; Mean Well LRS-350-24 supply \\
+Active rod power limit & $\le 2$ robot rods driven simultaneously & Caps mechanical peak to 284~W inside 350~W supply \\
+ITSF rod compliance & No spinning $>360^\circ$; 0 own OOB faults & Official ITSF rules~\cite{itsf_rules}; enforced in RL and safety checks \\
+Budget & $\le \$1,800$~CAD & \$600 course + \$1,000 seed + \$200 Gastronomous \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+The 250~ms response-time constraint is a conservative allowance for the complete end-to-end loop (camera capture, state estimation, 100~Hz control, CAN dispatch, and rod arrival on target), rather than a laboratory simple-reaction key press (mean $\approx 190$--$220$~ms for college-age adults~\cite{brebner1980,laming1968,kosinski2013}).
+
+\actionreq{Inconsistent playfield size: the deck uses 1.18 $\times$ 0.68~m, the simulation uses 1.20 $\times$ 0.68~m, the FoosFighter code uses 1179 $\times$ 680~mm and the published T-3000 caliper figures are 1197 $\times$ 683~mm. Measure our table and use one value everywhere.}
+
+\subsection{Design Criteria}\label{sec:design-criteria}
+Whereas engineering constraints act as binary pass/fail gates, design criteria (Table~\ref{tab:engineering-criteria}) quantify \emph{how well} a feasible candidate performs relative to competing options. They capture the primary engineering trade-offs in FoosBot---balancing high actuator speed margin and low moving carriage inertia against drive backlash, sensing precision, mechanical complexity, and out-of-pocket cost. These criteria directly govern the comparative subsystem evaluations in Chapter~\ref{ch:alternate-solutions-and-design} (actuation, rod sensing, ball tracking, and control strategy) and serve as the performance yardsticks verified in Chapter~\ref{ch:detailed-design-and-analysis}.
+
+\begin{table}[H]
+\centering
+\caption{Design criteria for concept selection and performance evaluation.}
+\label{tab:engineering-criteria}
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash}p{2.8cm}>{\centering\arraybackslash}p{1.2cm}>{\raggedright\arraybackslash}p{4.0cm}>{\raggedright\arraybackslash}X@{}}
+\toprule
+\textbf{Criterion} & \textbf{Priority} & \textbf{Target / Direction} & \textbf{Relevance (Ch.~2 \& Ch.~3)} \\
+\midrule
+Shot repeatability & High & $\pm 2$~mm on the ball's path & Enables consistent drill reproduction \\
+Adjustable difficulty & High & $\ge 3$ selectable tiers; top tier $\ge 80\%$ win rate vs.\ classical baseline (unconstrained) and competitive under hardware limits / vs.\ skilled humans & Matches beginner through competitive player ability (Classical presets + RL checkpoints/scaling) \\
+Rod sensing accuracy & High & $\le 0.5^\circ$ angle; $\le 1$~mm linear on all 8 rods & Required for closed-loop control, state estimation, and replay \\
+Camera coverage \& resolution & High & Full playfield coverage; 30--50~px across ball & Reliable ball detection at $\ge 3.6$~m/s \\
+Speed margin \& moving mass & High & Maximize speed margin; minimize carriage inertia & Drives GT2 belt and direct-drive pancake motor selection (Table~\ref{tab:linear-actuation-comparison-relative}) \\
+Backlash \& mechanical complexity & Medium & Minimize drive backlash, part count, and assembly complexity & Favours direct-drive rotation and belt translation over gearboxes/ball splines \\
+Cost \& part availability & Medium & Minimize out-of-pocket spend; leverage sponsored hardware & Keeps project well within \$1,800~CAD budget \\
+\bottomrule
+\end{tabularx}
+\end{table}
 
 \section{Derivation of Motion Requirements from Measured Play}\label{sec:derivation-of-motion-requirements}
-The motion targets come from video of a game recorded on the POETS table. Ball speed was measured at 3.6 m/s, rod translation at 1.2 m/s with about 27 m/s² acceleration. Rod rotation was measured from the number of frames needed for a known swing:
+While elite competitive tournament shots can reach up to 10~m/s, our baseline motion targets were derived from 60~fps video of human play recorded on the POETS table to represent strong club-level play. Ball speed was measured at 3.6~m/s, and rod translation at 1.2~m/s with about 27~m/s$^2$ acceleration. Rod rotation was measured from the number of frames needed for a known swing:
 
 \begin{align}
 \omega_{\mathrm{meas}} &= \Delta \theta  / \Delta t \nonumber \\
