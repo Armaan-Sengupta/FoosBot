@@ -15,6 +15,11 @@ _FOOT_LOCAL_Z = -0.062875
 _BALL_RADIUS = 0.018
 _FOOT_HALF_Y = 0.010
 
+# Ball center z (field top z=0; resting ball ≈ 0.018 m).
+BALL_Z_HOP = 0.032  # Low bounce: align only, no whip strike.
+BALL_Z_LIFT_MAX = 0.045  # Above this, skip proactive rod lift.
+BALL_Z_AIRBORNE = 0.055  # High lob: calm hold, no strike/defend aggression.
+
 ROD_SKILLS = ("defend", "block_lane", "clear", "clear_soft", "pass_to", "shoot", "shoot_soft", "catch", "lift")
 
 
@@ -150,7 +155,7 @@ def block_goal(
     rel_x = (float(ball_x) - float(rod_x)) * dir_sign
     rel_vx = float(ball_vx) * dir_sign
 
-    if float(ball_z) > 0.055:
+    if float(ball_z) > BALL_Z_AIRBORNE:
         spin_cmd = float(np.clip(-0.08 * float(rod_spin_vel), -0.15, 0.15))
         if abs(rel_x) < 0.12:
             slide_cmd = float(np.clip(-0.25 * float(rod_slide_vel), -0.30, 0.30))
@@ -267,7 +272,7 @@ def timed_kick(
     lat_err = float(np.min(np.abs((figs + float(rod_slide)) - float(ball_y))))
 
     # Airborne high-lob guard: hold calm to avoid swatting a flying ball out of bounds.
-    if float(ball_z) > 0.055:
+    if float(ball_z) > BALL_Z_AIRBORNE:
         spin_cmd = float(np.clip(-0.08 * float(rod_spin_vel), -0.15, 0.15))
         if abs(rel_x) < 0.12:
             slide_cmd = float(np.clip(-0.25 * float(rod_slide_vel), -0.30, 0.30))
@@ -320,7 +325,7 @@ def timed_kick(
     )
 
     # Low-bounce guard: align laterally without whipping a hopping ball.
-    if float(ball_z) > 0.032:
+    if float(ball_z) > BALL_Z_HOP:
         spin_cmd = _hold_spin(0.10, rod_spin, rod_spin_vel, dir_sign, max_cmd=0.30)
         return _sanitize_cmd(slide_cmd, spin_cmd)
 
