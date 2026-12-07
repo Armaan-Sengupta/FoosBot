@@ -90,9 +90,12 @@ class MJXEnvConfig:
     pair_switch_penalty: float = 0.002
     inactive_rod_settle_max_cmd: float = 0.0
     domain_rand: bool = False
+    latency_obs: bool = False
     fixed_latency_steps: int = 0
     latency_min_steps: int = 1
     latency_max_steps: int = 3
+    tactical_spawn_prob: float = 0.0
+    tactical_finish_bonus: float = 0.0
     debounce_steps: int = DEBOUNCE_MIN_STEPS
     debounce_dist_m: float = DEBOUNCE_MIN_DIST_M
     skill_rolling_window_steps: int = SKILL_ROLLING_WINDOW_STEPS
@@ -121,12 +124,17 @@ class MJXEnvConfig:
     shot_on_target: float = 0.08
     save_block: float = 0.15
     pass_completed: float = 0.05
+    soft_trap_reward: float = 0.0
+    trap_max_speed: float = 0.35
+    trap_max_rel_speed: float = 0.50
+    carry_reward: float = 0.0
     alive: float = -0.0001
     oob_fault_loss: bool = True
     oob_penalty: float = 0.25
     timeout_penalty: float = 0.50
     stall_penalty: float = 0.005
     reachable_stall_fault_penalty: float = 0.0
+    dead_ball_stall_penalty: float = 0.0
     stall_penalty_reachable_only: bool = True
     spin_spam_penalty: float = 0.002
     own_goal_penalty: float = 0.30
@@ -136,6 +144,12 @@ class MJXEnvConfig:
     move_spin_penalty: float = 0.0
     no_contact_spin_penalty: float = 0.0
     no_contact_spin_dist: float = 0.12
+    action_rate_penalty: float = 0.0
+    spin_zero_cross_penalty: float = 0.0
+    idle_rod_penalty: float = 0.0
+    slide_cmd_ema_alpha: float = 1.0
+    spin_cmd_ema_alpha: float = 0.45
+    spin_cmd_max_slew: float = 0.35
     upright_rod_penalty: float = 0.0
     upright_rod_angle_deg: float = 65.0
     upright_rod_anneal_end: float = 0.50
@@ -203,6 +217,7 @@ class MJXEnvState(NamedTuple):
     ep_dead_reserves_gap: jax.Array
     ep_dead_reserves_home: jax.Array
     ep_dead_reserves_away: jax.Array
+    ep_home_dead_ball_resets: jax.Array
     # Latency buffers & delays (1-3 control steps = 10-30 ms)
     obs_delay_buf: jax.Array  # shape (4, obs_dim)
     act_delay_buf: jax.Array  # shape (4, action_dim)
@@ -240,6 +255,17 @@ class MJXEnvState(NamedTuple):
     ep_goal_multi_bank: jax.Array
     ep_skill_assisted_goal: jax.Array
     ep_home_possession_steps: jax.Array
+    prev_home_vel: jax.Array  # shape (8,)
+    prev_slide_cmd: jax.Array  # shape (4,)
+    prev_spin_cmd: jax.Array  # shape (4,)
+    possession_trapped: jax.Array  # bool
+    ep_trap_count: jax.Array  # int32
+    ep_home_touch_events: jax.Array  # int32
+    ep_possession_segments: jax.Array  # int32
+    prev_ball_y: jax.Array  # float32
+    carry_3bar_dist: jax.Array  # float32
+    last_3bar_carry_step: jax.Array  # int32
+    last_pass_53_catch_step: jax.Array  # int32
 
 
 def _cap_top_k_rods_jax(vec_8d: jax.Array, max_active: int) -> jax.Array:
@@ -422,11 +448,15 @@ class MJXFoosballEnv:
         if self.action_mode == "vel_pair":
             if self.control_rod is not None or self.obs_mode != "full":
                 raise ValueError("action_mode='vel_pair' requires full-table 4-rod control and obs_mode='full'.")
-            self.obs_dim = 55
+            self.base_obs_dim = 55
             self.action_dim = 9
+            self.latency_obs = False
+            self.obs_dim = self.base_obs_dim
         else:
-            self.obs_dim = 15 if self.obs_mode == "reduced" else 50
+            self.base_obs_dim = 15 if self.obs_mode == "reduced" else 50
             self.action_dim = 2 if self.control_rod is not None else 8
+            self.latency_obs = bool(self.cfg.latency_obs) and (self.obs_mode == "full")
+            self.obs_dim = self.base_obs_dim + (4 * self.action_dim + 4 + 4 + 6) if self.latency_obs else self.base_obs_dim
 
         self.model_path: Path = MODEL_VARIANTS[var]
         mj_model = mujoco.MjModel.from_xml_path(str(self.model_path))
@@ -709,6 +739,23 @@ class MJXFoosballEnv:
             obs = obs.at[6:11].add(rod_noise)
         return obs
 
+    def _pack_latency_obs(
+        self,
+        obs_buf: jax.Array,
+        obs_delay_steps: jax.Array,
+        act_delay_buf: jax.Array,
+        prev_slide_cmd: jax.Array,
+        prev_spin_cmd: jax.Array,
+    ) -> jax.Array:
+        obs_base = obs_buf[obs_delay_steps]
+        if not self.latency_obs:
+            return obs_base
+        prev_ball_6 = obs_buf[jnp.minimum(obs_delay_steps + 1, 3), :6]
+        return jnp.concatenate(
+            [obs_base, act_delay_buf.reshape(-1), prev_slide_cmd, prev_spin_cmd, prev_ball_6],
+            axis=-1,
+        ).astype(jnp.float32)
+
     def _track_error(self, data: mjx.Data, rod_idx: int) -> jax.Array:
         ball_y = data.xpos[self._ball_body_id][1]
         slide = data.qpos[self._home_sq[rod_idx]]
@@ -809,16 +856,45 @@ class MJXFoosballEnv:
             ball_v = jnp.array([vx, vy, 0.0, 0.0, 0.0, 0.0], dtype=jnp.float32)
             return jnp.array([ball_x, ball_y], dtype=jnp.float32), ball_v, slide_jitter
 
-        # Default: random center spawn
+        # Default: random center spawn (with optional mixed tactical spawns: 3-bar attack / 5->3 pass)
         ball_x = jax.random.uniform(k1, (), minval=-0.04, maxval=0.04)
         ball_y = jax.random.uniform(k2, (), minval=-0.10, maxval=0.10)
         k3s, k3m = jax.random.split(k3, 2)
         vx_sign = jnp.where(jax.random.uniform(k3s, ()) < 0.5, -1.0, 1.0)
         vx = vx_sign * jax.random.uniform(k3m, (), minval=0.18, maxval=0.38)
         vy = jax.random.uniform(k4, (), minval=-0.35, maxval=0.35)
-        slide_jitter = jax.random.uniform(k5, (n_slides,), minval=-1.0, maxval=1.0) * self._all_slide_spans
+        k5_base, k5_tac = jax.random.split(k5, 2)
+        slide_jitter = jax.random.uniform(k5_base, (n_slides,), minval=-1.0, maxval=1.0) * self._all_slide_spans
+        ball_xy = jnp.array([ball_x, ball_y], dtype=jnp.float32)
         ball_v = jnp.array([vx, vy, 0.0, 0.0, 0.0, 0.0], dtype=jnp.float32)
-        return jnp.array([ball_x, ball_y], dtype=jnp.float32), ball_v, slide_jitter
+
+        tac_prob = float(self.cfg.tactical_spawn_prob)
+        if tac_prob > 0.0:
+            kt_sel, kt_mode, kt_s, kt_fig, kt_dx, kt_dy, kt_vx, kt_vy = jax.random.split(k5_tac, 8)
+            use_tac = jax.random.uniform(kt_sel, ()) < jnp.float32(tac_prob)
+            # 50/50 split between 3-bar attack (rod 3) and 5->3 pass setup (rod 2)
+            t_rod_idx = jnp.where(jax.random.uniform(kt_mode, ()) < 0.5, jnp.int32(3), jnp.int32(2))
+            lo = self._home_slide_lims[t_rod_idx, 0]
+            hi = self._home_slide_lims[t_rod_idx, 1]
+            s0 = jax.random.uniform(kt_s, (), minval=0.45 * lo, maxval=0.45 * hi)
+            t_slide_jitter = slide_jitter.at[t_rod_idx].set(s0)
+            f_cnt = self._fig_counts[t_rod_idx]
+            fig_i = jnp.minimum(
+                jnp.floor(jax.random.uniform(kt_fig, ()) * f_cnt.astype(jnp.float32)).astype(jnp.int32),
+                f_cnt - 1,
+            )
+            fig_y = self._fig_ys_pad[t_rod_idx, fig_i] + s0
+            t_bx = self._home_rod_xs[t_rod_idx] + jax.random.uniform(kt_dx, (), minval=0.025, maxval=0.040)
+            t_by = jnp.clip(fig_y + jax.random.uniform(kt_dy, (), minval=-0.015, maxval=0.015), -0.28, 0.28)
+            t_vx = jax.random.uniform(kt_vx, (), minval=-0.18, maxval=0.04)
+            t_vy = jax.random.uniform(kt_vy, (), minval=-0.15, maxval=0.15)
+            t_ball_xy = jnp.array([t_bx, t_by], dtype=jnp.float32)
+            t_ball_v = jnp.array([t_vx, t_vy, 0.0, 0.0, 0.0, 0.0], dtype=jnp.float32)
+            ball_xy = jnp.where(use_tac, t_ball_xy, ball_xy)
+            ball_v = jnp.where(use_tac, t_ball_v, ball_v)
+            slide_jitter = jnp.where(use_tac, t_slide_jitter, slide_jitter)
+
+        return ball_xy, ball_v, slide_jitter
 
     def reset(self, rng: jax.Array) -> tuple[MJXEnvState, jax.Array]:
         """Reset one environment instance."""
@@ -868,9 +944,11 @@ class MJXFoosballEnv:
         obs_delay_steps = (ep_lat + 1) // 2
         act_delay_steps = ep_lat // 2
         obs0 = self.get_obs(data, k_obs, active_pair=jnp.int32(0), pair_cooldown=jnp.int32(0))
-        obs_delay_buf = jnp.broadcast_to(obs0[None, :], (4, self.obs_dim)).astype(jnp.float32)
+        obs_delay_buf = jnp.broadcast_to(obs0[None, :], (4, self.base_obs_dim)).astype(jnp.float32)
         act_delay_buf = jnp.zeros((4, self.action_dim), dtype=jnp.float32)
-        obs = obs_delay_buf[obs_delay_steps]
+        init_slide_cmd = jnp.zeros((4,), dtype=jnp.float32)
+        init_spin_cmd = jnp.zeros((4,), dtype=jnp.float32)
+        obs = self._pack_latency_obs(obs_delay_buf, obs_delay_steps, act_delay_buf, init_slide_cmd, init_spin_cmd)
 
         state = MJXEnvState(
             data=data,
@@ -911,6 +989,7 @@ class MJXFoosballEnv:
             ep_dead_reserves_gap=jnp.int32(0),
             ep_dead_reserves_home=jnp.int32(0),
             ep_dead_reserves_away=jnp.int32(0),
+            ep_home_dead_ball_resets=jnp.int32(0),
             obs_delay_buf=obs_delay_buf,
             act_delay_buf=act_delay_buf,
             obs_delay_steps=obs_delay_steps,
@@ -946,6 +1025,17 @@ class MJXFoosballEnv:
             ep_goal_multi_bank=jnp.int32(0),
             ep_skill_assisted_goal=jnp.int32(0),
             ep_home_possession_steps=jnp.int32(0),
+            prev_home_vel=jnp.zeros((8,), dtype=jnp.float32),
+            prev_slide_cmd=jnp.zeros((4,), dtype=jnp.float32),
+            prev_spin_cmd=jnp.zeros((4,), dtype=jnp.float32),
+            possession_trapped=jnp.bool_(False),
+            ep_trap_count=jnp.int32(0),
+            ep_home_touch_events=jnp.int32(0),
+            ep_possession_segments=jnp.int32(0),
+            prev_ball_y=init_ball_p[1],
+            carry_3bar_dist=jnp.float32(0.0),
+            last_3bar_carry_step=jnp.int32(-10000),
+            last_pass_53_catch_step=jnp.int32(-10000),
         )
         return state, obs
 
@@ -1111,7 +1201,26 @@ class MJXFoosballEnv:
         away_vel_8d = jnp.clip(away_vel_action.reshape(8), -1.0, 1.0).astype(jnp.float32)
         if self.control_rod_idx < 0 and self.action_mode != "vel_pair":
             away_vel_8d = _cap_top_k_rods_jax(away_vel_8d, max_active)
-        data_ctrl = self._set_ctrl_data(state.data, home_vel_8d, away_vel_8d, state.ctrl_scale)
+
+        # Slide command EMA smoothing
+        slide_target = home_vel_8d[0::2]
+        alpha_slide = jnp.float32(min(max(float(self.cfg.slide_cmd_ema_alpha), 0.0), 1.0))
+        slide_filtered = alpha_slide * slide_target + (1.0 - alpha_slide) * state.prev_slide_cmd
+
+        # Spin command EMA + slew rate limiting
+        spin_target = home_vel_8d[1::2]
+        alpha_ema = jnp.float32(min(max(float(self.cfg.spin_cmd_ema_alpha), 0.0), 1.0))
+        spin_ema = alpha_ema * spin_target + (1.0 - alpha_ema) * state.prev_spin_cmd
+        if self.cfg.spin_cmd_max_slew > 0.0:
+            max_slew = jnp.float32(self.cfg.spin_cmd_max_slew)
+            spin_filtered = state.prev_spin_cmd + jnp.clip(
+                spin_ema - state.prev_spin_cmd, -max_slew, max_slew
+            )
+        else:
+            spin_filtered = spin_ema
+        home_vel_8d_exec = home_vel_8d.at[0::2].set(slide_filtered).at[1::2].set(spin_filtered)
+
+        data_ctrl = self._set_ctrl_data(state.data, home_vel_8d_exec, away_vel_8d, state.ctrl_scale)
 
         def _substep(carry, _):
             d, ht, at, wb, r_hits, f_hits, sw_hits = carry
@@ -1175,6 +1284,7 @@ class MJXFoosballEnv:
             dead_ball_steps = jnp.where(is_dead, state.dead_ball_steps + 1, 0)
             do_reserve = (limit > 0) & (dead_ball_steps >= limit)
             home_stall_fault = do_reserve & home_reach
+            home_dead_ball_stall = do_reserve & (home_reach | (state.last_team_touch == 1) | (ball_p[0] < 0.0))
 
             def _do_reserve(d: mjx.Data) -> mjx.Data:
                 k1, k2, k3, k4 = jax.random.split(k_res, 4)
@@ -1201,11 +1311,13 @@ class MJXFoosballEnv:
             dead_ball_steps = jnp.int32(0)
             do_reserve = jnp.bool_(False)
             home_stall_fault = jnp.bool_(False)
+            home_dead_ball_stall = jnp.bool_(False)
 
         ep_dead_reserves = state.ep_dead_reserves + jnp.int32(do_reserve)
         ep_dead_reserves_gap = state.ep_dead_reserves_gap + jnp.int32(do_reserve & (~any_reach))
         ep_dead_reserves_home = state.ep_dead_reserves_home + jnp.int32(do_reserve & home_reach)
         ep_dead_reserves_away = state.ep_dead_reserves_away + jnp.int32(do_reserve & away_reach)
+        ep_home_dead_ball_resets = state.ep_home_dead_ball_resets + jnp.int32(home_dead_ball_stall)
 
         is_timeout = (step_count >= self.cfg.max_episode_steps) & (~home_goal) & (~away_goal) & (~oob)
 
@@ -1384,7 +1496,10 @@ class MJXFoosballEnv:
         oob_away_fault = oob & (new_last_team == 2)
 
         r_goal_h = jnp.where(home_goal, self.cfg.goal_home, 0.0)
-        r_goal_a = jnp.where(away_goal, self.cfg.goal_away, 0.0)
+        if float(self.cfg.own_goal_penalty) != 0.0:
+            r_goal_a = jnp.where(away_goal & (~own_goal), self.cfg.goal_away, 0.0)
+        else:
+            r_goal_a = jnp.where(away_goal, self.cfg.goal_away, 0.0)
         if self.cfg.oob_fault_loss:
             r_oob = jnp.where(
                 oob_home_fault,
@@ -1399,6 +1514,11 @@ class MJXFoosballEnv:
         r_stall_fault = jnp.where(
             home_stall_fault,
             -jnp.float32(abs(self.cfg.reachable_stall_fault_penalty)),
+            jnp.float32(0.0),
+        )
+        r_dead_ball_stall = jnp.where(
+            home_dead_ball_stall,
+            -jnp.float32(abs(self.cfg.dead_ball_stall_penalty)),
             jnp.float32(0.0),
         )
         r_spam = jnp.where(spin_spam, -abs(self.cfg.spin_spam_penalty), 0.0)
@@ -1448,18 +1568,107 @@ class MJXFoosballEnv:
         )
         r_upright = -jnp.float32(abs(self.cfg.upright_rod_penalty)) * early_upright_scale * upright_rod_s
 
+        # Smoothness & anti-twitch penalties: ||Delta a||^2, spin zero-crossing, idle-rod
+        delta_a = home_vel_8d - state.prev_home_vel
+        delta_a_sq = jnp.sum(delta_a * delta_a)
+        delta_a_l2 = jnp.sqrt(jnp.maximum(delta_a_sq, jnp.float32(1e-12)))
+        r_action_rate = -jnp.float32(abs(self.cfg.action_rate_penalty)) * delta_a_sq
+
+        spin_cmd_curr = home_vel_8d[1::2]
+        spin_cmd_prev = state.prev_home_vel[1::2]
+        zc_mask = (spin_cmd_curr * spin_cmd_prev < 0.0) & (jnp.abs(spin_cmd_curr) > 0.05) & (jnp.abs(spin_cmd_prev) > 0.05)
+        r_zero_cross = -jnp.float32(abs(self.cfg.spin_zero_cross_penalty)) * jnp.sum(zc_mask.astype(jnp.float32))
+
+        cmds_4x2 = home_vel_8d.reshape(4, 2)
+        if self.control_rod_idx >= 0:
+            idle_mask = jnp.arange(4) == self.control_rod_idx
+            idle_far = (jnp.abs(ball_p[0] - self._home_rod_xs) > self.cfg.no_contact_spin_dist) & (~rod_hits) & idle_mask
+        else:
+            idle_far = (jnp.abs(ball_p[0] - self._home_rod_xs) > self.cfg.no_contact_spin_dist) & (~rod_hits)
+        idle_cmd_sq = jnp.sum(jnp.where(idle_far, cmds_4x2[:, 0] ** 2 + cmds_4x2[:, 1] ** 2, jnp.float32(0.0)))
+        r_idle_rod = -jnp.float32(abs(self.cfg.idle_rod_penalty)) * idle_cmd_sq
+
+        # Soft-trap reward (capped once per possession)
+        trap_max_spd = jnp.float32(max(float(self.cfg.trap_max_speed), 1e-6))
+        trap_max_rel = jnp.float32(max(float(self.cfg.trap_max_rel_speed), 1e-6))
+        touch_rod_idx = jnp.clip(any_rod_idx, 0, 3)
+        touch_v_slide = home_rods_next[touch_rod_idx, 2]
+        touch_v_spin = home_rods_next[touch_rod_idx, 3]
+        v_foot_x = touch_v_spin * jnp.float32(-0.060375)
+        v_foot_y = touch_v_slide
+        rel_speed = jnp.hypot(ball_v[0] - v_foot_x, ball_v[1] - v_foot_y)
+        v_ball_term = jnp.clip(1.0 - speed / trap_max_spd, 0.0, 1.0)
+        rel_term = jnp.clip(1.0 - rel_speed / trap_max_rel, 0.0, 1.0)
+        trap_quality = jnp.float32(0.5) * (v_ball_term + rel_term)
+
+        base_trapped = jnp.where(clear_possession, jnp.bool_(False), state.possession_trapped)
+        is_post_contact_trap = h_touch & (speed < trap_max_spd)
+        emit_soft_trap = is_post_contact_trap & (~base_trapped)
+        r_soft_trap = jnp.where(
+            emit_soft_trap,
+            scale * jnp.float32(self.cfg.soft_trap_reward) * trap_quality,
+            jnp.float32(0.0),
+        )
+        next_possession_trapped = base_trapped | emit_soft_trap
+
+        # Lateral ball-carry shaping while in home possession
+        poss_rod_idx = jnp.clip(new_last_home_rod, 0, 3)
+        poss_rod_x = self._home_rod_xs[poss_rod_idx]
+        poss_v_slide = home_rods_next[poss_rod_idx, 2]
+        in_poss_near = (new_last_team == 1) & (new_last_home_rod >= 0) & (jnp.abs(ball_p[0] - poss_rod_x) <= 0.065)
+        dy_ball = jnp.abs(ball_p[1] - state.prev_ball_y)
+        carry_align = jnp.clip(1.0 - jnp.abs(ball_v[1] - poss_v_slide) / jnp.maximum(jnp.abs(poss_v_slide), 0.25), 0.0, 1.0)
+        carry_active = in_poss_near & (jnp.abs(poss_v_slide) > 0.05) & ((ball_v[1] * poss_v_slide) > 0.0)
+        r_carry = jnp.where(
+            carry_active,
+            scale * jnp.float32(self.cfg.carry_reward) * carry_align * dy_ball,
+            jnp.float32(0.0),
+        )
+
+        # Track lateral 3-bar carry (> 4cm) and 5->3 pass catch for goal-gated tactical_finish_bonus (1.0s window)
+        on_3bar_carry = carry_active & (poss_rod_idx == 3)
+        carry_3bar_dist = jnp.where(
+            clear_possession | (new_last_home_rod != 3),
+            jnp.float32(0.0),
+            state.carry_3bar_dist + jnp.where(on_3bar_carry, dy_ball, jnp.float32(0.0)),
+        )
+        last_3bar_carry_step = jnp.where(
+            carry_3bar_dist >= jnp.float32(0.04),
+            step_count,
+            state.last_3bar_carry_step,
+        )
+        last_pass_53_catch_step = jnp.where(
+            pass_5_to_3_catch,
+            step_count,
+            state.last_pass_53_catch_step,
+        )
+        tactical_win_steps = jnp.int32(max(1, int(round(1.0 / max(float(self.cfg.frame_skip) * float(self.mj_model.opt.timestep), 1e-6)))))
+        tactical_finish_goal = home_goal & (
+            ((step_count - last_3bar_carry_step) <= tactical_win_steps)
+            | ((step_count - last_pass_53_catch_step) <= tactical_win_steps)
+        )
+        r_tactical_finish = jnp.where(
+            tactical_finish_goal,
+            jnp.float32(self.cfg.tactical_finish_bonus),
+            jnp.float32(0.0),
+        )
+
         r_reg = (
             self.cfg.alive
             + r_oob
             + r_timeout
             + r_stall
             + r_stall_fault
+            + r_dead_ball_stall
             + r_spam
             + r_own
             + r_airborne
             + r_move
             + r_switch
             + r_upright
+            + r_action_rate
+            + r_zero_cross
+            + r_idle_rod
         )
 
         prev_drib_total = state.ep_dribble_adj + state.ep_dribble_skip
@@ -1470,12 +1679,14 @@ class MJXFoosballEnv:
             # Strict Goal-Gated Bonus Rule: 0.0 immediate per-touch dribbling reward in gameplay.
             drib_goal_bonus = jnp.where(goal_skip_drib, 0.50, jnp.where(goal_adj_drib, 0.35, 0.0))
             pb_goal_bonus = jnp.where(goal_pass53 | goal_bank, 0.40, 0.0)
-            r_skill_goal = jnp.where(home_goal, drib_goal_bonus + pb_goal_bonus, 0.0)
+            r_skill_goal = jnp.where(home_goal, drib_goal_bonus + pb_goal_bonus, 0.0) + r_tactical_finish
             reward = (
                 r_progress
                 + r_track
                 + r_shot
                 + r_save
+                + r_soft_trap
+                + r_carry
                 + r_goal_h
                 + r_skill_goal
                 + r_goal_a
@@ -1492,6 +1703,8 @@ class MJXFoosballEnv:
                 + r_t1
                 + r_t2
                 + r_skip_b
+                + r_soft_trap
+                + r_carry
                 + r_drill_goal
                 + r_goal_a
                 + r_reg
@@ -1506,7 +1719,7 @@ class MJXFoosballEnv:
             first_fwd_bank = is_new_sw & (vx > 0.45) & (state.ep_bank_shaped == 0)
             ep_bank_shaped_next = state.ep_bank_shaped + jnp.int32(first_fwd_bank)
             r_bank_shape = jnp.where(first_fwd_bank, scale * 0.10, 0.0)
-            reward = (r_bank_goal + r_bank_shape + r_goal_a + r_reg).astype(jnp.float32)
+            reward = (r_bank_goal + r_bank_shape + r_soft_trap + r_carry + r_goal_a + r_reg).astype(jnp.float32)
         elif self.task_mode == "drill_pass":
             # Clean 5->3 pass + kinetic energy damping (|v_ball| < 0.35 m/s) on 3-bar reception + finish
             r_p53 = jnp.where(pass_5_to_3 & (state.ep_pass_5_to_3 == 0), 0.60, 0.0)
@@ -1517,7 +1730,7 @@ class MJXFoosballEnv:
             )
             had_pass = (state.ep_pass_5_to_3 + jnp.int32(pass_5_to_3)) > 0
             r_pass_goal = jnp.where(home_goal, jnp.where(had_pass, 1.50, 0.20), 0.0)
-            reward = (0.20 * r_progress + r_p53 + r_c53 + r_pass_goal + r_goal_a + r_reg).astype(jnp.float32)
+            reward = (0.20 * r_progress + r_p53 + r_c53 + r_soft_trap + r_carry + r_pass_goal + r_goal_a + r_reg).astype(jnp.float32)
         else:
             # game_baseline: pure game rewards without skill bonuses (matching game_skilled non-skill terms)
             reward = (
@@ -1528,6 +1741,8 @@ class MJXFoosballEnv:
                 + r_shot
                 + r_save
                 + r_pass
+                + r_soft_trap
+                + r_carry
                 + r_goal_h
                 + r_goal_a
                 + r_reg
@@ -1565,10 +1780,16 @@ class MJXFoosballEnv:
         ep_goal_multi_bank = state.ep_goal_multi_bank + jnp.int32(goal_multi_bank)
         ep_skill_assisted_goal = state.ep_skill_assisted_goal + jnp.int32(goal_skill_any)
         ep_home_possession_steps = state.ep_home_possession_steps + jnp.int32(new_last_team == 1)
+        ep_trap_count = state.ep_trap_count + jnp.int32(is_post_contact_trap)
+        ep_home_touch_events = state.ep_home_touch_events + jnp.int32(h_touch)
+        new_poss_seg = (new_last_team == 1) & (state.last_team_touch != 1)
+        ep_possession_segments = state.ep_possession_segments + jnp.int32(new_poss_seg)
 
         obs_raw_next = self.get_obs(data_next, k_obs, active_pair=eff_pair, pair_cooldown=next_cooldown)
         new_obs_buf = jnp.concatenate([obs_raw_next[None, :], state.obs_delay_buf[:3]], axis=0)
-        obs_running = new_obs_buf[state.obs_delay_steps]
+        obs_running = self._pack_latency_obs(
+            new_obs_buf, state.obs_delay_steps, new_act_buf, slide_filtered, spin_filtered
+        )
 
         running_state = MJXEnvState(
             data=data_next,
@@ -1617,6 +1838,7 @@ class MJXFoosballEnv:
             ep_dead_reserves_gap=ep_dead_reserves_gap,
             ep_dead_reserves_home=ep_dead_reserves_home,
             ep_dead_reserves_away=ep_dead_reserves_away,
+            ep_home_dead_ball_resets=ep_home_dead_ball_resets,
             obs_delay_buf=new_obs_buf,
             act_delay_buf=new_act_buf,
             obs_delay_steps=state.obs_delay_steps,
@@ -1652,6 +1874,17 @@ class MJXFoosballEnv:
             ep_goal_multi_bank=ep_goal_multi_bank,
             ep_skill_assisted_goal=ep_skill_assisted_goal,
             ep_home_possession_steps=ep_home_possession_steps,
+            prev_home_vel=home_vel_8d,
+            prev_slide_cmd=slide_filtered,
+            prev_spin_cmd=spin_filtered,
+            possession_trapped=next_possession_trapped,
+            ep_trap_count=ep_trap_count,
+            ep_home_touch_events=ep_home_touch_events,
+            ep_possession_segments=ep_possession_segments,
+            prev_ball_y=ball_p[1],
+            carry_3bar_dist=carry_3bar_dist,
+            last_3bar_carry_step=last_3bar_carry_step,
+            last_pass_53_catch_step=last_pass_53_catch_step,
         )
 
         # Auto-reset branch for terminated/truncated environments
@@ -1683,6 +1916,7 @@ class MJXFoosballEnv:
             "ep_dead_reserves_gap": ep_dead_reserves_gap.astype(jnp.float32),
             "ep_dead_reserves_home": ep_dead_reserves_home.astype(jnp.float32),
             "ep_dead_reserves_away": ep_dead_reserves_away.astype(jnp.float32),
+            "home_dead_ball_resets": ep_home_dead_ball_resets.astype(jnp.float32),
             "dribble_adj": (ep_dribble_adj > 0).astype(jnp.float32),
             "dribble_skip": (ep_dribble_skip > 0).astype(jnp.float32),
             "dribble_3bar_12": (ep_dribble_3bar_12 > 0).astype(jnp.float32),
@@ -1699,6 +1933,11 @@ class MJXFoosballEnv:
             "goal_bank": (ep_goal_bank > 0).astype(jnp.float32),
             "goal_multi_bank": (ep_goal_multi_bank > 0).astype(jnp.float32),
             "skill_assisted_goal": (ep_skill_assisted_goal > 0).astype(jnp.float32),
-            "home_possession_s": ep_home_possession_steps.astype(jnp.float32) * 0.01,
+            "tactical_finish_goal": tactical_finish_goal.astype(jnp.float32),
+            "home_possession_s": ep_home_possession_steps.astype(jnp.float32) * dt_ctrl,
+            "trap_rate": ep_trap_count.astype(jnp.float32) / jnp.maximum(ep_home_touch_events.astype(jnp.float32), jnp.float32(1.0)),
+            "mean_possession_duration": (ep_home_possession_steps.astype(jnp.float32) * dt_ctrl)
+            / jnp.maximum(ep_possession_segments.astype(jnp.float32), jnp.float32(1.0)),
+            "step_delta_a_l2": delta_a_l2,
         }
         return next_state, next_obs, reward, done, metrics

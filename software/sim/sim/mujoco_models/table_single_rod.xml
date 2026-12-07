@@ -17,7 +17,7 @@
       <joint type="slide" axis="0 1 0" damping="1.5" armature="0.18" limited="true"/>
     </default>
     <default class="spin">
-      <joint type="hinge" axis="0 1 0" damping="0.04" armature="0.000974" limited="false"/>
+      <joint type="hinge" axis="0 1 0" damping="0.04" armature="0.000974" frictionloss="0.03" limited="true" range="-1.6 1.6"/>
     </default>
     <geom friction="0.5 0.001 0.001" solref="-100000 -255.33" solimp="0.9 0.95 0.001" condim="3"/>
     <default class="wall">
@@ -30,10 +30,10 @@
       <geom type="capsule" size="0.012" rgba="0.85 0.2 0.15 1" friction="0.6 0.0012 0.001" contype="1" conaffinity="1" mass="0.032" solref="-100000 -155.799" solimp="0.9 0.95 0.001" condim="3"/>
     </default>
     <default class="foot">
-      <geom type="box" size="0.009 0.011 0.011" rgba="0.15 0.35 0.85 1" friction="0.6 0.0012 0.001" contype="1" conaffinity="1" mass="0.008" solref="-100000 -155.799" solimp="0.9 0.95 0.001" condim="3"/>
+      <geom type="box" size="0.009 0.011 0.011" rgba="0.15 0.35 0.85 1" friction="0.6 0.015 0.002" contype="1" conaffinity="1" mass="0.008" solref="-100000 -155.799" solimp="0.9 0.95 0.001" condim="3"/>
     </default>
     <default class="foot_away">
-      <geom type="box" size="0.009 0.011 0.011" rgba="0.85 0.2 0.15 1" friction="0.6 0.0012 0.001" contype="1" conaffinity="1" mass="0.008" solref="-100000 -155.799" solimp="0.9 0.95 0.001" condim="3"/>
+      <geom type="box" size="0.009 0.011 0.011" rgba="0.85 0.2 0.15 1" friction="0.6 0.015 0.002" contype="1" conaffinity="1" mass="0.008" solref="-100000 -155.799" solimp="0.9 0.95 0.001" condim="3"/>
     </default>
     <default class="rod">
       <geom type="cylinder" size="0.008" rgba="0.75 0.75 0.78 1" friction="0.18 0.0005 0.0005" solref="-100000 -85.9199" solimp="0.9 0.95 0.001" condim="3" contype="2" conaffinity="0" mass="2"/>
@@ -97,7 +97,7 @@
 
     <body name="ball" pos="0 0 0.018">
       <freejoint name="ball_free"/>
-      <geom name="ball_geom" type="sphere" size="0.018" mass="0.025" material="ball_mat" contype="1" conaffinity="3" friction="0.35 0.0008 0.001" solref="-100000 -10.3248" solimp="0.9 0.95 0.001" condim="6"/>
+      <geom name="ball_geom" type="sphere" size="0.018" mass="0.025" material="ball_mat" contype="1" conaffinity="3" friction="0.35 0.0008 0.001" solref="-100000 -177.086" solimp="0.9 0.95 0.001" condim="6"/>
       <site name="ball_site" pos="0 0 0" size="0.005" rgba="1 0 1 0.5"/>
     </body>
   </worldbody>

@@ -18,6 +18,8 @@ reachable_stall_fault_penalty: 0.35
 v_slide_max: 1.5
 w_spin_max: 40.0
 max_active_rods: 2
+spin_cmd_ema_alpha: 0.45
+spin_cmd_max_slew: 0.35
 mjx_iterations: 4
 mjx_ls_iterations: 4
 
@@ -51,6 +53,13 @@ no_contact_spin_penalty: 0.0008
 no_contact_spin_dist: 0.12
 move_slide_penalty: 0.00015
 move_spin_penalty: 0.000008
+soft_trap_reward: 0.06
+trap_max_speed: 0.35
+trap_max_rel_speed: 0.50
+carry_reward: 0.15
+action_rate_penalty: 0.002
+spin_zero_cross_penalty: 0.001
+idle_rod_penalty: 0.0005
 upright_rod_penalty: 0.020
 upright_rod_angle_deg: 65.0
 upright_rod_anneal_end: 1.50

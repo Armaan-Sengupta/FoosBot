@@ -127,10 +127,12 @@ def _rollout_worker(args: tuple[str, str, int, int, int]) -> dict[str, Any]:
     reset_mode = task_mode if is_drill else "random"
     max_steps = 500 if task_mode == "drill_dribble" else (600 if is_drill else 3000)
 
+    use_latency_obs = int(adp.obs_mean.shape[0]) == 96
     base_env = FoosballEnv(
         task="B",
         task_mode=task_mode,
         obs_mode="full",
+        latency_obs=use_latency_obs,
         reset_mode=reset_mode,
         away_policy="zero",
         domain_rand=False,
@@ -141,6 +143,7 @@ def _rollout_worker(args: tuple[str, str, int, int, int]) -> dict[str, Any]:
         oob_fault_loss=True,
         max_active_rods=2,
         latency_steps=latency_steps,
+        slide_cmd_ema_alpha=0.65 if use_latency_obs else 1.0,
     )
     env = wrap_action_mode(base_env, mode=adp.action_mode)
     c_hard = ClassicalFoosballPolicy(team="away", difficulty="hard", obs_spin_encoding="sincos")

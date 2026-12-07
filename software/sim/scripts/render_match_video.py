@@ -55,9 +55,11 @@ class EpisodeSummary:
 
 def _make_env(max_active_rods: int = 0, home_adapter: NumpyMLPPolicyAdapter | None = None) -> Any:
     is_vp = home_adapter is not None and str(getattr(home_adapter, "action_mode", "vel")).strip().lower() == "vel_pair"
+    use_latency_obs = home_adapter is not None and int(getattr(home_adapter, "obs_mean", np.zeros(50)).shape[0]) == 96
     base = FoosballEnv(
         task="B",
         obs_mode="full",
+        latency_obs=use_latency_obs,
         reset_mode="random",
         away_policy="scripted",
         max_episode_steps=4000,
@@ -65,6 +67,7 @@ def _make_env(max_active_rods: int = 0, home_adapter: NumpyMLPPolicyAdapter | No
         dead_ball_reachable_steps=200,
         oob_fault_loss=True,
         max_active_rods=0 if is_vp else max_active_rods,
+        slide_cmd_ema_alpha=0.65 if use_latency_obs else 1.0,
     )
     if is_vp:
         assert home_adapter is not None

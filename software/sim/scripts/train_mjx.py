@@ -37,11 +37,13 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--opponent", type=str, default=None, help="Override opponent")
     parser.add_argument("--curriculum", type=str, default=None, help="JSON list of [frac, opp] pairs")
     parser.add_argument("--domain-rand", action="store_true", help="Enable domain randomization")
-    parser.add_argument("--init-from", type=str, default=None, help="Warm-start weights/obs stats from .npz")
+    parser.add_argument("--init-from", "--init-checkpoint", dest="init_from", type=str, default=None, help="Warm-start weights/obs stats from .npz")
     parser.add_argument("--resume", action="store_true", help="Resume from latest_policy.npz + latest_resume.pkl")
     parser.add_argument("--seed", type=int, default=None, help="Override seed")
     parser.add_argument("--eval-every", type=int, default=None, help="Override eval_every_steps")
     parser.add_argument("--critic-warmup-updates", type=int, default=None)
+    parser.add_argument("--critic-warmup-steps", type=int, default=None)
+    parser.add_argument("--reset-critic", action="store_true")
     parser.add_argument("--anneal-start", type=float, default=None)
     parser.add_argument("--reset-log-std", action="store_true")
     parser.add_argument("--log-std-init", type=float, default=None)
@@ -74,10 +76,20 @@ def main() -> None:
         raw["domain_rand"] = True
     if args.seed is not None:
         raw["seed"] = int(args.seed)
+    if raw.get("home_goal_reward") is not None:
+        raw["goal_home"] = float(raw["home_goal_reward"])
+    if raw.get("latency_steps") is not None:
+        lat = int(raw["latency_steps"])
+        raw.setdefault("fixed_latency_steps", lat)
+        raw.setdefault("eval_latency_steps", lat)
     if args.eval_every is not None:
         raw["eval_every_steps"] = int(args.eval_every)
     if args.critic_warmup_updates is not None:
         raw["critic_warmup_updates"] = int(args.critic_warmup_updates)
+    if args.critic_warmup_steps is not None:
+        raw["critic_warmup_steps"] = int(args.critic_warmup_steps)
+    if args.reset_critic:
+        raw["reset_critic"] = True
     if args.anneal_start is not None:
         raw["anneal_start"] = float(args.anneal_start)
     if args.reset_log_std:
@@ -105,7 +117,7 @@ def main() -> None:
         ppo_cfg,
         output_dir=Path(args.output),
         resume=args.resume,
-        init_from=args.init_from,
+        init_from=args.init_from or raw.get("init_checkpoint") or None,
     )
     print(f"MJX training finished. Best checkpoint: {best_path.resolve()}", flush=True)
 
