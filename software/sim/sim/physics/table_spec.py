@@ -188,7 +188,7 @@ class PhysicsConfig:
 
     # Calibrated direct solref (-stiffness, -damping)
     contact_stiffness: float = 1.0e5  # tau = 1/sqrt(k) = 3.16 ms = 6.3*dt (CPU/MJX stable)
-    ball_restitution: float = 0.95
+    ball_restitution: float = 0.8
     floor_restitution: float = 0.25
     ramp_restitution: float = 0.25
     wall_restitution: float = 0.65
