@@ -11,6 +11,7 @@ import numpy as np
 
 from sim.classical.predictor import predict_ball_intercept
 from sim.classical.primitives import (
+    BALL_Z_LIFT_MAX,
     _hold_spin,
     block_goal,
     lift_out_of_way,
@@ -276,7 +277,7 @@ class ClassicalFoosballPolicy:
         fwd_x, fwd_figs, fwd_lim = self._canonical_rod_geom("my", "fwd")
 
         def _should_lift(rod_x: float, speed_thresh: float) -> bool:
-            if not prof.use_rod_lift or bz > 0.045:
+            if not prof.use_rod_lift or bz > BALL_Z_LIFT_MAX:
                 return False
             if bx >= rod_x - 0.06 or bvx <= speed_thresh:
                 return False
