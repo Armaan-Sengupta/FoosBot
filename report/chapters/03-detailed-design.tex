@@ -461,7 +461,75 @@ The table is modelled in MuJoCo~\cite{todorov2012mujoco} with a Gymnasium interf
 The classical controller forward-integrates the ball state (x, y, vₓ, \ensuremath{v_{\mathrm{y}}}) with wall reflections and rolling deceleration to predict when and where the ball reaches each rod, then commands primitives: defend, block lane, pass, clear, or timed kick. Easy, medium and hard presets give adjustable difficulty; those are the only three classical levels in the controller code (\texttt{software/sim/sim/classical/\allowbreak controller.py}). A separate Scripted policy exists for demos and evaluation and is not a fourth classical difficulty. It serves as the benchmark opponent, the imitation teacher, a sparring partner during self-play, and the low-level executor for macro-skill policies. An audit found that the hard controller committed 4–11 out-of-bounds faults per 20 games; removing upswing uppercuts, tightening the kick window and adding an airborne guard cut this to zero.
 
 \subsection{Reinforcement-learning agent}\label{sec:reinforcement-learning-agent}
-The agent is trained with PPO~\cite{schulman2017ppo} using Stable-Baselines3~\cite{raffin2021sb3} and a GPU implementation. Velocity control was unlocked by behavioural cloning plus two rounds of DAgger~\cite{ross2011dagger} on more than 1 million classical-controller transitions ([512, 512, 256] SiLU MLP), followed by a critic warm-up and mixed self-play (60–65\% opponent pool, 35–40\% classical opponents). Reward shaping penalises last-touch out-of-bounds as a full loss and airborne balls. With unconstrained actuators the round-5 agent won 19-1-0 (95\%) against the hard classical controller and 88.8\% over 80 games.
+The RL agent is formulated as a continuous-control Markov Decision Process (MDP) operating at 100~Hz (0.5~ms MuJoCo physics step with \texttt{frame\_skip} $= 20$) and trained with Proximal Policy Optimization (PPO)~\cite{schulman2017ppo} using Stable-Baselines3~\cite{raffin2021sb3} and an MJX GPU implementation.
+
+\paragraph{MDP observation and action spaces.}
+In full-table mode, the policy receives a 42-dimensional state vector comprising the ball position and linear velocity (6~dims), the state of all four home rods and four away rods (32~dims: slide position, wrapped spin angle $\theta \in [-\pi, \pi]$, slide velocity, and spin velocity per rod), and the planar ball-to-goal vectors for both goals (4~dims). An optional $\sin/\cos$ spin encoding expands each rod tuple from 4 to 5~dims (50-D total) to avoid angle wraparound discontinuities. The policy outputs an 8-dimensional continuous velocity command $\mathbf{u} \in [-1, 1]^8$ (interleaved slide and spin for the goalkeeper, defence, midfield, and forward rods), which is clipped to $[-1, 1]$ and scaled by $\pm v_{\text{slide,max}}$ and $\pm \omega_{\text{spin,max}}$ (table-spec nominal $\pm 1.5\text{ m/s}$ and $\pm 40\text{ rad/s}$; v1 baseline $\pm 0.8\text{ m/s}$ and $\pm 25\text{ rad/s}$). As shown in Section~\ref{sec:control-strategy-alternatives} (Fig.~\ref{fig:rl_tracks}), from-scratch RL over 20-game evaluations failed under position-PD (0-13-7), raw 100~Hz velocity (0-12-8), hybrid slide-plus-trigger (1-10-9), and 10~Hz macro-skills (3-3-14) because random exploration rarely discovers a synchronized intercept-and-kick sequence. Once imitation warm-starting solved that exploration bottleneck, continuous 100~Hz velocity control outperformed all alternatives and position-PD and hybrid action spaces were dropped. Table~\ref{tab:mdp-io} summarizes the MDP interface.
+
+\begin{table}[htbp]
+\centering
+\caption{MDP observation and action space specification (100~Hz control)}
+\label{tab:mdp-io}
+\small
+\begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash}p{2.9cm}>{\centering\arraybackslash}p{0.8cm}>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X@{}}
+\toprule
+\textbf{Signal Group} & \textbf{Dim} & \textbf{Representation / Scaling} & \textbf{Source (Sim / Real)} \\
+\midrule
+Ball state & 6 & $(x, y, z, v_x, v_y, v_z)$ in table frame (m, m/s) & MuJoCo state / overhead camera + estimator \\
+Home rods (4) & 16 & $(s, \theta, \dot{s}, \dot{\theta})$ per rod; $\theta \in [-\pi,\pi]$ (or $\sin\theta,\cos\theta$: 20-D) & MuJoCo joints / Cypher MAX + IR + ODrive \\
+Away rods (4) & 16 & $(s, \theta, \dot{s}, \dot{\theta})$ per human rod & MuJoCo joints / Cypher MAX + IR sensors \\
+Goal vectors & 4 & $(x_{\text{goal}}-x_{\text{ball}},\, y_{\text{goal}}-y_{\text{ball}})$ for home and away (m) & Derived from ball $xy$ and fixed goal geometry \\
+\midrule
+Action $\mathbf{u}$ & 8 & Normalized $[-1,1]^8$ scaled to $\pm v_{\text{slide,max}}, \pm \omega_{\text{spin,max}}$ & Sent to MuJoCo actuators / ODrive S1 velocity loops \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\paragraph{Training pipeline and architecture.}
+Figure~\ref{fig:rl-pipeline} shows the end-to-end training and deployment pipeline. Training proceeds in four stages, each addressing a specific failure mode of direct RL:
+\begin{enumerate}
+  \item \textbf{Behavioural cloning + 2$\times$ DAgger:} A $[512, 512, 256]$ SiLU MLP actor is pre-trained via behavioural cloning and two rounds of DAgger~\cite{ross2011dagger} on more than 1~million transitions from the hard classical controller, overcoming the sparse-reward exploration bottleneck for intercept-and-kick timing.
+  \item \textbf{Critic warm-up:} The value network is fitted to the BC actor's discounted returns before policy gradients are enabled, preventing noisy initial advantage estimates from destabilizing the pre-trained actor.
+  \item \textbf{MJX PPO + mixed self-play:} The policy is fine-tuned with PPO on UW ECE's Nebula server (2 $\times$ RTX A4500 Ada, 1,024–2,048 parallel MJX environments at 7,100–7,900 steps/s) against a mixed opponent distribution (60–65\% historical self-play pool, 35–40\% classical opponents) to prevent catastrophic forgetting while surpassing the classical teacher.
+  \item \textbf{Hardware-constrained retraining:} The policy is retrained under realistic motor limits, ITSF-like friction, and the two-rod actuation limit (Section~\ref{sec:hardware-realistic-retraining}) before 100~Hz runtime export.
+\end{enumerate}
+Key PPO hyperparameters include learning rate $1\times 10^{-4}$, $\gamma = 0.99$, GAE $\lambda = 0.95$, \texttt{clip\_range} $= 0.2$, \texttt{target\_kl} $= 0.01$, and zero entropy bonus (\texttt{entropy} $= 0.00$), as earlier long runs showed entropy regularization drowned out the sparse goal signal. The full hyperparameter specification is listed in Appendix~\ref{app:detailed-calculations} (Table~\ref{tab:ppo-hyperparameters}). With unconstrained actuators, the round-5 agent achieved 19-1-0 (95\% win rate) against the hard classical controller and 88.8\% over 80 games (Fig.~\ref{fig:rlwin}).
+
+\begin{figure}[htbp]
+\centering
+\resizebox{\linewidth}{!}{%
+\setlength{\fboxsep}{5pt}%
+\begin{tabular}{@{}ccccccccccc@{}}
+\fcolorbox{black}{black!5}{\parbox{2.3cm}{\centering\scriptsize\textbf{Classical Teacher}\\$>1$M transitions}} & $\rightarrow$ &
+\fcolorbox{black}{black!5}{\parbox{2.1cm}{\centering\scriptsize\textbf{BC + 2$\times$ DAgger}\\Unlock velocity}} & $\rightarrow$ &
+\fcolorbox{black}{black!5}{\parbox{2.0cm}{\centering\scriptsize\textbf{Critic Warm-Up}\\Align value net}} & $\rightarrow$ &
+\fcolorbox{black}{black!5}{\parbox{2.4cm}{\centering\scriptsize\textbf{MJX PPO + Pool}\\60--65\% self-play}} & $\rightarrow$ &
+\fcolorbox{black}{black!5}{\parbox{2.4cm}{\centering\scriptsize\textbf{Constrained Retrain}\\180M steps, 2-rod}} & $\rightarrow$ &
+\fcolorbox{black}{black!5}{\parbox{2.3cm}{\centering\scriptsize\textbf{100 Hz Runtime}\\2-rod mask + S1}}
+\end{tabular}%
+}
+\caption{End-to-end RL training and deployment pipeline.}
+\label{fig:rl-pipeline}
+\end{figure}
+
+\paragraph{Reward design and rule-compliance shaping.}
+The environment uses a three-tier event-driven reward engine (\texttt{AnnealedRewardEngine} in \texttt{software/sim/sim/rewards/v2.py}), summarized in Table~\ref{tab:reward-structure}. Terminal goal outcomes remain unannealed so scoring and conceding always dominate the objective. Dense kinematic and tactical shaping terms guide early exploration and are linearly annealed from scale $1.0$ down to $0.05$ over training so they do not distort optimal goal-scoring play. Anti-hack penalties remain unannealed, and last-touch out-of-bounds (OOB) faults are penalized as a full loss ($-1.0$) to enforce ITSF-compliant shot height.
+
+\begin{table}[htbp]
+\centering
+\caption{Three-tier RL reward structure (\texttt{AnnealedRewardEngine})}
+\label{tab:reward-structure}
+\small
+\begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash}p{2.4cm}>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}p{2.6cm}>{\raggedright\arraybackslash}X@{}}
+\toprule
+\textbf{Tier} & \textbf{Components (Default Weights)} & \textbf{Annealing / Schedule} & \textbf{Design Intent} \\
+\midrule
+Terminal outcomes & \texttt{goal\_home} ($+1.0$), \texttt{goal\_away} ($-1.0$), last-touch OOB fault ($\pm 1.0$) & Unannealed ($1.0\times$) & Preserve true win/loss objective and penalize airborne/OOB faults \\
+Dense shaping & \texttt{ball\_progress} ($0.02$), \texttt{ball\_track} ($0.08$), \texttt{touch} ($0.02$), \texttt{touch\_forward} ($0.05$), \texttt{shot\_on\_target} ($0.08$), \texttt{save\_block} ($0.15$), \texttt{pass\_completed} ($0.05$) & Linearly annealed $1.0 \rightarrow 0.05$ & Accelerate intercept, pass, and shot learning without biasing late-stage play \\
+Regularization / anti-hack & \texttt{alive} ($-0.0001$/step), \texttt{spin\_spam} ($-0.002$), \texttt{stall} ($-0.005$), \texttt{own\_goal} ($-0.30$), \texttt{timeout} ($-0.50$) & Unannealed ($1.0\times$) & Suppress idle stalling, continuous spin-spam, and own-goals \\
+\bottomrule
+\end{tabularx}
+\end{table}
 
 \begin{figure}[htbp]
 \centering
@@ -470,8 +538,32 @@ The agent is trained with PPO~\cite{schulman2017ppo} using Stable-Baselines3~\ci
 \label{fig:rlwin}
 \end{figure}
 
-\subsection{Hardware-realistic retraining}\label{sec:hardware-realistic-retraining}
-The 95\% agent was then tested zero-shot as realistic limits were added: conservative motor limits (slide ±45 N, spin ±1.5 N·m, down from ±120 N and ±10 N·m), higher ITSF-like friction, and a two-rod limit. Its win rate fell from 95\% to 85\%, 50\% and 20\% respectively. Retraining for 180 million steps under all constraints recovered a 40\% win rate (8-6-6, goals 8-6, zero own out-of-bounds) and cut rod slide travel by 17\%.
+\subsection{Evaluation protocol and hardware-realistic retraining}\label{sec:hardware-realistic-retraining}
+
+\paragraph{Evaluation protocol.}
+All reported win rates are evaluated in \texttt{FoosballEnv} (\texttt{task="B"}, \texttt{constraint="none"}, \texttt{reset\_mode="random"}) against the audited \texttt{classical\_hard} controller (Section~\ref{sec:classical-controller}). Each match runs up to 3,000 control steps (30~s at 100~Hz) with a 1.5~s (150-step) dead-ball serve reserve and randomized central-box ball spawns across fixed evaluation seeds: 20-game sets for round checkpoints and constraint ablations, and 80-game validation for the round-5 unconstrained policy.
+
+\paragraph{Zero-shot degradation and constrained retraining.}
+The 95\% (19-1-0) unconstrained agent relied on $\pm 120$~N slide forces, $\pm 10$~N$\cdot$m spin torques, simultaneous actuation of all four home rods, and lower initial friction. When hardware constraints were introduced zero-shot, its win rate fell from 95\% to 85\% under reduced motor limits ($\pm 45$~N, $\pm 1.5$~N$\cdot$m), 50\% with ITSF-like friction, and 20\% when the two-rod-at-a-time limit was added (Fig.~\ref{fig:rlpre}). The sharp drop under the two-rod limit occurs because unconstrained policies frequently command small positioning adjustments on three or four rods simultaneously; masking all but two rods breaks off-ball defensive positioning and multi-rod passing timing.
+
+Retraining from that checkpoint for 180~million steps under all constraints simultaneously recovered a 40\% win rate (8-6-6 W-D-L, 8--6 goal differential, zero own OOB faults) and reduced total rod slide travel by 17\% (Fig.~\ref{fig:rlstr}, Table~\ref{tab:constrained-retraining-results}). Rather than relying on high-jerk full-table repositioning, the retrained policy learned to economize linear travel and prioritize at most two rods per step.
+
+\begin{table}[htbp]
+\centering
+\caption{RL performance against \texttt{classical\_hard} before and after constrained retraining (20-game evaluations unless noted)}
+\label{tab:constrained-retraining-results}
+\small
+\begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash}X>{\centering\arraybackslash}p{2.5cm}>{\centering\arraybackslash}p{1.6cm}>{\centering\arraybackslash}p{1.8cm}>{\raggedright\arraybackslash}p{2.7cm}@{}}
+\toprule
+\textbf{Policy / Condition} & \textbf{Record (Win \%)} & \textbf{Goals (F--A)} & \textbf{Own OOB} & \textbf{Slide Travel} \\
+\midrule
+Unconstrained Round 5 & 19-1-0 (95\%)$^\dagger$ & -- & 0 & Baseline \\
+Zero-shot (limits + friction + 2-rod) & 20\% win rate & -- & -- & -- \\
+Retrained 180M (all constraints) & 8-6-6 (40\%) & 8--6 & 0 & $-17\%$ vs.\ baseline \\
+\bottomrule
+\end{tabularx}
+\par\vspace{2pt}\footnotesize $^\dagger$Also evaluated over 80 games at 88.8\% win rate.
+\end{table}
 
 \begin{figure}[htbp]
 \centering
@@ -485,7 +577,62 @@ The 95\% agent was then tested zero-shot as realistic limits were added: conserv
 \caption{Win rate after retraining under hardware constraints.}
 \label{fig:rlstr}
 \end{figure}
-\actionreq{Spec inconsistency: the simulation caps slide force at ±45 N and spin torque at ±1.5 N·m, while the hardware analysis needs 81 N (and allows up to the 92 N belt cap) and the M8325s gives 3.32 N·m. The sim slide inertia (0.18 kg) and spin inertia (6×10⁻⁴ kg·m²) also differ from the 3 kg and 1.225×10⁻³ kg·m² used in Sections~\ref{sec:linear-axis-analysis}–\ref{sec:rotation-axis-analysis}. Align the simulation limits with the hardware numbers or explain the deliberate conservatism.}
+
+\paragraph{Sim-to-real parameter mismatch and alignment plan.}
+A parameter audit (Table~\ref{tab:sim-to-real-alignment}) shows that the constrained RL profile is not uniformly conservative: while its actuator limits ($\pm 45$~N, $\pm 1.5$~N$\cdot$m) are conservative relative to the final hardware design (81~N required / 92~N belt cap; 3.32~N$\cdot$m M8325s), its pre-CAD moving mass ($0.18$~kg) and rotational inertia ($6\times 10^{-4}$~kg$\cdot$m$^2$) are optimistic compared to the 3~kg carriage-plus-rod assembly and $1.225\times 10^{-3}$~kg$\cdot$m$^2$ rod inertia in Sections~\ref{sec:linear-axis-analysis}--\ref{sec:rotation-axis-analysis}. Consequently, the constrained simulation's derived peak linear acceleration is $a_{\max} = F/m = 45 / 0.18 = 250\text{ m/s}^2$, roughly $9.3\times$ higher than the hardware target of $27\text{ m/s}^2$ ($81\text{ N} / 3\text{ kg}$).
+
+\begin{table}[htbp]
+\centering
+\caption{Sim-to-real parameter alignment and actuator bandwidth gap}
+\label{tab:sim-to-real-alignment}
+\small
+\begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash}p{2.6cm}>{\centering\arraybackslash}p{2.0cm}>{\centering\arraybackslash}p{2.0cm}>{\centering\arraybackslash}p{2.2cm}>{\raggedright\arraybackslash}X@{}}
+\toprule
+\textbf{Parameter} & \textbf{Unconstrained Sim} & \textbf{Constrained Sim} & \textbf{Final Hardware} & \textbf{Implication} \\
+\midrule
+Peak slide force & $\pm 120$~N & $\pm 45$~N & 81~N req.\ (92~N cap) & Sim force is conservative ($\approx 0.5\times$ belt cap) \\
+Peak spin torque & $\pm 10$~N$\cdot$m & $\pm 1.5$~N$\cdot$m & 3.32~N$\cdot$m cont. & Sim torque is conservative ($0.45\times$ M8325s) \\
+Carriage + rod mass & 2.0~kg (bar) & 0.18~kg & $\approx 3.0$~kg & Pre-CAD mass is $16.7\times$ too light \\
+Rotational inertia & $6\times 10^{-4}$~kg$\cdot$m$^2$ & $6\times 10^{-4}$~kg$\cdot$m$^2$ & $1.225\times 10^{-3}$~kg$\cdot$m$^2$ & Hardware spin inertia is $2.0\times$ higher \\
+Peak linear accel.\ ($F/m$) & 60~m/s$^2$ & 250~m/s$^2$ & 27~m/s$^2$ & Constrained sim is $\approx 9.3\times$ faster than hardware \\
+Floor / wall COR & 0.684 / 0.683 & 0.339 / 0.655 & Pending drop test & Calibrated v2.1 cut draws from 60\% to 25\% \\
+Active rod limit & 4 rods & 2 rods & 2 rods & Forces rod prioritization per 100~Hz step \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Before physical deployment, the MuJoCo model must be updated to the measured rod mass, carriage friction, motor $K_{\mathrm{t}}$, and ball COR, and retrained with domain randomization over actuator lag (0--30~ms), friction, restitution, and camera/encoder noise (\texttt{DomainRandomizationRanges} in \texttt{software/sim/sim/real\_interface/\allowbreak\_\_init\_\_.py}; planned ranges in Appendix~\ref{app:detailed-calculations}, Table~\ref{tab:domain-rand-ranges}).
+
+\actionreq{Measure carriage mass, rod inertia, linear friction, motor $K_{\mathrm{t}}$, and ball COR on the hardware, update the MuJoCo model to match Table~\ref{tab:sim-to-real-alignment}, and retrain with domain randomization before full-table RL transfer.}
+
+\subsection{Runtime deployment, constraint enforcement, and verification}\label{sec:rl-runtime-deployment}
+
+\paragraph{100~Hz inference loop and latency contract.}
+At runtime, the exported policy executes on the host PC at 100~Hz (10~ms control period) using the state-estimator and actuator abstractions in \texttt{software/sim/sim/real\_interface/\allowbreak\_\_init\_\_.py} (Fig.~\ref{fig:rl-io-wrapper}). The \texttt{LatencyBudget} contract bounds observation staleness to \texttt{max\_obs\_age\_ms} $= 20.0$~ms and policy action generation to \texttt{action\_deadline\_ms} $= 8.0$~ms, with a \texttt{hold\_last} fallback if a camera frame is dropped. Forward-pass latency of the exported $[512, 512, 256]$ MLP on the target host PC is not yet measured and will be verified during single-rod HIL commissioning (Table~\ref{tab:estimated-response-time-budget}).
+
+\begin{figure}[htbp]
+\centering
+\resizebox{\linewidth}{!}{%
+\setlength{\fboxsep}{5pt}%
+\begin{tabular}{@{}ccccccccc@{}}
+\fcolorbox{black}{black!5}{\parbox{2.3cm}{\centering\scriptsize\textbf{42-D Obs}\\Ball + 8 rods + goals}} & $\rightarrow$ &
+\fcolorbox{black}{black!5}{\parbox{2.4cm}{\centering\scriptsize\textbf{Policy MLP}\\$[512, 512, 256]$ SiLU}} & $\rightarrow$ &
+\fcolorbox{black}{black!5}{\parbox{2.2cm}{\centering\scriptsize\textbf{8-D Action}\\$\mathbf{u}\in[-1,1]^8$}} & $\rightarrow$ &
+\fcolorbox{black}{black!5}{\parbox{2.5cm}{\centering\scriptsize\textbf{2-Rod Hard Mask}\\Top-2 by $\|\mathbf{u}_i\|_2$}} & $\rightarrow$ &
+\fcolorbox{black}{black!5}{\parbox{2.4cm}{\centering\scriptsize\textbf{ODrive S1}\\Scale $\pm v_{\max}, \pm\omega_{\max}$}}
+\end{tabular}%
+}
+\caption{100~Hz runtime policy I/O, two-rod hard masking, and motor-command dispatch.}
+\label{fig:rl-io-wrapper}
+\end{figure}
+
+\paragraph{Hard two-rod limit enforcement.}
+In both simulation (\texttt{FoosballEnv.\_apply\_max\_active\_rods}) and the hardware safety layer, the two-rod power limit is enforced \emph{hard} at every 100~Hz step rather than as a soft reward penalty. Each home rod $i \in \{0,1,2,3\}$ is scored by its Euclidean normalized command norm $\sqrt{u_{\text{slide},i}^2 + u_{\text{spin},i}^2}$; only the top two rods are passed to the velocity scalers and ODrive S1 drives, while the remaining two rods are zeroed. This guarantees the 350~W supply budget is never exceeded regardless of policy output.
+
+\paragraph{Adjustable difficulty and verification linkage.}
+Adjustable difficulty is supported through the three classical presets (Easy, Medium, Hard) and by selecting RL checkpoints from the historical self-play pool or scaling the velocity caps ($v_{\text{slide,max}}, \omega_{\text{spin,max}}$). Within Table~\ref{tab:design-versus-specifications}, simulation already verifies adjustable difficulty (40\% vs.\ Hard under constraints), ITSF rule compliance (0 own OOB faults), and two-rod actuation compliance. Physical verification will follow the four-stage HIL progression in \texttt{hardware\_hil.md}: (1)~sim observations + sim actuators, (2)~real camera/encoder observations + sim actuators, (3)~sim observations + single-rod real actuator, and (4)~full closed-loop table play under conservative speed and current limits.
+
+\actionreq{Measure host-PC policy inference latency ($\le 8.0$~ms budget) and verify real-table RL win rate and OOB compliance during HIL Stage~4 commissioning.}
 
 \section{Response-Time Budget}\label{sec:response-time-budget}
 \begin{table}[htbp]
