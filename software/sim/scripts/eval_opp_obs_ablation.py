@@ -118,7 +118,7 @@ def main() -> None:
         "results": {},
     }
     print(f"checkpoint={args.checkpoint} episodes={args.episodes} seeds={args.seed}..{args.seed + args.episodes - 1}")
-    print(f"{'opponent':10s} {'opp_obs_mask':12s} {'W-L-D':>10s} {'win%':>6s} {'goals F-A':>10s} {'oobH':>5s} {'oobA':>5s} {'resets/g':>9s}")
+    print(f"{'opponent':10s} {'opp_obs_mask':12s} {'W-L-D':>10s} {'win%':>6s} {'goals F-A':>10s} {'oobH':>5s} {'oobA':>5s} {'reserves/g':>9s}")
     for opp in args.opponents:
         for mask in args.opp_obs_mask:
             sel = [x for x in parts if x["opponent"] == opp and x["mask"] == mask]
@@ -128,7 +128,7 @@ def main() -> None:
             print(
                 f"{opp:10s} {mask:12s} {tot['home_wins']:>3d}-{tot['away_wins']:<3d}-{tot['draws']:<3d} "
                 f"{tot['win_rate'] * 100:>5.1f}% {tot['home_goals']:>4d}-{tot['away_goals']:<4d} "
-                f"{tot['oob_home_faults']:>5d} {tot['oob_away_faults']:>5d} {tot['dead_ball_resets'] / max(1, tot['n_episodes']):>9.2f}"
+                f"{tot['oob_home_faults']:>5d} {tot['oob_away_faults']:>5d} {tot['dead_ball_reserves'] / max(1, tot['n_episodes']):>9.2f}"
             )
     if args.output:
         Path(args.output).write_text(json.dumps(report, indent=2), encoding="utf-8")
