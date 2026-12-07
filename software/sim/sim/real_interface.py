@@ -138,19 +138,16 @@ class SimActuatorAdapter(RobotActuatorAPI):
         return {"connected": self._connected, "team": self.team, "last": self._last}
 
 
-def _split_rods(obs: np.ndarray, start: int, n_rods: int, stride: int = 4) -> tuple[np.ndarray, np.ndarray]:
-    """Unpack slide/spin position and velocity for n_rods (stride 4 angle or stride 5 sincos)."""
+def _split_rods(obs: np.ndarray, start: int, n_rods: int) -> tuple[np.ndarray, np.ndarray]:
+    """Unpack slide/spin position and velocity for n_rods from sincos encoding (stride 5)."""
+    stride = 5
     pos = np.empty(n_rods * 2, dtype=np.float64)
     vel = np.empty(n_rods * 2, dtype=np.float64)
     for i in range(n_rods):
         base = start + stride * i
-        if stride == 5:
-            pos[2 * i] = obs[base]
-            pos[2 * i + 1] = float(np.arctan2(obs[base + 1], obs[base + 2]))
-            vel[2 * i : 2 * i + 2] = obs[base + 3 : base + 5]
-        else:
-            pos[2 * i : 2 * i + 2] = obs[base : base + 2]
-            vel[2 * i : 2 * i + 2] = obs[base + 2 : base + 4]
+        pos[2 * i] = obs[base]
+        pos[2 * i + 1] = float(np.arctan2(obs[base + 1], obs[base + 2]))
+        vel[2 * i : 2 * i + 2] = obs[base + 3 : base + 5]
     return pos, vel
 
 
@@ -174,10 +171,10 @@ class SimStateEstimator(TableStateEstimatorAPI):
         ball_pos = obs[0:3].copy()
         ball_vel = obs[3:6].copy()
         n_rods = self.env.action_space.shape[0] // 2
-        stride = 5 if getattr(self.env, "obs_spin_encoding", "angle") == "sincos" or obs.shape[0] in (15, 50) else 4
-        home_pos, home_vel = _split_rods(obs, start=6, n_rods=n_rods, stride=stride)
+        stride = 5
+        home_pos, home_vel = _split_rods(obs, start=6, n_rods=n_rods)
         if obs.shape[0] >= 6 + 2 * stride * n_rods + 4:
-            away_pos, away_vel = _split_rods(obs, start=6 + stride * n_rods, n_rods=n_rods, stride=stride)
+            away_pos, away_vel = _split_rods(obs, start=6 + stride * n_rods, n_rods=n_rods)
         else:
             away_pos = np.zeros(n_rods * 2, dtype=np.float64)
             away_vel = np.zeros(n_rods * 2, dtype=np.float64)
