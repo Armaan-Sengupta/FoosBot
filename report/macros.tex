@@ -1,3 +1,11 @@
+% ---------------------------------------------------------------- landscape drawing pages
+% Puts the page number at the bottom of a pdflscape page as it is viewed (the right edge of
+% the portrait sheet), rotated with the content, in place of the default footer.
+\newcommand{\lscapepagenumber}{\thispagestyle{empty}%
+  \AddToShipoutPictureFG*{\AtPageLowerLeft{%
+    \put(\LenToUnit{\dimexpr\paperwidth-0.62in\relax},\LenToUnit{0.5\paperheight}){%
+      \rotatebox[origin=c]{90}{\makebox[0pt]{\normalfont\thepage}}}}}}
+
 % ---------------------------------------------------------------- unicode in prose
 \newunicodechar{⁴}{\ensuremath{^{4}}}
 \newunicodechar{⁵}{\ensuremath{^{5}}}
