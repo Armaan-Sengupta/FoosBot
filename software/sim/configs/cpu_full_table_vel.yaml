@@ -1,0 +1,38 @@
+# Full 8-rod velocity RL against scripted opponent (CPU RL v2 config).
+
+seed: 0
+device: cpu
+algo: ppo
+action_mode: vel
+
+task: B
+constraint: none
+obs_mode: full
+reset_mode: random
+away_policy: scripted
+domain_rand: false
+
+ball_track: 0.05
+touch: 0.02
+touch_forward: 0.05
+oob_penalty: 0.25
+ball_progress: 0.02
+
+n_envs: 8
+total_timesteps: 2000000
+checkpoint_freq: 50000
+n_steps: 512
+batch_size: 256
+learning_rate: 0.0002
+n_epochs: 8
+gamma: 0.995
+gae_lambda: 0.95
+clip_range: 0.2
+target_kl: 0.015
+entropy: 0.0
+log_std_init: -1.0
+
+eval_freq: 50000
+n_eval_episodes: 10
+progress_bar: false
+use_subprocess: true
