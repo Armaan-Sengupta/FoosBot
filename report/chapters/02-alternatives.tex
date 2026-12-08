@@ -18,7 +18,7 @@ The four concepts were scored in a weighted decision matrix (Table~\ref{tab:conc
   \item \textbf{Technical feasibility (10\%) and cost (10\%):} these matter for a two-term project, but sponsorship covers most hardware, so they are weighted to break ties rather than to decide the result.
 \end{itemize}
 
-\begin{table}[htbp]
+\begin{table}[H]
 \centering
 \caption{Weighted concept selection matrix (scores 1--5; weighted total = $\sum$ weight $\times$ score).}
 \label{tab:concept-selection-matrix-pass}
@@ -85,7 +85,7 @@ The five mechanisms were then scored in a weighted decision matrix (Table~\ref{t
   \item \textbf{Mechanical complexity (15\%):} part count, alignment and assembly effort are multiplied by four modules and affect commissioning time.
 \end{itemize}
 
-\begin{table}[htbp]
+\begin{table}[H]
 \centering
 \caption{Weighted linear actuation decision matrix (scores 1--5; weighted total = $\sum$ weight $\times$ score).}
 \label{tab:linear-actuation-comparison-relative}
@@ -108,26 +108,24 @@ Mechanical complexity & 15\% & 3 & 2 & 4 & 3 & 5 \\
 The scores follow the evidence above. The lead screw and the commercial actuator score 1 on speed because they need about 11,250~rpm or reach only 0.15~m/s. The ball spline scores highest on moving mass and backlash because both motors stay fixed, but lowest on cost, and the printed substitute locked up in testing. The rack and pinion meets the speed target but adds rack mass to the carriage and gear backlash at every reversal. The GT2 belt meets the speed target with the most margin, uses sponsored Studica slides and belts, and has low backlash, so it has the highest weighted total (4.30, ahead of the ball spline at 3.45) and was selected.
 
 \section{Rotation Drive Alternatives}\label{sec:rotation-drive-alternatives}
-Rotation options were a geared motor through a timing belt, a 1:2 belt reduction on a pancake motor, and direct drive. A key finding from the dynamics analysis was that the motor's rotor inertia is reflected to the rod by the square of the gear ratio:
+Rotation options were a geared motor through a timing belt, a belt reduction on the M8325s, and direct drive. Ratio $G$ is motor turns per rod turn. It multiplies rod torque by $G$ and reflected rotor inertia by $G^{2}$, so the two effects compete:
 
 \begin{align}
-J_{\mathrm{reflected}} &= G^{2} \cdot  J_{\mathrm{rotor}} \label{eq:j-reflected}
+J_{\mathrm{reflected}} &= G^{2} \cdot J_{\mathrm{rotor}} \label{eq:j-reflected} \\
+\alpha &= \frac{\eta \, G \, \tau}{J_{\mathrm{rod}} + J_{\mathrm{gears}} + G^{2} \cdot J_{\mathrm{rotor}}} \label{eq:alpha-l}
 \end{align}
-Comparing two similar geared motors, a 60:1 gearbox accelerated the rod more slowly than a 19.2:1 one, because at 60:1 the rotor inertia dominates (the motor takes as long to spin up disconnected as connected). We therefore limited reduction to below about 15:1 and preferred a stronger motor. With a high-torque pancake motor no reduction is needed at all, and a 1:2 stage was shown not to improve the speed/torque fit of the M8325s meaningfully while adding backlash, parts, mass and width. Direct drive also lets the ODrive S1's onboard magnetic encoder read rod angle directly. Direct drive was selected.
+where $\eta = 1$ and $J_{\mathrm{gears}} = 0$ for direct drive. A 60:1 gearbox on a small motor accelerated the rod more slowly than a 19.2:1 one, because at 60:1 the rotor inertia dominates. On the M8325s the same balance lands much lower. With the sizing rod inertia $1.225\times 10^{-3}$~kg·m² and the estimated rotor inertia $1.0\times 10^{-4}$~kg·m², $\sqrt{J_{\mathrm{rod}}/J_{\mathrm{rotor}}} = 3.5$.
 
-For a motor torque \ensuremath{\tau_{\mathrm{m}}} driving a load inertia \ensuremath{J_{\mathrm{L}}} through a ratio G, the load acceleration is
+Fig.~\ref{fig:gearing} is that tradeoff for this motor, with an estimate of the external gears and with the motor's top speed included in the move time. Continuous torque is 3.32~N·m. It holds until about 181~rad/s on the motor shaft, where the copper drop $1.5 \times 40~\mathrm{A} \times 24~\mathrm{m}\Omega = 1.44$~V (the same 3/2 resistance factor as the copper-loss calculation in Section~\ref{sec:motor-capability}) has used the margin under $0.78 \times 24$~V, and it falls to zero at the 196~rad/s no-load speed. Braking keeps the full continuous torque. For $G > 1$ the stage is estimated as one pair of aluminum disks, 8~mm face, pinion pitch radius 10~mm and load radius $G$ times that: $J_{\mathrm{pinion}} = 3.4\times 10^{-7}$~kg·m², and the load gear is $G^{4}$ times larger, at 95\% efficiency. The fixed move is a 90° rest-to-rest shot.
 
-\begin{align}
-\alpha_{\mathrm{L}} &= G \cdot  \tau_{\mathrm{m}} / (J_{\mathrm{L}} + G^{2} \cdot  J_{\mathrm{rotor}}) \nonumber \\
-d\alpha_{\mathrm{L}}/\mathrm{dG} &= 0 \;\Longrightarrow\;  J_{\mathrm{L}} + G^{2} \cdot  J_{\mathrm{rotor}} - 2 G^{2} \cdot  J_{\mathrm{rotor}} = 0 \nonumber \\
-G* &= \sqrt{J_{\mathrm{L}} / J_{\mathrm{rotor}}} \label{eq:alpha-l}
-\end{align}
-so acceleration peaks at G* and falls for any larger ratio, as plotted below.
+Acceleration from rest peaks at 3.3:1 ($4.4\times 10^{3}$~rad/s²). The gear estimate barely moves it from 3.5. The quarter-turn is not fastest there. Above about 2.7:1 the rod spends part of the move near its reduced top speed $\omega_{\mathrm{free}}/G$, so a larger ratio buys little acceleration and gives back speed. The fastest quarter-turn is 39~ms at 2.7:1. Direct drive takes 50~ms. Above about 4.9:1 the rod cannot reach 40~rad/s even at no load.
 
-\begin{figure}[htbp]
+The 12~ms gap is accepted. Both times are inside the 100~ms limit, and direct drive still reaches 40~rad/s in about 16~ms once the rotor inertia is included (Section~\ref{sec:motor-capability}). A reduction would add backlash, width and parts on a carriage that already carries the motor, and direct drive lets the ODrive S1's onboard magnetic encoder read rod angle directly. Direct drive was selected.
+
+\begin{figure}[H]
 \centering
-\includegraphics[width=0.8\linewidth,height=0.38\textheight,keepaspectratio]{figures/gearing}
-\caption{Normalized load acceleration versus gear ratio, showing the optimum ratio and the penalty for over-gearing.}
+\includegraphics[width=\linewidth]{figures/gearing}
+\caption{M8325s rotation ratio at 24~V. Acceleration from rest (solid) peaks near 3.3:1, where the torque gain is overtaken by reflected rotor inertia and the estimated external gears. Time to move 90° and stop (dashed) is fastest near 2.7:1, because rod top speed falls as $1/G$. Direct drive takes 50~ms instead of 39~ms and was selected.}
 \label{fig:gearing}
 \end{figure}
 Other rotation options rejected: the large Skygauge servos were about 30\% slower than our roughly 400 rpm target and cost about \$250 each; Dynamixel MX-28 servos were far too slow; the MESS NEMA steppers had only 0.9 N·m holding torque. The first-pass stepper sizing (small steppers for rotation, about a NEMA 34 for linear) was attractive because steppers need no encoder, but was superseded by the BLDC/ODrive option.

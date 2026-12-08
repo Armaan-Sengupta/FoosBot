@@ -8,7 +8,7 @@ The system has three subsystems:
   \item Control: a computer runs ball tracking, the classical controller and the RL agent, which set a target position and angle for each robot rod; a low-level feedback controller drives each rod there; a safety layer enforces the E-stop, a watchdog, and a limit of at most 2 rods driven at once.
   \item Actuation: 4 rod modules (8 DoF): 4 × ODrive M8325s for rotation and 4 × NEMA 17 BLDC (42BLS) for translation, each on its own ODrive S1.
 \end{itemize}
-\begin{figure}[htbp]
+\begin{figure}[H]
 \centering
 \includegraphics[width=0.8\linewidth,height=0.38\textheight,keepaspectratio]{figures/elec}
 \caption{System electrical architecture (24 V bus, 8 ODrive S1 drives, sensors and control computer).}
@@ -17,7 +17,7 @@ The system has three subsystems:
 
 Before finalizing the mounting brackets and simulation geometry, the loaned table's playfield and rod-position dimensions were compared against published Tornado T-3000 specifications and two candidate CAD models (Fig.~\ref{fig:tablecmp}).
 
-\begin{figure}[htbp]
+\begin{figure}[H]
 \centering
 \includegraphics[width=0.85\linewidth,height=0.36\textheight,keepaspectratio]{figures/tablecmp}
 \caption{Playfield and rod-position comparison against Tornado T-3000 dimensions.}
@@ -30,7 +30,7 @@ The candidate sources give playfield sizes from $1.18 \times 0.68$~m to $1.197 \
 \subsection{Rod module (rung actuator)}\label{sec:rod-module-rung-actuator}
 Each module mounts on the drive side of the table wall. A Studica 250 mm linear slide carries a carriage; a GT2 10 mm belt runs from a 16-tooth pulley on the fixed 42BLS motor around an idler and is clamped to the carriage with two belt clamps. The M8325s rides on the carriage and drives the rod through a printed coupler. The table's handles are removed (they are held by set screws), and the exposed rod end is used for the coupler.
 
-\begin{figure}[htbp]
+\begin{figure}[H]
 \centering
 \includegraphics[width=0.8\linewidth,height=0.38\textheight,keepaspectratio]{figures/rung}
 \caption{Rod module (rung actuator) assembly, isometric view.}
@@ -41,7 +41,7 @@ Dimensioned SolidWorks drawings of the rod module and its custom parts are in Ap
 \subsection{Rotation coupler}\label{sec:rotation-coupler}
 A 3D-printed PETG coupler transmits torque from the M8325s face to the 5/8 in (15.85 mm) rod. ODrive specifies that torque must go through the motor face's M3 bolt circle (4 × M3 on Ø31 mm) and that the 3 × 6 mm center pin is only for locating. The coupler bolts to that circle and is cross-bolted through the existing handle hole with a \#10 bolt (the handle hole is about 4.77 mm).
 
-\begin{figure}[htbp]
+\begin{figure}[H]
 \centering
 \includegraphics[width=0.8\linewidth,height=0.38\textheight,keepaspectratio]{figures/coupler}
 \caption{M8325s-to-rod coupler in context.}
@@ -51,13 +51,13 @@ A 3D-printed PETG coupler transmits torque from the M8325s face to the 5/8 in (1
 \subsection{Encoder and drive mounting}\label{sec:encoder-and-drive-mounting}
 The ODrive S1 mounts directly on each motor and reads a diametric magnet on the rear shaft with its onboard encoder. Printed enclosures hold the Cypher MAX encoder, S1 and magnet together on both motors: a single base-and-lid enclosure on the M8325s, and a bracket with a hex adapter, stop shelf and M3 clamp bosses on the 42BLS rear shaft.
 
-\begin{figure}[htbp]
+\begin{figure}[H]
 \centering
 \includegraphics[width=0.8\linewidth,height=0.38\textheight,keepaspectratio]{figures/m8325}
 \caption{M8325s with Cypher MAX, ODrive S1 and magnet enclosure.}
 \label{fig:m8325}
 \end{figure}
-\begin{figure}[htbp]
+\begin{figure}[H]
 \centering
 \includegraphics[width=0.8\linewidth,height=0.38\textheight,keepaspectratio]{figures/bls42}
 \caption{42BLS with Cypher MAX and ODrive S1 on the rear shaft.}
@@ -112,7 +112,7 @@ t_{\mathrm{full}} &= 0.156\,\mathrm{s} \label{eq:t-full}
 \subsection{Moving mass and force}\label{sec:moving-mass-and-force}
 The moving mass is everything that translates with the carriage (Table~\ref{tab:moving-mass}). The rod was weighed; the motor and drive masses are from the vendor pages, and the printed parts are from their CAD volumes at the density of solid PETG (about 1.27~g/cm$^3$), which is an upper bound because the parts are printed with partial infill.
 
-\begin{table}[htbp]
+\begin{table}[H]
 \centering
 \caption{Moving mass of one rod module (translating parts only; the 42BLS motor is fixed).}
 \label{tab:moving-mass}
@@ -247,7 +247,7 @@ Gates also gives a belt-length correction factor for its rated-torque tables. Th
 
 Widening the belt raises the rating without increasing the motor torque, which a 20T pulley would do (0.52 N·m peak need). Table~\ref{tab:belt-width-margins} compares the widths. The 10 mm belt was selected; a 12 mm belt would add belt margin but no usable acceleration, because the motor's 0.56 N·m burst allowance is already below the 10 mm rating. If the 42BLS80-24-01 limits rail speed in practice, the planned upgrade is a stronger motor with larger-diameter pulleys on a GT5 belt, which can supply the extra torque those pulleys require.
 
-\begin{table}[htbp]
+\begin{table}[H]
 \centering
 \caption{16T belt torque rating versus width (Gates 2MGT multipliers on the base-width rating at 2813 rpm). The 10 mm belt is the selected design; the 6 mm row is the original donated belt it replaced.}
 \label{tab:belt-width-margins}
@@ -306,7 +306,7 @@ I_{\mathrm{lim}} &= 0.56 / 0.0336 = 16.5\,\mathrm{A}\quad\text{(ODrive current l
 \end{align}
 The 16.5~A limit is within the ODrive S1's 20~A free-air motor-current rating~\cite{odrive_s1}. Against the requirements already derived in this section:
 
-\begin{table}[htbp]
+\begin{table}[H]
 \centering
 \caption{42BLS80-24-01 against the linear-axis requirements (vendor rated values; 3 kg moving mass, rotor inertia neglected)}
 \label{tab:42bls80-margins}
@@ -652,7 +652,7 @@ The environment uses a three-tier event-driven annealed reward engine, summarize
 
 To keep PPO updates stable during long runs, each gradient update is monitored using \emph{Kullback--Leibler (KL) divergence}, which measures how far the updated policy distribution $\pi_{\theta_{\text{new}}}$ shifts from the pre-update policy $\pi_{\theta_{\text{old}}}$. Setting \texttt{target\_kl} $= 0.01$ acts as a trust-region brake: if an update epoch drifts beyond that bound, the optimizer stops early so one noisy batch cannot collapse learned play. Figures~\ref{fig:rl-train-tactics} and~\ref{fig:rl-train-stability} illustrate representative PPO fine-tuning runs: offensive shot-on-target rate rises from $\approx 51\%$ to $\approx 92\%$ while goals conceded drop from $\approx 80\%$ to $\approx 15\%$, and KL divergence settles well below $0.01$ (Fig.~\ref{fig:rl-train-stability}(a)) with own OOB faults held near $1$--$2\%$ (Fig.~\ref{fig:rl-train-stability}(b)).
 
-\begin{table}[htbp]
+\begin{table}[H]
 \centering
 \caption{Three-tier RL reward structure.}
 \label{tab:reward-structure}
@@ -668,21 +668,21 @@ Regularization / anti-hack & \texttt{alive} ($-0.0001$/step), \texttt{spin\_spam
 \end{tabularx}
 \end{table}
 
-\begin{figure}[htbp]
+\begin{figure}[H]
 \centering
 \includegraphics[width=0.95\linewidth,height=0.38\textheight,keepaspectratio]{figures/rl_train_tactics}
 \caption{PPO fine-tuning: shot-on-target vs.\ opponent goal rate (30M steps).}
 \label{fig:rl-train-tactics}
 \end{figure}
 
-\begin{figure}[htbp]
+\begin{figure}[H]
 \centering
 \includegraphics[width=0.98\linewidth,height=0.38\textheight,keepaspectratio]{figures/rl_train_stability}
 \caption{PPO stability: KL divergence and own OOB fault rate (40M steps).}
 \label{fig:rl-train-stability}
 \end{figure}
 
-\begin{figure}[htbp]
+\begin{figure}[H]
 \centering
 \includegraphics[width=0.98\linewidth,height=0.42\textheight,keepaspectratio]{figures/rlpre}
 \caption{RL win rate against the hard classical controller (R1--R5).}
@@ -699,7 +699,7 @@ Although the Round-5 policy reached a 95\% (19-1-0) win rate, it was trained wit
 
 To recover performance under real operating rules, we initialized from the Round-5 checkpoint and retrained for 180~million steps with all three constraints active simultaneously. The resulting Round-6 policy doubled its constrained win rate from 20\% to 40\% (8-6-6 W-D-L, 8--6 goal differential, zero own OOB faults) while cutting total rod slide travel by 17\% (Figs.~\ref{fig:rlstr}--\ref{fig:rlwin}, Table~\ref{tab:constrained-retraining-results}). Rather than relying on high-jerk, whole-table repositioning, the retrained agent learned to conserve linear travel and commit at most two rods to each play.
 
-\begin{table}[htbp]
+\begin{table}[H]
 \centering
 \caption{RL performance before and after hardware-constrained retraining.}
 \label{tab:constrained-retraining-results}
@@ -716,7 +716,7 @@ Retrained 180M (all constraints) & 8-6-6 (40\%) & 8--6 & 0 & $-17\%$ vs.\ baseli
 \par\vspace{2pt}\footnotesize $^\dagger$All rows are 20-game evaluations; Round~5 was also validated over 80 games at 88.8\% win rate.
 \end{table}
 
-\begin{figure}[htbp]
+\begin{figure}[H]
 \centering
 \includegraphics[width=0.95\linewidth,height=0.38\textheight,keepaspectratio]{figures/rlstr}
 \caption{Zero-shot constraint degradation and 180M-step recovery.}
@@ -738,7 +738,7 @@ Each game draws a random opponent from a pool of other trained checkpoints plus 
   \item \textbf{Round-5 physics} ($\pm 120$~N slide, $\pm 10$~N$\cdot$m spin): 4 test policies from Rounds 4--5, including the Round-5 policy with the 95\% win rate, against a pool of 13 opponents. 2,000 games per policy and mask, 8,000 per mask.
 \end{itemize}
 
-\begin{table}[htbp]
+\begin{table}[H]
 \centering
 \caption{Win rate with opponent rods visible and hidden (paired games; $\Delta$ is the paired change versus visible, with a 95\% paired-bootstrap CI).}
 \label{tab:opp-rod-obs-ablation}

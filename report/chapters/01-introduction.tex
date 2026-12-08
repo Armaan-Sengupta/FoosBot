@@ -13,7 +13,7 @@ Autonomous foosball has been attempted across several academic and hobbyist proj
 
 FoosBot addresses this gap using modern brushless direct-drive hardware, high-speed global-shutter vision, and reinforcement learning. The platform retrofits a full-size competition table loaned by Prof.\ James Tung (Neural Rehabilitation Engineering Lab, Fig.~\ref{fig:table}). Beyond competitive sports training, two longer-term applications motivated this platform: gamified motor rehabilitation for patients with spinal or neurological injuries, and a physical ``AI gym'' for studying learned agents outside simulation. Both depend on first delivering a safe, competitive, non-destructive training opponent, which defines the scope of this report.
 
-\begin{figure}[htbp]
+\begin{figure}[H]
 \centering
 \includegraphics[width=0.78\linewidth,height=0.35\textheight,keepaspectratio]{figures/table}
 \caption{Full-size foosball table that FoosBot retrofits.}
@@ -67,7 +67,7 @@ The FoosBot system shall:
 \subsection{Engineering Constraints}\label{sec:engineering-constraints}
 Constraints (Table~\ref{tab:engineering-specifications}) are hard pass/fail requirements that any acceptable design must satisfy. Motion targets (3.6~m/s ball speed, 37.7~rad/s spin rounded to 40~rad/s, and 1.2~m/s slide at 27~m/s$^2$) were obtained from 60~fps video of human play recorded on the POETS foosball table (derived in Section~\ref{sec:derivation-of-motion-requirements}); while elite tournament shots can reach 10~m/s, these measured values set the minimum performance floor for club-level play.
 
-\begin{table}[!htb]
+\begin{table}[H]
 \centering
 \caption{Hard engineering constraints (pass/fail).}
 \label{tab:engineering-specifications}
@@ -134,7 +134,7 @@ While elite competitive tournament shots can reach up to 10~m/s, our baseline mo
 \end{align}
 The design targets round these up: 40 rad/s reached within 100 ms (so the rod is at shooting speed well inside the response budget), and 1.5 m/s linear (25\% above the measured 1.2 m/s) at the measured 27 m/s².
 
-\begin{figure}[htbp]
+\begin{figure}[H]
 \centering
 \includegraphics[width=0.8\linewidth,height=0.38\textheight,keepaspectratio]{figures/measured}
 \caption{Measured human play versus the design targets.}
