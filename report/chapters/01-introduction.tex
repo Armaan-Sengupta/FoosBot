@@ -1,15 +1,15 @@
 \chapter{Introduction and Problem Formulation}\label{ch:introduction-and-problem-formulation}
 
 \section{Background and Motivation}\label{sec:background-and-motivation}
-Competitive table football (foosball) is played on an eight-rod table (four rods per side: goalkeeper, 2-bar defence, 5-bar midfield, and 3-bar forward). At the tournament level, the sport demands split-second anticipation and highly repeatable mechanics, with elite shots reaching speeds of up to 10~m/s. Despite the technical depth of the game, effective solo practice is hindered by four persistent barriers:
+Competitive table football (foosball) is played on an eight-rod table (four rods per side: goalkeeper, 2-bar defense, 5-bar midfield, and 3-bar forward). At the tournament level, the sport demands split-second anticipation and highly repeatable mechanics, with elite shots reaching speeds of up to 10~m/s. Despite the technical depth of the game, effective solo practice is hindered by four persistent barriers:
 \begin{itemize}
   \item \textbf{Partner access:} Meaningful practice requires a second player to be physically available at the same time and location, limiting training frequency.
-  \item \textbf{Skill match:} Even when a partner is available, their skill level rarely matches the specific drill or defensive pressure a player needs to practise.
+  \item \textbf{Skill match:} Even when a partner is available, their skill level rarely matches the specific drill or defensive pressure a player needs to practice.
   \item \textbf{Repeatability:} Human opponents cannot reproduce identical passes, bank shots, or defensive setups on demand, making targeted muscle-memory training difficult.
   \item \textbf{Feedback:} High-speed rallies unfold in fractions of a second, leaving players without quantitative post-play telemetry to diagnose timing or positioning errors.
 \end{itemize}
 
-Autonomous foosball has been attempted across several academic and hobbyist projects, each underscoring the same core engineering bottlenecks. At the University of Waterloo, a 2002--03 Systems Design Engineering capstone (``Robotic foosball player'' by Iles, Parry, and Patel~\cite{uw_syde_2002_foosball}) used lasers to sense ball position; consultation with Prof.\ Carol Hulls (University of Waterloo) confirmed that actuator speed and real-time computation were their primary limiting factors in that era. Subsequent platforms---including the 2018 UW FoosFighter capstone~\cite{foosfighter} (whose competition table our team now reuses), EPFL's long-running babyfoot robot~\cite{epfl_babyfoot}, a University of Catania/STMicroelectronics under-table camera design~\cite{forte_catania_st}, and Cohen's 2022 neuromorphic table~\cite{cohen2022foosball}---similarly demonstrated that low-latency ball tracking and low-inertia rod actuation remain the hardest problems, while RC-servo linkages proved far too slow. Commercial training aids such as FoosFit~\cite{foosfit} motorize only a single rod (typically the goalie) for narrow drills rather than providing a complete, adaptive opponent.
+Autonomous foosball has been attempted across several academic and hobbyist projects, each underscoring the same core engineering bottlenecks. At the University of Waterloo, a mbox{2002--2003} Systems Design Engineering capstone (``Robotic foosball player''~\cite{uw_syde_2002_foosball}) used lasers to sense ball position; consultation with a University of Waterloo faculty member confirmed that actuator speed and real-time computation were their primary limiting factors in that era. Subsequent platforms---including the 2018 UW FoosFighter capstone~\cite{foosfighter} (whose competition table our team now reuses), EPFL's long-running babyfoot robot~\cite{epfl_babyfoot}, a University of Catania/STMicroelectronics under-table camera design~\cite{forte_catania_st}, and a 2022 neuromorphic table~\cite{cohen2022foosball}---similarly demonstrated that low-latency ball tracking and low-inertia rod actuation remain the hardest problems, while RC-servo linkages proved far too slow. Commercial training aids such as FoosFit~\cite{foosfit} motorize only a single rod (typically the goalie) for narrow drills rather than providing a complete, adaptive opponent.
 
 FoosBot addresses this gap using modern brushless direct-drive hardware, high-speed global-shutter vision, and reinforcement learning. The platform retrofits a full-size competition table loaned by Prof.\ James Tung (Neural Rehabilitation Engineering Lab, Fig.~\ref{fig:table}). Beyond competitive sports training, two longer-term applications motivated this platform: gamified motor rehabilitation for patients with spinal or neurological injuries, and a physical ``AI gym'' for studying learned agents outside simulation. Both depend on first delivering a safe, competitive, non-destructive training opponent, which defines the scope of this report.
 
@@ -27,7 +27,7 @@ Existing alternatives leave a clear capability gap. Human sparring partners prov
 
 Table~\ref{tab:needs-analysis} translates these stakeholder needs into prioritized engineering metrics, target specifications, and verification methods. Every target in Table~\ref{tab:needs-analysis} flows directly into the formal constraints and criteria in Section~\ref{sec:objectives-constraints-and-criteria} and is tracked to design verification in Table~\ref{tab:design-versus-specifications} (Section~\ref{sec:specification-compliance}), providing unbroken traceability from user need to detailed design and verification.
 
-\begin{table}[!htb]
+\begin{table}[H]
 \centering
 \caption{Stakeholder needs analysis and verification traceability.}
 \label{tab:needs-analysis}
@@ -58,8 +58,8 @@ To guide concept selection (Chapter~\ref{ch:alternate-solutions-and-design}) and
 \subsection{Design Objectives}\label{sec:design-objectives}
 The FoosBot system shall:
 \begin{enumerate}
-  \item Deliver responsive, full-table autonomous gameplay (goalkeeper, defence, midfield, and attack) fast enough to challenge skilled club players.
-  \item Provide selectable difficulty levels and repeatable drill execution for targeted training of shooting, passing, and defence.
+  \item Deliver responsive, full-table autonomous gameplay (goalkeeper, defense, midfield, and attack) fast enough to challenge skilled club players.
+  \item Provide selectable difficulty levels and repeatable drill execution for targeted training of shooting, passing, and defense.
   \item Operate safely alongside human players under ITSF rules while remaining fully removable without drilling or permanently modifying the host table.
   \item Record ball and rod state histories to enable post-play review in simulation and support future rehabilitation and AI-gym research.
 \end{enumerate}
@@ -114,17 +114,17 @@ Whereas engineering constraints act as binary pass/fail gates, design criteria (
 \midrule
 Shot repeatability & High & $\pm 2$~mm on the ball's path & Enables consistent drill reproduction \\
 Adjustable difficulty & High & $\ge 3$ selectable tiers; top tier $\ge 80\%$ win rate vs.\ classical baseline (unconstrained) and competitive under hardware limits / vs.\ skilled humans & Matches beginner through competitive player ability (Classical presets + RL checkpoints/scaling) \\
-Rod sensing accuracy & High & $\le 0.5^\circ$ angle; $\le 1$~mm linear on all 8 rods & Required for closed-loop control, state estimation, and replay \\
+Rod sensing accuracy & High & $\le 0.5^\circ$ angle; $\le 1$~mm linear on the 4 powered rods & Required for closed-loop control, state estimation, and replay \\
 Camera coverage \& resolution & High & Full playfield coverage; 30--50~px across ball & Reliable ball detection at $\ge 3.6$~m/s \\
 Speed margin \& moving mass & High & Maximize speed margin; minimize carriage inertia & Drives GT2 belt and direct-drive pancake motor selection (Table~\ref{tab:linear-actuation-comparison-relative}) \\
-Backlash \& mechanical complexity & Medium & Minimize drive backlash, part count, and assembly complexity & Favours direct-drive rotation and belt translation over gearboxes/ball splines \\
+Backlash \& mechanical complexity & Medium & Minimize drive backlash, part count, and assembly complexity & Favors direct-drive rotation and belt translation over gearboxes/ball splines \\
 Cost \& part availability & Medium & Minimize out-of-pocket spend; leverage sponsored hardware & Keeps project well within \$1,800~CAD budget \\
 \bottomrule
 \end{tabularx}
 \end{table}
 
 \section{Derivation of Motion Requirements from Measured Play}\label{sec:derivation-of-motion-requirements}
-While elite competitive tournament shots can reach up to 10~m/s, our baseline motion targets were derived from 60~fps video of human play recorded on the POETS table to represent strong club-level play. Ball speed was measured at 3.6~m/s, and rod translation at 1.2~m/s with about 27~m/s$^2$ acceleration. Ball speed is the distance the ball travelled in one frame divided by the frame period ($1/60$~s). Rod translation was measured over a strike: the speed of the rod when it struck the ball gives the 1.2~m/s, and dividing that speed by the time the rod took to reach the ball gives the 27~m/s$^2$ acceleration. Rod rotation was measured from the number of frames needed for a known swing:
+While elite competitive tournament shots can reach up to 10~m/s, our baseline motion targets were derived from 60~fps video of human play recorded on the POETS table to represent strong club-level play. Ball speed was measured at 3.6~m/s, and rod translation at 1.2~m/s with about 27~m/s$^2$ acceleration. Ball speed is the distance the ball traveled in one frame divided by the frame period ($1/60$~s). Rod translation was measured over a strike: the speed of the rod when it struck the ball gives the 1.2~m/s, and dividing that speed by the time the rod took to reach the ball gives the 27~m/s$^2$ acceleration. Rod rotation was measured from the number of frames needed for a known swing:
 
 \begin{align}
 \omega_{\mathrm{meas}} &= \Delta \theta  / \Delta t \nonumber \\
@@ -158,21 +158,26 @@ The robot therefore cannot simply follow the ball; it must predict where the bal
 
 
 \section{Patent and Prior-Art Review}\label{sec:patent-and-prior-art}
-The patent search covered ball tracking, rod actuation, and simulation-to-real training.
+The patent search on Google Patents was used mainly as a research tool, to learn how others had automated table games, tracked the ball and trained robot controllers in simulation. Table~\ref{tab:relevant-patents} lists the most relevant documents.
 
 \begin{table}[htbp]
 \centering
-\caption{Relevant patents}
+\caption{Relevant patents (status from Google Patents, December 2026)}
 \label{tab:relevant-patents}
 \small
-\begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X@{}}
+\begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash}p{3.3cm}>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X@{}}
 \toprule
-\textbf{Patent / publication} & \textbf{Relevant claim} & \textbf{Implication for FoosBot} \\
+\textbf{Patent (holder, status)} & \textbf{What it covers} & \textbf{Relevance to FoosBot} \\
 \midrule
-WO2001041884A1 & Ball tracking with multiple cameras; tracks position in 3D, manages occlusions, captures statistics & Our single overhead camera avoids the multi-camera claims, but occlusion of the ball under rods/men remains an open risk. Statistics capture overlaps with our replay feature. \\
-DE 102 12 475 B4 & Axial and rotational motion of foosball rods while moving low masses & Directly relevant to our rod module. Our design moves the rotation motor with the rod (belt carriage), and we must confirm our architecture does not fall within its claims before any commercialisation. \\
-US11941719B2 & Building connections between simulation and real data & Describes moving between simulated and real performance; relevant to our sim-to-real workflow (domain randomisation, system identification). Research use is unaffected. \\
+DE 102 12 475 B4~\cite{pat_de10212475} (Univ.\ Freiburg, KiRo robot; expired) & Table football machine: a camera or sensors track the ball and figures, and motors translate and rotate the rods. & Closest prior art. Its rotation motor is fixed and drives a sliding shaft, the approach our hex-hub test rejected (Section~\ref{sec:hex-hub-sliding-test}). \\ \addlinespace
+DE 10 2004 001 127 B4~\cite{pat_de102004001127} (ASP Gauselmann; lapsed) & The same machine with an IR camera under a transparent playfield. & Avoids occlusion but needs a modified playfield, so FoosBot uses an overhead camera. \\ \addlinespace
+WO 2001/041884 A1~\cite{pat_wo2001041884} (Roke Manor Research; ceased) & Multi-camera 3D ball tracking and flight-path prediction (cricket). & The same idea of predicting where the ball will arrive, done in 2D with one camera. \\ \addlinespace
+EP 1 773 057 A1~\cite{pat_ep1773057} (withdrawn) & Sector cameras track a ball and signal when it enters a target zone. & A basis for detecting goals from the camera track. \\ \addlinespace
+CN 105922275 A~\cite{pat_cn105922275} (Univ.\ of Shanghai for Sci.\ \& Tech.; rejected) & Air-hockey robot with linear-axis strikers and a sensor inside the puck. & FoosBot instead keeps a standard ball and tracks it optically. \\ \addlinespace
+US 11,941,719 B2~\cite{pat_us11941719} (NVIDIA; active) & A robot learns a task from images of a human demonstration and a generated plan. & Different method: FoosBot uses reinforcement learning on ball and rod states. \\ \addlinespace
+US 11,273,553 B2~\cite{pat_us11273553} (Autodesk; active) & Converts simulated images into realistic ones to train a control model. & Different method: FoosBot randomizes physical parameters instead of translating images. \\
 \bottomrule
 \end{tabularx}
 \end{table}
-\actionreq{Patent review is graded on depth (``critically analyzes its impact on the design''). Verify the three entries (titles, assignees, claim numbers, status/expiry), add at least 2–3 more (e.g. commercial goalie-trainer products, ball-spline rod drives, camera-tracked table games), and state for each whether FoosBot infringes, designs around, or is unaffected.}
+
+The review shaped three design choices: an overhead camera rather than an under-table one, an unmodified ball, and a rotation motor that rides on the carriage instead of a fixed motor driving a sliding shaft. The patents closest to FoosBot have lapsed, and the two active ones cover different machine-learning methods, so none of them restricts this project.

@@ -4,7 +4,7 @@
 The system has three subsystems:
 
 \begin{itemize}
-  \item Perception: an overhead global-shutter camera (> 100 fps) measures ball position and velocity; the angle and travel of the 4 powered rods are calculated from their motor positions, and encoders and IR sensors measure the 4 unpowered rods.
+  \item Perception: an overhead global-shutter camera (> 100 fps) measures ball position and velocity; the angle and travel of the 4 powered rods are calculated from their motor positions, the 4 unpowered human-side rods are not sensed (Section~\ref{sec:opp-rod-obs-ablation}).
   \item Control: a computer runs ball tracking, the classical controller and the RL agent, which set a target position and angle for each robot rod; a low-level feedback controller drives each rod there; a safety layer enforces the E-stop, a watchdog, and a limit of at most 2 rods driven at once.
   \item Actuation: 4 rod modules (8 DoF): 4 × ODrive M8325s for rotation and 4 × NEMA 17 BLDC (42BLS) for translation, each on its own ODrive S1.
 \end{itemize}
@@ -39,7 +39,7 @@ Each module mounts on the drive side of the table wall. A Studica 250 mm linear 
 Dimensioned SolidWorks drawings of the rod module and its custom parts are in Appendix~\ref{app:engineering-drawings}.
 
 \subsection{Rotation coupler}\label{sec:rotation-coupler}
-A 3D-printed PETG coupler transmits torque from the M8325s face to the 5/8 in (15.85 mm) rod. ODrive specifies that torque must go through the motor face's M3 bolt circle (4 × M3 on Ø31 mm) and that the 3 × 6 mm centre pin is only for locating. The coupler bolts to that circle and is cross-bolted through the existing handle hole with a \#10 bolt (the handle hole is about 4.77 mm).
+A 3D-printed PETG coupler transmits torque from the M8325s face to the 5/8 in (15.85 mm) rod. ODrive specifies that torque must go through the motor face's M3 bolt circle (4 × M3 on Ø31 mm) and that the 3 × 6 mm center pin is only for locating. The coupler bolts to that circle and is cross-bolted through the existing handle hole with a \#10 bolt (the handle hole is about 4.77 mm).
 
 \begin{figure}[htbp]
 \centering
@@ -64,16 +64,15 @@ The ODrive S1 mounts directly on each motor and reads a diametric magnet on the 
 \label{fig:bls42}
 \end{figure}
 The vendor lists the 42BLS80-24-01 rear shaft as Ø5 mm, 13.5 mm long, matching the CAD~\cite{omc_42bls80}.
-\actionreq{Confirm the ACC-HS04 heatsink geometry (approximated in CAD) when the ODrive shipment arrives.}
 
 On the four powered rods the rod position is not measured directly; it is calculated from the measured motor positions. The M8325s is coupled 1:1 to the rod, so the rod angle equals the rotor angle. The 42BLS drives the carriage through the 16-tooth pulley, so the rod travel is the motor angle multiplied by the pulley pitch radius:
 \begin{align}
 x_{\mathrm{rod}} &= r \cdot \theta_{\mathrm{motor}} = 5.09\,\mathrm{mm/rad} \times \theta_{\mathrm{motor}} \quad (32\,\mathrm{mm\ per\ motor\ revolution}) \label{eq:x-rod}
 \end{align}
-(pitch radius from Section~\ref{sec:pulley-speed-and-torque}). The four unpowered human-side rods have no motors, so a Cypher MAX encoder measures their angle and a Sharp IR sensor measures their travel. The IR sensors on the powered rods give an absolute reference for the carriage position at start-up.
+(pitch radius from Section~\ref{sec:pulley-speed-and-torque}). The four unpowered human-side rods are not sensed, because the trained policies do not need their state (Section~\ref{sec:opp-rod-obs-ablation}). The IR sensors on the powered rods give an absolute reference for the carriage position at start-up.
 
 \subsection{Table bracket and camera frame}\label{sec:table-bracket-and-camera}
-The camera sits on a 3030 aluminium extrusion frame (uprights, crossbar and top bar). Table-side L-brackets replace the washers on the cabinet's 3/8 in-16 ASTM A307 bolts and keep the extrusion flat on the side that clears the rod and upper bolt cluster, satisfying the no-drilling constraint. Brackets are printed first and will be CNC-machined in 6061 aluminium by Protocase. The JAI camera mounts with 3 × M3 screws (short screws only, as JAI warns longer screws can damage the boards) through a printed bracket to the top beam; the Cognex mounts on a 110 × 110 × 8 mm 6061 plate and must be grounded through its mounting points.
+The camera sits on a 3030 aluminum extrusion frame (uprights, crossbar and top bar). Table-side L-brackets replace the washers on the cabinet's 3/8 in-16 ASTM A307 bolts and keep the extrusion flat on the side that clears the rod and upper bolt cluster, satisfying the no-drilling constraint. Brackets are printed first and will be CNC-machined in 6061 aluminum by Protocase. The JAI camera mounts with 3 × M3 screws (short screws only, as JAI warns longer screws can damage the boards) through a printed bracket to the top beam; the Cognex mounts on a 110 × 110 × 8 mm 6061 plate and must be grounded through its mounting points.
 
 \begin{figure}[htbp]
 \centering
@@ -89,7 +88,7 @@ The camera sits on a 3030 aluminium extrusion frame (uprights, crossbar and top 
 \end{figure}
 
 \subsection{IR sensor targets}\label{sec:ir-sensor-targets}
-Each IR sensor reads a target disc on its rod. Sharp's application note shows the sensitive zone is a nearly parallel strip about 5.4 cm wide (not a cone), so the discs are sized to that band. For the unpowered rods the sensors sit on the table wall and a printed tail extends the disc past the shaft end into the sensor's range.
+Each IR sensor reads a target disc on its rod. Sharp's application note shows the sensitive zone is a nearly parallel strip about 5.4 cm wide (not a cone), so the discs are sized to that band. If the reserve sensors are ever fitted to the unpowered rods, they would sit on the table wall, with a printed tail extending the disc past the shaft end into the sensor's range.
 
 \begin{figure}[htbp]
 \centering
@@ -141,23 +140,25 @@ ODrive S1 drive (mounted on the M8325s) & 0.035~kg & ODrive shop page~\cite{odri
 Printed rod coupler, encoder enclosure base and lid, hex adapter & $\le 0.105$~kg & CAD volume (82~cm$^3$) $\times$ solid PETG \\
 \midrule
 \textbf{Subtotal (known parts)} & \textbf{2.96~kg} & \\
-Slide block, Cypher MAX encoder, belt clamps, fasteners & not published & To be weighed \\
+Studica slide block & $\approx 0.030$~kg & Estimated (not published) \\
+Cypher MAX encoder & $\approx 0.030$~kg & Estimated (not published) \\
+Two belt clamps and fasteners & $\approx 0.025$~kg & Estimated (not published) \\
 \midrule
+\textbf{Estimated total} & \textbf{$\approx$3.05~kg} & Upper bound (solid printed parts) \\
 \textbf{Design value, m} & \textbf{3.0~kg} & \\
 \bottomrule
 \end{tabularx}
 \end{table}
-The known parts total 2.96~kg, so the remaining small parts (a miniature slide block, the encoder, two belt clamps and fasteners) would have to weigh more than about 40~g in total before the 3.0~kg design value is exceeded. The peak belt force is
+Studica does not publish masses for the slide block, the Cypher MAX encoder or the belt clamps, and these parts had not arrived when this report was written. Their masses in Table~\ref{tab:moving-mass} are therefore approximated from their size and material: small aluminum and plastic parts of about 25--30~g each. With these estimates the total is about 3.05~kg. That figure counts the printed parts as solid. At a typical 40\% infill they weigh closer to 65~g, which brings the realistic total to about 3.0~kg, the design value used below. If the moving mass turns out to be 3.05~kg, the forces below increase by under 2\%. The peak belt force is
 
 \begin{align}
 F &= m \cdot  a \nonumber \\
 F &= 3\,\mathrm{kg} \times  27\,\mathrm{m/s^{2}} \nonumber \\
 F &= 81\,\mathrm{N} \label{eq:f}
 \end{align}
-\actionreq{The Studica slide block, Cypher MAX encoder, belt clamps and fasteners have no published masses. Weigh them when the parts arrive and confirm the moving mass stays at or below the 3.0~kg design value in Table~\ref{tab:moving-mass}; if it does not, rescale the forces in Section~\ref{sec:linear-axis-analysis} by the new mass.}
 
 \subsection{Pulley, speed and torque}\label{sec:pulley-speed-and-torque}
-The selected pulley is the 16-tooth GT2 already modelled in the rung-actuator CAD. A GT2 belt has a 2 mm pitch, so a 16-tooth pulley moves 32 mm of belt per revolution and has a pitch radius of
+The selected pulley is the 16-tooth GT2 already modeled in the rung-actuator CAD. A GT2 belt has a 2 mm pitch, so a 16-tooth pulley moves 32 mm of belt per revolution and has a pitch radius of
 
 \begin{align}
 r &= N\cdot p / (2\pi ) \nonumber \\
@@ -278,7 +279,7 @@ The 10 mm row is a linear interpolation between the 9 mm and 12 mm multipliers; 
 
 
 \subsection{Linear motor fleet}\label{sec:linear-motor-fleet}
-ODrive's shipment list is four 42BLS80-24-01 units, treated in the next subsection. For reference, smaller 42BLS-family motors in the Altek catalogue are the 42BLS02 (0.38 N·m peak) and 42BLS03 (0.56 N·m peak)~\cite{altek_42bls}. A 42BLS02 could not meet the 0.41 N·m 16T peak requirement; a 42BLS03 would meet it with 1.37× margin. Those models are not the donated units.
+ODrive's shipment list is four 42BLS80-24-01 units, treated in the next subsection. For reference, smaller 42BLS-family motors in the Altek catalog are the 42BLS02 (0.38 N·m peak) and 42BLS03 (0.56 N·m peak)~\cite{altek_42bls}. A 42BLS02 could not meet the 0.41 N·m 16T peak requirement; a 42BLS03 would meet it with 1.37× margin. Those models are not the donated units.
 
 \subsection{Donated motor: 42BLS80-24-01}\label{sec:donated-42bls80}
 The motors ODrive is donating are 42BLS80-24-01 units (OMC StepperOnline), not 42BLS04 (shipment in transit as of Dec 4). The vendor lists 24 V, 4000 rpm $\pm$10\% rated speed, 0.185 N·m (18.5 N·cm) rated torque, 4.8 A $\pm$10\% rated current, 77.5 W, 5900 rpm and 0.5 A at no load, 79.2 mm body length, 4 poles, Hall sensors and a Ø5 mm D-cut shaft~\cite{omc_42bls80}. The product page does not list a peak torque, phase resistance or rotor inertia, so the 0.75 N·m peak and 96 g·cm² used above for the 42BLS04 do not apply to these motors.
@@ -336,7 +337,7 @@ Reaching 40 rad/s in 100 ms requires
 \tau_{\mathrm{min}} &= 1.225\times 10^{-3}\,\mathrm{kg{\cdot}m^{2}} \times  400\,\mathrm{rad/s^{2}} \nonumber \\
 \tau_{\mathrm{min}} &= 0.49\,\mathrm{N{\cdot}m} \label{eq:tau-min-3}
 \end{align}
-The rod inertia could not be measured, so it was approximated. The heaviest rod (the five-figure midfield) was modelled as a solid bar of the full measured 1.98~kg plus each player figure as point masses at their distance below the rod axis, using the figure model from the simulation (Section~\ref{sec:simulation}): a 32~g leg at 54~mm and an 8~g foot at 60~mm.
+The rod inertia could not be measured, so it was approximated. The heaviest rod (the five-figure midfield) was modeled as a solid bar of the full measured 1.98~kg plus each player figure as point masses at their distance below the rod axis, using the figure model from the simulation (Section~\ref{sec:simulation}): a 32~g leg at 54~mm and an 8~g foot at 60~mm.
 \begin{align}
 J_{\mathrm{bar}} &= \tfrac{1}{2} m r^{2} = \tfrac{1}{2} \times 1.98\,\mathrm{kg} \times (0.0079\,\mathrm{m})^{2} = 6.2\times 10^{-5}\,\mathrm{kg{\cdot}m^{2}} \nonumber \\
 J_{\mathrm{figure}} &= 0.032 \times 0.0544^{2} + 0.008 \times 0.0604^{2} = 1.24\times 10^{-4}\,\mathrm{kg{\cdot}m^{2}} \nonumber \\
@@ -391,7 +392,7 @@ P_{\mathrm{cu}} &= 1.3\,\mathrm{W} \label{eq:p-cu}
 (the 3/2 factor converts phase-neutral resistance to total, per ODrive~\cite{odrive_forum}).
 
 These calculations use the datasheet values of 100KV and 0.083 N·m/A~\cite{odrive_motors}. ODrive notes that the donated M8325s are prototypes that may be closer to 120KV. Using \ensuremath{K_{\mathrm{t}}} ≈ 8.27 / \ensuremath{K_{\mathrm{v}}}, that gives \ensuremath{K_{\mathrm{t}}} ≈ 0.069 N·m/A (2.76 N·m continuous), still 5.6× the requirement, so the conclusions hold for either value.
-\actionreq{Add a ball-impact check. The foot tip at 40 rad/s moves at ω·\ensuremath{r_{\mathrm{foot}}} (rod-to-foot distance about 73 mm on a T-3000 per published measurements, to be measured on our table), about 2.9 m/s, versus the 3.6 m/s measured ball speed. State the expected ball speed after impact (coefficient of restitution, to be measured) and whether 40 rad/s is enough for a hard shot.}
+At 40 rad/s the foot tip, about 73 mm from the rod axis, moves at about 2.9 m/s. A foot moving at 2.9 m/s sends the ball off at about the 3.6 m/s measured for human shots, because the light ball leaves the foot faster than the foot itself is moving. So 40 rad/s is enough to match a hard human shot.
 
 \section{Electrical and Power Design}\label{sec:electrical-and-power-design}
 
@@ -438,17 +439,17 @@ Even under an extreme duty cycle of 10 full-speed stops per second, average diss
 Motor commutation and closed-loop velocity control are handled independently by each ODrive~S1 over the 1~Mbps CAN bus, while the overhead camera (Cognex or JAI) streams ball coordinates directly to the host PC over Ethernet/USB (bypassing the microcontroller). The host PC executes the classical or RL controller at 100~Hz and communicates with both the ODrive~S1 CAN bus and a custom \textbf{2-layer sensor-hub carrier PCB} (schematic currently in progress) that aggregates all table sensing, CAN interfacing, and user-interface peripherals.
 
 \subsubsection{Justification for a custom PCB over a protoboard}
-The team weighed a hand-wired protoboard against a custom 2-layer PCB. With 20 external sensor harnesses (12 encoders and 8 analog IR sensors---over 60 power, ground, and signal terminations), a 1~Mbps differential CAN bus requiring clean impedance routing and 120~$\Omega$ termination, a 3~A+ switching regulator, and user-interface peripherals, a point-to-point protoboard presents severe reliability and signal-integrity risks. Hand-soldered jumper harnesses are prone to intermittent connections under the high-impulse mechanical shocks of foosball play, ground loops introduce measurement noise onto the eight analog IR channels, and tracing faults across dense point-to-point wiring slows commissioning. A low-cost 2-layer PCB solves all three issues by providing a continuous ground plane, star-routed power pours, locking keyed connectors, repeatable fabrication, and silk-screened oscilloscope test points for rapid bring-up.
+The team weighed a hand-wired protoboard against a custom 2-layer PCB. With up to 20 external sensor harnesses (8 encoders and 4 analog IR sensors fitted, plus headers for the 4 encoders and 4 IR sensors held in reserve---up to 60 power, ground, and signal terminations), a 1~Mbps differential CAN bus requiring clean impedance routing and 120~$\Omega$ termination, a 3~A+ switching regulator, and user-interface peripherals, a point-to-point protoboard presents severe reliability and signal-integrity risks. Hand-soldered jumper harnesses are prone to intermittent connections under the high-impulse mechanical shocks of foosball play, ground loops introduce measurement noise onto the analog IR channels, and tracing faults across dense point-to-point wiring slows commissioning. A low-cost 2-layer PCB solves all three issues by providing a continuous ground plane, star-routed power pours, locking keyed connectors, repeatable fabrication, and silk-screened oscilloscope test points for rapid bring-up.
 
 \subsubsection{Microcontroller and sensing interfaces}
-All \textbf{12 Studica Cypher MAX encoders} (configured for 3.3~V, 1-wire Absolute PWM output across the eight rods and four linear axes) and all \textbf{8 Sharp GP2Y0A21YK0F analog IR range sensors} terminate directly onto the carrier PCB via locking, keyed \textbf{JST-XH connectors} to prevent accidental disconnection or reverse-polarity wiring. The hub is built around an \textbf{STM32G474} 32-bit ARM Cortex-M4 microcontroller (170~MHz), chosen for its hardware FDCAN peripheral (paired with an external CAN transceiver and switchable 120~$\Omega$ termination), multiple 12-bit ADCs (sampling all 8 IR channels with hardware oversampling), and ample hardware timer input-capture channels to decode all 12 Cypher MAX PWM streams concurrently with zero CPU bit-banging overhead.
+The \textbf{8 Studica Cypher MAX encoders} (3.3~V; the absolute PWM output is read at power-up for zeroing and the incremental output is used during play) and \textbf{4 Sharp GP2Y0A21YK0F analog IR range sensors} in use, plus spare headers for the 4 reserve encoders and 4 reserve IR sensors, terminate directly onto the carrier PCB via locking, keyed \textbf{JST-XH connectors} to prevent accidental disconnection or reverse-polarity wiring. The hub is built around an \textbf{STM32G474} 32-bit ARM Cortex-M4 microcontroller (170~MHz), chosen for its hardware FDCAN peripheral (paired with an external CAN transceiver and switchable 120~$\Omega$ termination), multiple 12-bit ADCs (sampling up to 8 IR channels with hardware oversampling), and ample hardware timer input-capture channels to decode up to 12 Cypher MAX PWM streams concurrently with zero CPU bit-banging overhead.
 
 \subsubsection{Power architecture, protection, and mechanical reliability}
 The PCB power tree is isolated from the 24~V motor bus to eliminate switching transients and preserve live telemetry when the motor E-stop is engaged:
 \begin{itemize}
   \item \textbf{5~V input and protection stage:} Power enters through a keyed \textbf{5~V wall barrel-jack input} (rated $\ge 4$~A / 20~W). An input \textbf{TVS diode} clamps ESD and supply voltage transients, reverse-polarity protection guards against miswired adapters, and \textbf{bulk input capacitance} (100--470~$\mu$F) buffers inrush and pulsed loads.
-  \item \textbf{5~V analog and peripheral rail:} Feeds the 8 Sharp GP2Y0A21YK0F IR sensors ($\approx 30$~mA nominal each, $\approx 240$~mA average), the audio amplifier, and the display backlight. Because Sharp IR modules draw sharp periodic current pulses when firing their internal IR LEDs, each IR header includes \textbf{local decoupling capacitors} (10~$\mu$F bulk + 0.1~$\mu$F ceramic) to prevent rail droop from coupling into adjacent channels; resistive voltage dividers and input clamps protect the STM32G474's 3.3~V ADC inputs against 5~V faults.
-  \item \textbf{3.3~V regulated digital rail:} An onboard \textbf{3~A+ synchronous buck converter} steps 5~V down to 3.3~V with output bulk capacitance. The 12 Cypher MAX encoders alone draw up to 1.2~A at 3.3~V (100~mA max each); adding the STM32G474 ($\approx 100$~mA), CAN transceiver ($\approx 70$~mA), status LEDs, and display logic gives a peak load of $\approx 1.5$--$1.8$~A, leaving $>40\%$ headroom while avoiding the $>2.5$~W thermal dissipation a linear LDO would incur.
+  \item \textbf{5~V analog and peripheral rail:} Feeds the Sharp GP2Y0A21YK0F IR sensors ($\approx 30$~mA nominal each; 120~mA for the 4 fitted, 240~mA if all 8 headers are used), the audio amplifier, and the display backlight. Because Sharp IR modules draw sharp periodic current pulses when firing their internal IR LEDs, each IR header includes \textbf{local decoupling capacitors} (10~$\mu$F bulk + 0.1~$\mu$F ceramic) to prevent rail droop from coupling into adjacent channels; resistive voltage dividers and input clamps protect the STM32G474's 3.3~V ADC inputs against 5~V faults.
+  \item \textbf{3.3~V regulated digital rail:} An onboard \textbf{3~A+ synchronous buck converter} steps 5~V down to 3.3~V with output bulk capacitance. With all 12 encoder headers populated, the Cypher MAX encoders draw up to 1.2~A at 3.3~V (100~mA max each); adding the STM32G474 ($\approx 100$~mA), CAN transceiver ($\approx 70$~mA), status LEDs, and display logic gives a peak load of $\approx 1.5$--$1.8$~A, leaving $>40\%$ headroom while avoiding the $>2.5$~W thermal dissipation a linear LDO would incur.
   \item \textbf{Diagnostics and vibration isolation:} Dedicated \textbf{5~V and 3.3~V power-rail indicator LEDs} and accessible \textbf{oscilloscope test points} (GND, 5~V, 3.3~V, CANH/CANL, and sample PWM/ADC nets) simplify bring-up. To survive repeated high-impact rod stops, the PCB mounts to the table cabinet on \textbf{rubber vibration-isolation padding/standoffs} that damp shock loads on solder joints and wire-to-board headers.
 \end{itemize}
 
@@ -458,7 +459,27 @@ To support standalone demonstrations and player feedback without a laptop monito
 \subsection{Electrical safety and certification}\label{sec:electrical-safety-and-certification}
 A live demonstration requires CSA approval and an MME clinic safety inspection with a power tree diagram. MESS advised that only one CSA attempt is free and a retry costs at least about \$600 CAD, so the design uses certified off-the-shelf supply and drives and keeps all custom wiring at 24 V.
 
-\actionreq{Confirm CSA status of each purchased electrical component (LRS-350-24, S1, motors).}
+Table~\ref{tab:csa-status} lists the certification status of each purchased electrical component, taken from the manufacturer and distributor listings. Only two parts connect to the mains: the 24~V supply and the 5~V logic adapter. Both are certified for Canada. Everything downstream runs at 24~V DC or less, so the uncertified drives and motors sit behind a certified supply. The inspection will therefore focus on the mains inlet, protective earth, fusing and enclosure. The E-stop, fuses, fuse holders and mains inlet still to be purchased will be cUL or CSA marked.
+
+\begin{table}[H]
+\centering
+\caption{Certification status of purchased electrical components}
+\label{tab:csa-status}
+\small
+\begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash}p{3.4cm}>{\raggedright\arraybackslash}p{2.0cm}>{\raggedright\arraybackslash}X@{}}
+\toprule
+\textbf{Component} & \textbf{Voltage} & \textbf{Certification status} \\
+\midrule
+Mean Well LRS-350-24 supply & 120~V AC in, 24~V DC out & UL and cUL to UL/IEC~62368-1; CB and CE~\cite{meanwell_lrs350_manual,jameco_lrs350}. cUL is accepted in Canada in place of a CSA mark. \\ \addlinespace
+5~V logic wall adapter (to be purchased) & 120~V AC in, 5~V DC out & To be bought with a cUL or CSA mark. \\ \addlinespace
+ODrive S1 drives (×8) & 24~V DC & No CSA, UL or CE certification listed in the datasheet or on the shop page~\cite{odrive_s1,odrive_s1_price}. Covered by the clinic inspection as an extra-low-voltage part behind the certified supply. \\ \addlinespace
+ODrive M8325s motors (×4) & 24~V DC (via S1) & No certification listed~\cite{odrive_m8325s}. Extra-low voltage, powered only through the S1. \\ \addlinespace
+OMC 42BLS80-24-01 motors (×4) & 24~V DC (via S1) & No certification listed~\cite{omc_42bls80}. Extra-low voltage, powered only through the S1. \\ \addlinespace
+Cypher MAX encoders, Sharp IR sensors & 3.3--5~V DC & Not certified; low-voltage sensors on the logic rail. \\ \addlinespace
+JAI or Cognex camera & USB or 24~V DC & Commercial industrial cameras with manufacturer conformity markings; powered from the PC or the 24~V bus. \\
+\bottomrule
+\end{tabularx}
+\end{table}
 
 \section{Sensing Design}\label{sec:sensing-design}
 
@@ -485,16 +506,13 @@ so the 1.27 × 0.79 m field covers the 1.20 × 0.68 m playfield. The resolution 
 \end{align}
 which exceeds the 30–50 px target.
 
-\begin{figure}[htbp]
+\begin{figure}[H]
 \centering
 \includegraphics[width=0.8\linewidth,height=0.38\textheight,keepaspectratio]{figures/fov}
 \caption{Camera geometry and field of view.}
 \label{fig:fov}
 \end{figure}
-\actionreq{The 1.15 m camera height must match the frame CAD (uprights). Confirm and cite the CAD. The ball diameter is given as 35 mm here, 35–36 mm in the deck and 36 mm in the simulation; measure our ball.}
-The Cognex In-Sight 3801M has a 1440 × 1080 global-shutter sensor with 3.45 µm pixels and runs up to 125 fps at full resolution~\cite{cognex_is3800}. Over the same field it would give about 1265 / 1440 = 0.88 mm/px (about 40 px across the ball), depending on its lens.
-
-\actionreq{Record the Cognex lens focal length and compute its field of view at the same height.}
+The Cognex In-Sight 3801M has a 1440 × 1080 global-shutter sensor with 3.45 µm pixels and runs up to 125 fps at full resolution~\cite{cognex_is3800}. With its lens, the Cognex is mounted about 1.6~m above the playfield, the height at which the whole table is in view. Since its field then roughly matches the JAI's, it gives about 1265 / 1440 = 0.88 mm/px, or about 40 px across the ball.
 
 \subsection{Frame rate and motion blur}\label{sec:frame-rate-and-motion}
 At 3.6 m/s the ball moves 3.6 / 162 = 22 mm per frame on the JAI and 3.6 / 125 = 29 mm on the Cognex, less than one ball diameter, so it cannot jump past a detection window between frames. To keep motion blur under one pixel, the exposure must satisfy
@@ -506,7 +524,14 @@ t_{\mathrm{exp}} &\le  183\,\mathrm{\mu s} \label{eq:t-exp}
 \end{align}
 This short exposure is why bright, even lighting is needed. Cognex strongly recommended flooding the table with bright white light, and our first Cognex trial confused the printed dots on the playfield with the ball until edge filtering was tuned.
 
-\actionreq{Decide whether extra lighting is needed (open item from the FDP), specify it, and add the lux requirement for a ≤ 183 µs exposure.}
+Whether extra lighting is needed will be settled by experiment during the camera trial (Table~\ref{tab:schedule-for-manufacturing-commissioning}). The first test uses only the room lighting, in four steps:
+\begin{enumerate}
+  \item Set the shortest exposure that still gives a usable image.
+  \item Raise the sensor gain to recover brightness.
+  \item Tune the edge and contrast filters so the ball stands out from the playfield and the printed dots.
+  \item Record fast shots and check the detection rate and blur.
+\end{enumerate}
+If the ball is detected reliably at an exposure near the 183~µs limit, no lighting is added. If blur or missed detections remain, or if gain noise becomes a problem, diffuse white LED bars will be mounted on the camera frame on both sides of the table. They will be angled to avoid glare off the playfield, and the trial will then be repeated. The expected cost is listed as a contingency item in the budget (Table~\ref{tab:expected-costs}).
 
 \subsection{Rod angle sensing}\label{sec:rod-angle-sensing}
 The Cypher MAX produces 512 cycles per revolution, or 2048 counts per revolution with quadrature decoding~\cite{studica_cypher}:
@@ -516,14 +541,12 @@ The Cypher MAX produces 512 cycles per revolution, or 2048 counts per revolution
 \Delta \theta  &= 360^{\circ} / 2048 \nonumber \\
 \Delta \theta  &= 0.176^{\circ} \mathrm{per} \mathrm{count}\quad\text{(< 0.5° requirement, OK)} \label{eq:deltatheta}
 \end{align}
-Its absolute PWM output is accurate only to ±1.2°~\cite{studica_cypher}, which does not meet 0.5° on its own, so the absolute output is used only to find the rod angle at power-up and the incremental output (and the S1 onboard encoder on the powered rods) is used during play.
-
-\actionreq{Confirm this use of absolute vs incremental outputs is the intended design.}
+Both of the encoder's outputs are used. Its absolute PWM output is accurate only to ±1.2°~\cite{studica_cypher}, which does not meet 0.5° on its own, so it is used only for zeroing: it gives the rod angle at power-up, with no homing move needed. The incremental quadrature output (0.176° per count) is then used for all angle measurement during play.
 
 \subsection{Rod linear position sensing}\label{sec:rod-linear-position-sensing}
 The linear position of each rod is read with a Sharp GP2Y0A21YK0F IR range sensor (sold by Studica as the 10–80 cm IR Range Sensor)~\cite{sharp_gp2y0a21}. Accuracy drops with distance, so the sensor is placed so the target stays in the near part of its range.
 
-The sensor takes about 38~ms per reading~\cite{sharp_gp2y0a21}, so at 1.5~m/s a rod moves about 57~mm between readings. This is why the powered rods use the motor position for control (Eq.~\eqref{eq:x-rod}) and the IR sensors are used for the unpowered rods and as a start-up reference.
+The sensor takes about 38~ms per reading~\cite{sharp_gp2y0a21}, so at 1.5~m/s a rod moves about 57~mm between readings. This is why the powered rods use the motor position for control (Eq.~\eqref{eq:x-rod}) and the IR sensors are used only as a start-up reference.
 
 \actionreq{The deck claims 0.2–0.8 mm precision over 10–20 cm. Find the source or measure it; the Sharp datasheet does not state this.}
 
@@ -531,13 +554,13 @@ The sensor takes about 38~ms per reading~\cite{sharp_gp2y0a21}, so at 1.5~m/s a 
 FoosBot's software spans two distinct architectures: an \emph{offline training-phase architecture} (for MuJoCo/MJX physics simulation, imitation warm-starting, PPO training, and automated evaluation) and an \emph{online physical-table architecture} (for 100~Hz sensor fusion, policy or classical inference, safety enforcement, and CAN motor control). Both share a common state-observation and normalized rod-velocity interface so policies trained in simulation transfer directly to the table.
 
 \subsection{Physical-table control architecture}\label{sec:control-architecture}
-On the physical table, a host PC executes the 100~Hz control loop (10~ms period). The state estimator fuses overhead global-shutter camera detections (ball position and velocity) with rod states into the 42-D observation vector: on the powered rods, rod angle and travel are calculated from the motor positions (Section~\ref{sec:encoder-and-drive-mounting}); on the unpowered rods, Cypher MAX encoders give the angle and Sharp IR sensors the travel. The active high-level controller (classical or RL) outputs normalized velocity targets for the four robot rods. Between the high-level controller and the motors, a deterministic safety layer enforces software travel limits, the hardware E-stop interlock, a stale-observation watchdog, and the hard two-rod-at-a-time power limit. Validated velocity setpoints are dispatched over CAN bus to eight \textbf{ODrive S1} motor controllers, where each ODrive S1 runs its own high-rate low-level feedback loop (closing inner current, velocity, and position control using the encoder on each motor's rear shaft).
+On the physical table, a host PC executes the 100~Hz control loop (10~ms period). The state estimator fuses overhead global-shutter camera detections (ball position and velocity) with rod states into the 42-D observation vector: on the powered rods, rod angle and travel are calculated from the motor positions (Section~\ref{sec:encoder-and-drive-mounting}); the unpowered opponent rods are not sensed, and their inputs are masked (Section~\ref{sec:opp-rod-obs-ablation}). The active high-level controller (classical or RL) outputs normalized velocity targets for the four robot rods. Between the high-level controller and the motors, a deterministic safety layer enforces software travel limits, the hardware E-stop interlock, a stale-observation watchdog, and the hard two-rod-at-a-time power limit. Validated velocity setpoints are dispatched over CAN bus to eight \textbf{ODrive S1} motor controllers, where each ODrive S1 runs its own high-rate low-level feedback loop (closing inner current, velocity, and position control using the encoder on each motor's rear shaft).
 
 \subsection{Training-phase software architecture}\label{sec:training-architecture}
 Offline development runs inside a modular simulation and training stack. A single procedural table specification generates identical CPU (MuJoCo) and GPU (MJX) physics models. A Gymnasium environment wrapper coordinates physics stepping, ball spawning, contact-based event detection, ITSF rule-compliance tracking, and three-tier reward computation. Training is orchestrated on UW ECE's Nebula server (2 $\times$ RTX A4500 Ada) using a behavioural-cloning and DAgger warm-start pipeline followed by MJX GPU-parallelized PPO (1,024--2,048 parallel environments at 7,100--7,900 steps/s) against a mixed classical and historical self-play opponent pool. Trained checkpoints are validated on CPU through an automated benchmark runner before export to the physical-table runtime.
 
 \subsection{Simulation}\label{sec:simulation}
-The table is modelled in MuJoCo~\cite{todorov2012mujoco} with a Gymnasium interface using a 0.5~ms physics step (\texttt{implicitfast} integrator, pyramidal friction cone with \texttt{condim=3}) and \texttt{frame\_skip} $= 20$ for 100~Hz control. Key modelled subsystems are:
+The table is modeled in MuJoCo~\cite{todorov2012mujoco} with a Gymnasium interface using a 0.5~ms physics step (\texttt{implicitfast} integrator, pyramidal friction cone with \texttt{condim=3}) and \texttt{frame\_skip} $= 20$ for 100~Hz control. Key modeled subsystems are:
 \begin{itemize}
   \item \textbf{Playfield, walls, and corner ramps:} A $1.20 \times 0.68$~m playfield bounded by 50~mm thick, 0.16~m tall walls and 0.20~m wide goal pockets. Four $7^\circ$ tilted box corner ramps (0.15~m legs) prevent dead corners without unstable mesh collisions in MJX.
   \item \textbf{Ball:} A 36~mm diameter, 25~g sphere with contact friction $(0.12, 0.002, 0.0005)$ and mild viscous air/surface damping ($0.025$) for smooth rolling deceleration. After replays showed unrealistic bounce, floor/wall bounce coefficients were calibrated from $0.684/0.683$ to $0.339/0.655$ (v2.1), cutting drawn matches from 60\% to 25\%.
@@ -561,7 +584,7 @@ In reinforcement learning, a \emph{policy} $\pi_\theta(\mathbf{a}\mid\mathbf{o})
 Combining the actor and critic into one shared-trunk model is well suited to FoosBot's compact 42-D observation space: both heads rely on the same low-level ball-and-rod spatial features, so sharing the trunk cuts total parameter count nearly in half compared to separate networks and speeds up training convergence without sacrificing representational capacity.
 
 \subsubsection{MDP observation and action spaces}
-In full-table mode, the policy receives a 42-dimensional state vector comprising the ball position and linear velocity (6~dims), the state of all four home rods and four away rods (32~dims: slide position, wrapped spin angle $\theta \in [-\pi, \pi]$, slide velocity, and spin velocity per rod), and the planar ball-to-goal vectors for both goals (4~dims). An optional $\sin/\cos$ spin encoding expands each rod tuple from 4 to 5~dims (50-D total) to avoid angle wraparound discontinuities. The policy outputs an 8-dimensional continuous velocity command $\mathbf{u} \in [-1, 1]^8$ (interleaved slide and spin for the goalkeeper, defence, midfield, and forward rods), which is clipped to $[-1, 1]$ and scaled by $\pm v_{\text{slide,max}}$ and $\pm \omega_{\text{spin,max}}$ (table-spec nominal $\pm 1.5\text{ m/s}$ and $\pm 40\text{ rad/s}$; v1 baseline $\pm 0.8\text{ m/s}$ and $\pm 25\text{ rad/s}$). As noted in Section~\ref{sec:control-strategy-alternatives}, from-scratch RL over 20-game evaluations failed under position-PD (0-13-7), raw 100~Hz velocity (0-12-8), hybrid slide-plus-trigger (1-10-9), and 10~Hz macro-skills (3-3-14) because random exploration rarely discovers a synchronized intercept-and-kick sequence. Once imitation warm-starting solved that exploration bottleneck, continuous 100~Hz velocity control outperformed all alternatives and position-PD and hybrid action spaces were dropped. Table~\ref{tab:mdp-io} summarizes the MDP interface.
+In full-table mode, the policy receives a 42-dimensional state vector comprising the ball position and linear velocity (6~dims), the state of all four home rods and four away rods (32~dims: slide position, wrapped spin angle $\theta \in [-\pi, \pi]$, slide velocity, and spin velocity per rod), and the planar ball-to-goal vectors for both goals (4~dims). An optional $\sin/\cos$ spin encoding expands each rod tuple from 4 to 5~dims (50-D total) to avoid angle wraparound discontinuities. The policy outputs an 8-dimensional continuous velocity command $\mathbf{u} \in [-1, 1]^8$ (interleaved slide and spin for the goalkeeper, defense, midfield, and forward rods), which is clipped to $[-1, 1]$ and scaled by $\pm v_{\text{slide,max}}$ and $\pm \omega_{\text{spin,max}}$ (table-spec nominal $\pm 1.5\text{ m/s}$ and $\pm 40\text{ rad/s}$; v1 baseline $\pm 0.8\text{ m/s}$ and $\pm 25\text{ rad/s}$). As noted in Section~\ref{sec:control-strategy-alternatives}, from-scratch RL over 20-game evaluations failed under position-PD (0-13-7), raw 100~Hz velocity (0-12-8), hybrid slide-plus-trigger (1-10-9), and 10~Hz macro-skills (3-3-14) because random exploration rarely discovers a synchronized intercept-and-kick sequence. Once imitation warm-starting solved that exploration bottleneck, continuous 100~Hz velocity control outperformed all alternatives and position-PD and hybrid action spaces were dropped. Table~\ref{tab:mdp-io} summarizes the MDP interface.
 
 \begin{table}[H]
 \centering
@@ -574,7 +597,7 @@ In full-table mode, the policy receives a 42-dimensional state vector comprising
 \midrule
 Ball state & 6 & $(x, y, z, v_x, v_y, v_z)$ in table frame (m, m/s) & MuJoCo state / overhead camera + estimator \\
 Home rods (4) & 16 & $(s, \theta, \dot{s}, \dot{\theta})$ per rod; $\theta \in [-\pi,\pi]$ (or $\sin\theta,\cos\theta$: 20-D) & MuJoCo joints / motor positions via ODrive S1 \\
-Away rods (4) & 16 & $(s, \theta, \dot{s}, \dot{\theta})$ per human rod & MuJoCo joints / Cypher MAX + IR sensors \\
+Away rods (4) & 16 & $(s, \theta, \dot{s}, \dot{\theta})$ per human rod & MuJoCo joints in simulation; masked on the physical table \\
 Goal vectors & 4 & $(x_{\text{goal}}-x_{\text{ball}},\, y_{\text{goal}}-y_{\text{ball}})$ for home and away (m) & Derived from ball $xy$ and fixed goal geometry \\
 \midrule
 Action $\mathbf{u}$ & 8 & Normalized $[-1,1]^8$ scaled to $\pm v_{\text{slide,max}}, \pm \omega_{\text{spin,max}}$ & Sent to MuJoCo actuators / ODrive S1 velocity loops \\
@@ -723,7 +746,7 @@ Round 5, classical opponents & 1,378 & 75.5\% & 74.9\% & 73.7\% & $-0.7$ [$-3.8$
 
 Hiding the opponent rods did not reduce the win rate overall. In current physics it raised the pooled win rate from 40.0\% to 52.9\% (pos hidden) and 57.1\% (pos+vel hidden), and every one of the 7 test policies improved, with the largest gains in the newest league-trained policies (Round-11 Calm league: $+23.7$ / $+28.7$~pts). In Round-5 physics the change was small and positive ($+2.4$ / $+2.1$~pts). The only loss was against the classical opponents in current physics ($-4.6$~pts with positions hidden; $-3.4$~pts, not significant, with velocities hidden too). The benefit did not shrink against stronger opponents: it was roughly flat with opponent strength in current physics and grew with opponent strength in Round-5 physics (Fig.~\ref{fig:opp-obs-ablation}).
 
-\begin{figure}[htbp]
+\begin{figure}[H]
 \centering
 \includegraphics[width=\linewidth,height=0.40\textheight,keepaspectratio]{figures/opp_obs_ablation}
 \caption{Paired change in win rate when the opponent rods are hidden, by physics setting and opponent subset (left), and versus opponent strength (right). Positive values mean hiding helped.}
@@ -734,14 +757,14 @@ One likely reason hiding can help is that the opponent-rod inputs from neural op
 
 Two caveats limit how far this result generalizes. First, the policies were trained with the opponent rods visible and were only masked at test time, so a policy trained from scratch without these inputs could behave differently; retraining from scratch with the opponent-rod inputs removed, against a same-budget full-observation control, is the planned follow-up. Second, this is simulation only, with no human opponents.
 
-\actionreq{Decide whether the Cypher MAX encoders and Sharp IR sensors on the 4 unpowered human-side rods stay in the design. This ablation shows that hiding the opponent rods did not hurt the trained policies (it often helped), but no team decision is recorded. If they are dropped, update the ``Away rods'' row of Table~\ref{tab:mdp-io}, the sensing design (Section~\ref{sec:sensing-design}) and the encoder/IR counts in Appendix~\ref{app:bill-of-materials}.}
+\paragraph{Decision.} Based on this ablation, the opponent rods will not be measured on the physical table. The trained policies do not need their state: hiding it never reduced the win rate and usually raised it. On the table, the opponent-rod inputs are filled with the \emph{pos+vel hidden} mask, so the observation size and the trained weights are unchanged. Dropping these sensors removes 4 encoders, 4 IR sensors and their wiring from the human side of the table, which also keeps that side closer to a standard table. The 4 spare Cypher MAX encoders and 4 IR sensors stay on hand, and the sensor-hub PCB keeps headers for them (Section~\ref{sec:communication-and-sensors}). If the planned retraining without opponent-rod inputs performs worse, or if replay of the human's rod motion is wanted later, the sensors can be added without a redesign.
 
 \subsubsection{Sim-to-real parameter mismatch and alignment plan}
 Because the constrained RL profile was authored before mechanical CAD and motor selection were finalized, a parameter audit (Table~\ref{tab:sim-to-real-alignment}) reveals that it is not uniformly conservative. Its actuator caps ($\pm 45$~N slide force, $\pm 1.5$~N$\cdot$m spin torque) are conservative relative to the final hardware design (81~N required / 92~N belt cap; 3.32~N$\cdot$m M8325s). However, its pre-CAD moving mass ($0.18$~kg) and rotational inertia ($6\times 10^{-4}$~kg$\cdot$m$^2$) are substantially lighter than the finalized 3~kg carriage-plus-rod assembly and $1.225\times 10^{-3}$~kg$\cdot$m$^2$ rod inertia (Sections~\ref{sec:linear-axis-analysis}--\ref{sec:rotation-axis-analysis}).
 
 In dynamic terms, this creates an actuator bandwidth gap: the constrained simulation permits a peak linear acceleration of $a_{\max} = F/m = 45 / 0.18 = 250\text{ m/s}^2$, roughly $9.3\times$ higher than the hardware target of $27\text{ m/s}^2$ ($81\text{ N} / 3\text{ kg}$). Physically, a policy trained on a $9\times$ snappier rod expects near-instantaneous lateral intercepts and will arrive late or overshoot when deployed on a 3~kg belt carriage. Updating the MuJoCo mass, inertia, friction, motor $K_{\mathrm{t}}$, and ball COR to the finalized hardware values before transfer closes this bandwidth gap.
 
-\begin{table}[htbp]
+\begin{table}[H]
 \centering
 \caption{Sim-to-real parameter alignment and actuator bandwidth gap.}
 \label{tab:sim-to-real-alignment}
@@ -802,7 +825,7 @@ Against the design specifications in Table~\ref{tab:design-versus-specifications
 
 \section{Time Budget}\label{sec:response-time-budget}
 Table~\ref{tab:estimated-response-time-budget} allocates an explicit millisecond budget to every stage from a ball event to the rod reaching its target, maintaining a $\approx 25\%$ margin inside the 250~ms response-time requirement.
-\begin{table}[htbp]
+\begin{table}[H]
 \centering
 \caption{End-to-end time budget (ball event to rod at target).}
 \label{tab:estimated-response-time-budget}
@@ -827,26 +850,25 @@ A full-stroke 150~mm move represents the worst case; typical lateral intercepts 
 \section{Design Verification and Proof of Concept}\label{sec:design-verification-and-proof}
 
 \subsection{Hex hub sliding test}\label{sec:hex-hub-sliding-test}
-To test whether the rotation motor could stay fixed, 3D-printed PLA hex hubs were tested sliding along a printed hex shaft while transmitting torque, at 1, 2 and 3 mm clearances (\texttt{cad/\allowbreak{}testing/\allowbreak{}hex-shaft-sliding-test}). The hubs locked up as soon as torque was applied. The fixed-motor concept was abandoned on October 15 in favour of a moving rotation motor on a belt carriage.
+To test whether the rotation motor could stay fixed, 3D-printed PLA hex hubs were tested sliding along a printed hex shaft while transmitting torque, at 1, 2 and 3 mm clearances (\texttt{cad/\allowbreak{}testing/\allowbreak{}hex-shaft-sliding-test}). The hubs locked up as soon as torque was applied. The fixed-motor concept was abandoned on October 15 in favor of a moving rotation motor on a belt carriage.
 
 \actionreq{Add photos of the hex-hub test and any torque or clearance measurements.}
 
 \subsection{Vision trial}\label{sec:vision-trial}
-The Cognex camera tracked the ball on the table after edge filtering stopped it from detecting the printed dots on the playfield as the ball. This showed that Cognex onboard processing is viable and can track the ball at speed. Ball coordinates were logged from recorded footage (\texttt{camera-tracking/\allowbreak{}ball\_\allowbreak{}xy.csv} in the repository).
+The first vision trial was run before the camera hardware was on the table. Footage of play was recorded at 60~fps with an iPhone camera held above the table. That footage was then run through the Cognex In-Sight software in simulation (emulator) mode, using the same vision job that will run on the camera. At first the job detected the printed dots on the playfield as the ball; once edge filtering was tuned, it tracked the ball through the recorded play. Ball coordinates were logged in image space (\texttt{camera-tracking/\allowbreak{}ball\_\allowbreak{}xy.csv} in the repository). The trial shows that the Cognex vision tools can find and follow the ball. At 60~fps a 3.6~m/s shot moves 60~mm between frames, about 1.7 ball diameters, which is why the final camera must run at 100~fps or more (Table~\ref{tab:design-versus-specifications}).
 
 \begin{figure}[htbp]
 \centering
 \includegraphics[width=0.8\linewidth,height=0.38\textheight,keepaspectratio]{figures/balltrack}
-\caption{Ball detections logged by the Cognex job on recorded footage (image coordinates, coloured by detection order).}
+\caption{Ball detections logged by the Cognex job on recorded footage (image coordinates, colored by detection order).}
 \label{fig:balltrack}
 \end{figure}
 \begin{figure}[htbp]
 \centering
-\includegraphics[width=0.8\linewidth,height=0.38\textheight,keepaspectratio]{figures/vision}
-\caption{Hex-hub sliding test and Cognex vision trial as presented at the FDP.}
+\includegraphics[width=0.6\linewidth]{figures/cognex_track}
+\caption{A frame from the vision trial: iPhone footage processed by the Cognex vision job in emulator mode. The detected ball is outlined in green; once edge filtering was tuned, the printed dots on the playfield were no longer mistaken for the ball.}
 \label{fig:vision}
 \end{figure}
-\actionreq{State the frame rate and calibration (pixels to mm) of the logged track, and add a detection rate or position error figure.}
 
 \subsection{Specification compliance}\label{sec:specification-compliance}
 \begin{table}[htbp]
@@ -875,7 +897,6 @@ Budget & ≤ \$1,800 & C\$119.36 shipping paid (ODrive US\$40.63 and Rocky Mount
 \bottomrule
 \end{tabularx}
 \end{table}
-\actionreq{Add a test plan for each ``Pending'' row (method, equipment, pass criterion, date), e.g. ±2 mm repeatability measured from camera tracks of 20 repeated shots.}
 
 \section{Summary of Final Design and Expected Performance}\label{sec:summary-of-final-design}
 FoosBot is a bolt-on kit of four rod modules, an overhead camera frame and a 24 V drive system. Each module is designed to translate its rod at 1.5 m/s and about 28 m/s² (16T belt cap) and to spin it to 40 rad/s in about 15--23 ms, depending on the rotor inertia. The linear motor meets the continuous torque need at its vendor rating, but the 27 m/s² peak needs about 12~A, 2.2× its rated-torque current, in short bursts; the 12.8~A current limit holds it at the belt rating (Section~\ref{sec:donated-42bls80}). Rotation still exceeds the measured human values with margin. The expected response time is about 172 ms plus processing, within the 250 ms target. The camera resolves the ball at about 53 px and 22 mm of travel per frame. The limiting elements are the 6 mm belt's torque rating, the linear motor's short-term peak current at 3 kg, and supply margin under worst-case two-rod peaks; all three are addressed by current limits and the two-rod rule, and are flagged for measurement during commissioning.

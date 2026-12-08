@@ -16,8 +16,6 @@ Rod inertia & 1.225×10⁻³; 6×10⁻⁴ kg·m² & Sponsor spec and analysis; R
 Classical difficulty levels & 3 classical presets (easy, medium, hard); Scripted is a separate policy, not a fourth classical level & This report and \texttt{controller.py}; earlier FDP/RL-review wording said four \\
 IR linear precision & 0.2–0.8 mm at 10–20 cm; not stated & FDP deck; Sharp datasheet \\
 Linear motors & Donated units are 42BLS80-24-01 (0.185 N·m rated, no published peak); earlier FDP used 42BLS04 (0.25 N·m rated, 0.75 N·m peak) & This report, Sections~\ref{sec:linear-axis-analysis}--\ref{sec:donated-42bls80}; vendor page~\cite{omc_42bls80} \\
-Cypher MAX encoder count & 12 (``across the eight rods and four linear axes''); 8 & Section~\ref{sec:communication-and-sensors} (custom sensor-hub PCB, also 1.2~A encoder load at 3.3~V); Appendix~\ref{app:bill-of-materials} (BOM) and the sponsored-hardware table now also list 12 (8 + 4 extra sponsored by Studica on 1 Dec 2026). The remaining mismatch is Section~\ref{sec:encoder-and-drive-mounting} assigns separate Cypher MAX encoders only to the 4 unpowered rods, with the powered rods read from their motor positions \\
-Opponent (human-side) rod sensing & Cypher MAX + IR on the 4 unpowered rods (to record the human's play for replay); ablation shows hiding opponent rods did not hurt trained policies, and the team has not recorded a decision on these sensors & Section~\ref{sec:sensing-design} and Alternatives (sensing options); Section~\ref{sec:opp-rod-obs-ablation} \\
 \bottomrule
 \end{tabularx}
 \end{table}
