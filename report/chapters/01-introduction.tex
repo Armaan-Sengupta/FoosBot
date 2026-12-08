@@ -115,7 +115,7 @@ Whereas engineering constraints act as binary pass/fail gates, design criteria (
 Shot repeatability & High & $\pm 2$~mm on the ball's path & Enables consistent drill reproduction \\
 Adjustable difficulty & High & $\ge 3$ selectable tiers; top tier $\ge 80\%$ win rate vs.\ classical baseline (unconstrained) and competitive under hardware limits / vs.\ skilled humans & Matches beginner through competitive player ability (Classical presets + RL checkpoints/scaling) \\
 Rod sensing accuracy & High & $\le 0.5^\circ$ angle; $\le 1$~mm linear on the 4 powered rods & Required for closed-loop control, state estimation, and replay \\
-Camera coverage \& resolution & High & Full playfield coverage; 30--50~px across ball & Reliable ball detection at $\ge 3.6$~m/s \\
+Camera coverage & High & Full playfield in view & Reliable ball detection at $\ge 3.6$~m/s \\
 Speed margin \& moving mass & High & Maximize speed margin; minimize carriage inertia & Drives GT2 belt and direct-drive pancake motor selection (Table~\ref{tab:linear-actuation-comparison-relative}) \\
 Backlash \& mechanical complexity & Medium & Minimize drive backlash, part count, and assembly complexity & Favors direct-drive rotation and belt translation over gearboxes/ball splines \\
 Cost \& part availability & Medium & Minimize out-of-pocket spend; leverage sponsored hardware & Keeps project well within \$1,800~CAD budget \\
@@ -170,7 +170,7 @@ The patent search on Google Patents was used mainly as a research tool, to learn
 \textbf{Patent (holder, status)} & \textbf{What it covers} & \textbf{Relevance to FoosBot} \\
 \midrule
 DE 102 12 475 B4~\cite{pat_de10212475} (Univ.\ Freiburg, KiRo robot; expired) & Table football machine: a camera or sensors track the ball and figures, and motors translate and rotate the rods. & Closest prior art. Its rotation motor is fixed and drives a sliding shaft, the approach our hex-hub test rejected (Section~\ref{sec:hex-hub-sliding-test}). \\ \addlinespace
-DE 10 2004 001 127 B4~\cite{pat_de102004001127} (ASP Gauselmann; lapsed) & The same machine with an IR camera under a transparent playfield. & Avoids occlusion but needs a modified playfield, so FoosBot uses an overhead camera. \\ \addlinespace
+DE 10 2004 001 127 B4~\cite{pat_de102004001127} (ASP Gauselmann; lapsed) & The same machine with an IR camera under a transparent playfield. & Avoids occlusion but needs a clear playfield, so FoosBot keeps an overhead camera as the baseline and is testing the JAI under the table. \\ \addlinespace
 WO 2001/041884 A1~\cite{pat_wo2001041884} (Roke Manor Research; ceased) & Multi-camera 3D ball tracking and flight-path prediction (cricket). & The same idea of predicting where the ball will arrive, done in 2D with one camera. \\ \addlinespace
 EP 1 773 057 A1~\cite{pat_ep1773057} (withdrawn) & Sector cameras track a ball and signal when it enters a target zone. & A basis for detecting goals from the camera track. \\ \addlinespace
 CN 105922275 A~\cite{pat_cn105922275} (Univ.\ of Shanghai for Sci.\ \& Tech.; rejected) & Air-hockey robot with linear-axis strikers and a sensor inside the puck. & FoosBot instead keeps a standard ball and tracks it optically. \\ \addlinespace
