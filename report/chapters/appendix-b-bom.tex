@@ -1,32 +1,90 @@
 \chapter{Bill of Materials}\label{app:bill-of-materials}
-\begin{table}[htbp]
-\centering
-\caption{Bill of materials (per table; 4 powered rods)}
-\label{tab:bill-of-materials-per}
-\small
-\begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X@{}}
+Table~\ref{tab:bill-of-materials-per} lists everything needed for one table with four powered rods. It combines the team BOM, the parts sponsors have shipped or committed, parts discussed by the team, and the non-printed parts in the CAD. Quantities are exact counts unless they start with $\sim$. A $\sim$ quantity is an estimate (counted from the CAD and wiring layout) plus a 20\% margin, rounded up. Printed PETG parts are covered by the filament line only. Prices are in Table~\ref{tab:expected-costs}.
+
+{\small
+\begin{xltabular}{\linewidth}{@{}>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}p{2.1cm}>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}p{2.0cm}@{}}
+\caption{Bill of materials (per table; 4 powered rods)}\label{tab:bill-of-materials-per}\\
 \toprule
 \textbf{Item} & \textbf{Qty} & \textbf{Supplier / part} & \textbf{Status} \\
 \midrule
-NEMA 17 BLDC with halls (42BLS, linear) & 4 & ODrive (donated) & Shipping \\
-ODrive M8325s 100KV (rotation) & 4 & ODrive (donated prototypes) & Shipping \\
-ODrive S1 drive & 8 & ODrive (donated, used) & Shipping \\
+\endfirsthead
+\multicolumn{4}{@{}l}{\textit{Table~\ref{tab:bill-of-materials-per} continued}} \\
+\toprule
+\textbf{Item} & \textbf{Qty} & \textbf{Supplier / part} & \textbf{Status} \\
+\midrule
+\endhead
+\midrule
+\multicolumn{4}{r@{}}{\textit{Continued on next page}} \\
+\endfoot
+\bottomrule
+\endlastfoot
+\multicolumn{4}{@{}l}{\textit{Actuation}} \\
+42BLS80-24-01 BLDC with Hall sensors (linear) & 4 & ODrive (donated; OMC StepperOnline part~\cite{omc_42bls80}) & Shipped 4 Dec \\
+ODrive M8325s 100KV (rotation) & 4 & ODrive (donated prototypes)~\cite{odrive_m8325s} & Shipped 4 Dec \\
+ODrive S1 drive & 8 & ODrive (donated, used)~\cite{odrive_s1} & Shipped 4 Dec \\
+Diametric encoder magnet for the S1 onboard encoder & 8 (1 per motor) & ODrive (donated) & Shipped 4 Dec \\
+Brake resistor, 2~$\Omega$, 50~W (1 per S1) & 8 & 1 with a regen clamp from ODrive; 7 to buy & 1 shipped; 7 to buy \\
+S1 heat-spreader plate (ACC-HS04), recommended by ODrive & 8 & ODrive & Optional \\
 250 mm linear slide set & 4 & Studica~\cite{studica_slide} & Donated \\
 GT2 6 mm open belt, 1000 mm & 4 & Studica~\cite{studica_belt} & Donated \\
-GT2 6 mm belt clamp & 8 & Studica & Donated \\
-GT2 16T pulley, 5 mm bore & 4 & Amazon.ca Saipor 16T 5 mm bore, 5-pack (C\$9.99)~\cite{amazon_16t_pulley} & To buy \\
-GT2 idler pulley & 4 & Amazon.ca Saipor toothless 5 mm bore, 5-pack (C\$10.99)~\cite{amazon_idler} & To buy \\
-Cypher MAX encoder & 8 fitted + 4 in reserve (4 extra sponsored 1 Dec 2026) & Studica~\cite{studica_cypher} & Donated \\
+GT2 6 mm belt clamp & 8 & Studica~\cite{studica_clamp} & Donated \\
+GT2 16T pulley, 5 mm bore & 4 (5-pack) & Amazon.ca Saipor 16T~\cite{amazon_16t_pulley} & To buy \\
+GT2 toothless idler pulley with bearings, 5 mm bore & 4 (5-pack) & Amazon.ca Saipor~\cite{amazon_idler} & To buy \\
+\#10 cross-bolt and nut through the rod handle hole (coupler) & 4 & Hardware store & To buy \\
+\midrule
+\multicolumn{4}{@{}l}{\textit{Sensing and vision}} \\
+Cypher MAX encoder & 8 fitted + 4 in reserve & Studica~\cite{studica_cypher} & Donated \\
 IR range sensor 10–80 cm (Sharp GP2Y0A21) & 4 fitted + 4 in reserve & Studica~\cite{sharp_gp2y0a21} & Donated \\
-Mean Well LRS-350-24 & 1 & DigiKey Canada (C\$55.05)~\cite{digikey_lrs350} & To buy \\
-Hardware E-stop & 1 & Amazon.ca 22 mm twist-release, 1 NC + 1 NO contact block ($\sim$C\$20) & To buy \\
-Microcontroller + CAN transceiver & 1 & STM32G474 (NUCLEO-G474RE) + CAN transceiver, on the custom sensor-hub PCB (Section~\ref{sec:communication-and-sensors}) & Selected \\
 JAI GOX-2402M-USB + 6 mm lens & 1 & JAI / Integrys & Loaned \\
 Cognex In-Sight 3801M & 1 & Cognex & Loaned \\
-3030 extrusion frame, M6 T-nuts, M6 × 16 SHCS & – & Extrusion: Rocky Mountain Motion Control (sponsored); M6 hardware: team to buy ($\sim$C\$45) & Extrusion ordered \\
-Printed parts: couplers, enclosures, brackets, IR targets & – & PETG, in-house & In progress \\
-Polycarbonate outer guard & – & 24 × 24 in, 1/8 in clear sheet, e.g.\ Studica or Home Depot Canada ($\sim$C\$50) & To buy \\
-\bottomrule
-\end{tabularx}
-\end{table}
-\actionreq{Complete Table~\ref{tab:bill-of-materials-per} with part numbers and quantities for fasteners, wiring and connectors.}
+Camera cables: USB 3 (JAI); Ethernet and 24 V power/I-O (Cognex) & 1 set & With the loans where supplied, otherwise to buy & To confirm \\
+Host PC & 1 & Team laptop & On hand \\
+\midrule
+\multicolumn{4}{@{}l}{\textit{Power and electronics}} \\
+Mean Well LRS-350-24 supply & 1 & DigiKey Canada~\cite{digikey_lrs350} & To buy \\
+5 V, $\ge 4$ A wall adapter (cUL or CSA marked) & 1 & To be selected & To buy \\
+Fused IEC mains inlet with switch (cUL or CSA marked) & 1 & To be selected & To buy \\
+Hardware E-stop, 22 mm twist-release, 1 NC + 1 NO & 1 & Amazon.ca & To buy \\
+Blade-fuse block, 12-way, and ATC fuses (9: 1 main 15--20 A, 8 branch 10--15 A) & 1 block, $\sim$11 fuses & Amazon.ca & To buy \\
+Sensor-hub PCB: STM32G474 (NUCLEO-G474RE), CAN transceiver, 3.3 V buck, TVS, display, audio amplifier and speaker, buttons, LEDs & 1 & DigiKey Canada~\cite{digikey_nucleo_g474}; 2-layer PCB fab & To buy \\
+Rubber isolation standoffs for the PCB (4) & $\sim$5 & Amazon.ca & To buy \\
+\midrule
+\multicolumn{4}{@{}l}{\textit{Wiring and connectors}} \\
+12--14 AWG main trunk wire, red and black (2 m) & $\sim$3 m & Amazon.ca & To buy \\
+14--16 AWG branch wire, twisted pair to each S1 (8 × 1.5 m × 2) & $\sim$29 m & Amazon.ca & To buy \\
+24 AWG shielded multi-core encoder cable (8 × 1.5 m) & $\sim$15 m & Amazon.ca & To buy \\
+24 AWG 3-core IR sensor cable (4 × 1.5 m) & $\sim$8 m & Amazon.ca & To buy \\
+Twisted-pair CAN cable, daisy-chained through the 8 S1s (8 m) & $\sim$10 m & Amazon.ca & To buy \\
+JST-GH 4-pin pigtails for S1 CAN (2 per S1) & $\sim$20 & Amazon.ca or ODrive & To buy \\
+JST-XH 3-pin connectors (IR, 8 headers) & $\sim$10 & Amazon.ca & To buy \\
+JST-XH encoder connectors (12 headers) & $\sim$15 & Amazon.ca & To buy \\
+XT60 power connector pairs (1 per module) & $\sim$5 & Amazon.ca & To buy \\
+Cable carrier (drag chain) for the moving S1 leads (4 × 0.4 m) & $\sim$2 m & Amazon.ca & To buy \\
+Heat-shrink, cable ties and labels & 1 kit & Amazon.ca & To buy \\
+\midrule
+\multicolumn{4}{@{}l}{\textit{Frame and fabricated parts}} \\
+3030 extrusion: 4 × 1.9 m uprights, 2 × 1.0 m crossbars, 1 × 1.65 m top bar & 7 pieces & Rocky Mountain Motion Control (sponsored) & Ordered \\
+Table-side 3030 bracket, 6061 aluminum (on the cabinet's 3/8 in-16 bolts) & 4 (1 per upright) & Protocase CNC; printed first article & Printed first \\
+Cognex mounting plate, 110 × 110 × 8 mm 6061 & 1 & Protocase CNC & To make \\
+3030 corner brackets, bought per the 7 Dec design review (12) & $\sim$15 & Amazon.ca & To buy \\
+Polycarbonate outer guard, 24 × 24 in, 1/8 in clear (size not yet specified) & 1 sheet & Studica or Home Depot Canada & To buy \\
+PETG filament for printed parts (couplers, enclosures, brackets, IR targets) & $\sim$2 kg & Amazon.ca & To buy \\
+\midrule
+\multicolumn{4}{@{}l}{\textit{Fasteners}} \\
+M3 socket-head screws, 6--16 mm (count below) & $\sim$191 & Amazon.ca assortment & To buy \\
+M3 nuts and washers & $\sim$191 & Amazon.ca assortment & To buy \\
+M5 socket-head screws, 10--30 mm (rod-module structure, belt mounts) & $\sim$116 & Amazon.ca assortment & To buy \\
+M5 nuts and washers & $\sim$116 & Amazon.ca assortment & To buy \\
+M6 × 16 socket-head screws and M6 T-nuts (3030 frame) & $\sim$44 each & Amazon.ca & To buy \\
+\end{xltabular}
+}
+
+The estimated quantities come from these counts before the 20\% margin:
+\begin{itemize}
+  \item \textbf{M3 (159):} 4 per M8325s coupler face (16); 14 per linear slide, 10 on the 250 mm rail at 25 mm pitch plus 4 on the carriage block (56); about 4 per S1 to its motor or enclosure (32); about 4 per encoder enclosure or bracket (32); about 4 per 42BLS80 motor face (16); 3 for the JAI and 4 for the Cognex (7).
+  \item \textbf{M5 (96):} about 22 per rod module for the base, upright, support, motor mount, idler holder, linear connector and the 45° and 90° mounts, plus 2 belt-mount bolts with flanged spacers, for 4 modules.
+  \item \textbf{M6 (36):} 2 per table-side bracket (8), 2 per corner bracket at 6 extrusion joints with 2 brackets each (24), and 2 per camera mount (4).
+  \item \textbf{Corner brackets (12):} 6 extrusion joints with 2 brackets each.
+  \item \textbf{Wire and cable:} runs of about 1.5 m from each rod module to the central electronics, as shown in the item names.
+\end{itemize}
+On 7 Dec the team discussed changing to a 10 mm GT2 belt. The rows above follow the 6 mm design in Section~\ref{sec:belt-capacity}; if the change is made, the belt, belt clamps and 16T pulley change to 10 mm parts.

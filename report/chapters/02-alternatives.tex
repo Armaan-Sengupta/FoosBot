@@ -142,7 +142,7 @@ Sensing options for rod position and angle were: limit switches plus a reference
 
 
 \section{Ball Tracking and Vision Alternatives}\label{sec:vision-alternatives}
-Tracking a 36~mm, 25~g ball moving at $\ge 3.6$~m/s (and up to 10~m/s in tournament play) requires sub-10~ms update latency and millimeter-level spatial accuracy without altering the ball's mass, bounce, or the loaned table's playfield. Six sensing modalities were evaluated (summarized in Table~\ref{tab:ball-tracking-alternatives}):
+Tracking a 35~mm, 25~g ball moving at $\ge 3.6$~m/s (and up to 10~m/s in tournament play) requires sub-10~ms update latency and millimeter-level spatial accuracy without altering the ball's mass, bounce, or the loaned table's playfield. Six sensing modalities were evaluated (summarized in Table~\ref{tab:ball-tracking-alternatives}):
 
 \begin{itemize}
   \item \textbf{Overhead global-shutter camera (Selected):} A downward-facing camera mounted on a bolt-on 3030 aluminum gantry tracks an unmodified ITSF ball without altering the table. A global shutter is mandatory because rolling-shutter cameras shear fast-moving balls at 3.6~m/s; low-frame-rate options (Skygauge $\approx 30$~fps cameras and a prototyped Microsoft Kinect) were rejected on motion blur and latency. Two sponsored industrial cameras met all speed and resolution targets and are retained for a head-to-head trial: the \textbf{JAI GOX-2402M-USB} (162~fps, $1920\times 1200$ raw frames processed on the host PC) and the \textbf{Cognex In-Sight 3801M} (125~fps, onboard vision processor outputting ball coordinates directly). The main residual risk---brief occlusion directly beneath a rod or player figure---is mitigated by velocity prediction in the state estimator.
