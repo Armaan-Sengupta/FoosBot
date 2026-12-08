@@ -28,7 +28,7 @@ The candidate sources give playfield sizes from $1.18 \times 0.68$~m to $1.197 \
 \section{Mechanical Design}\label{sec:mechanical-design}
 
 \subsection{Rod module (rung actuator)}\label{sec:rod-module-rung-actuator}
-Each module mounts on the drive side of the table wall. A Studica 250 mm linear slide carries a carriage; a GT2 6 mm belt runs from a 16-tooth pulley on the fixed 42BLS motor around an idler and is clamped to the carriage with two belt clamps. The M8325s rides on the carriage and drives the rod through a printed coupler. The table's handles are removed (they are held by set screws), and the exposed rod end is used for the coupler.
+Each module mounts on the drive side of the table wall. A Studica 250 mm linear slide carries a carriage; a GT2 10 mm belt runs from a 16-tooth pulley on the fixed 42BLS motor around an idler and is clamped to the carriage with two belt clamps. The M8325s rides on the carriage and drives the rod through a printed coupler. The table's handles are removed (they are held by set screws), and the exposed rod end is used for the coupler.
 
 \begin{figure}[htbp]
 \centering
@@ -193,7 +193,7 @@ using 96 g·cm² for the similar-size 42BLS04~\cite{altek_42bls}, since the 42BL
 \tau_{\mathrm{tot}} &= (3\,\mathrm{kg} + 0.37\,\mathrm{kg}) \times  27\,\mathrm{m/s^{2}} \times  0.00509\,\mathrm{m} \nonumber \\
 \tau_{\mathrm{tot}} &= 0.46\,\mathrm{N{\cdot}m} \label{eq:tau-tot}
 \end{align}
-which is slightly above the 0.43 N·m 16T belt rating in Section~\ref{sec:belt-capacity}. The donated motor's own inertia may differ, as it is not published.
+which is below both the motor's 0.56 N·m short-burst allowance (Section~\ref{sec:donated-42bls80}) and the 0.80 N·m rating of the 10 mm belt (Section~\ref{sec:belt-capacity}). The donated motor's own inertia may differ, as it is not published.
 
 The same calculation shows why the M8325s was not used for the linear axis. ODrive does not publish the M8325s rotor inertia; ODrive advised that on a small pulley the rotor acts like about 4~kg of carriage mass, which corresponds to $J \approx 1.0\times 10^{-4}$~kg·m²:
 \begin{align}
@@ -202,24 +202,31 @@ m_{\mathrm{eq}} &= J_{\mathrm{M8325s}} / r^{2} = 1.0\times 10^{-4} / 2.59\times 
 Because the pulley radius is only 5.09~mm, even a modest rotor inertia becomes a large equivalent mass at the belt. On the linear axis the M8325s rotor would add more than the whole 3~kg carriage, so most of its torque would go into spinning itself. A small NEMA~17 rotor (0.37~kg equivalent) avoids this.
 
 \subsection{Belt capacity}\label{sec:belt-capacity}
-The belt is a Studica GT2 2 mm pitch, 6 mm wide open belt~\cite{studica_belt}, clamped to the carriage. It was checked against the Gates PowerGrip GT3/2MGT ratings in the Gates Light Power and Precision Drive Design Manual~\cite{gates_manual}. From the 6 mm, 16-groove column of the 2MGT rated-torque table (manual p. 18), the rating is 3.82 lb·in at 2800 rpm and 3.66 lb·in at 3200 rpm. Interpolating to 2813 rpm:
+The belt is a GT2 2 mm pitch, 10 mm wide open belt, clamped to the carriage. The design originally used the 6 mm Studica belts donated with the linear slides~\cite{studica_belt}, but their rating was only 5\% above the peak torque need, so the belt was upsized to 10 mm. The belt was checked against the Gates PowerGrip GT3/2MGT ratings in the Gates Light Power and Precision Drive Design Manual~\cite{gates_manual}. Gates tabulates the 2MGT rated torque at its base width and scales other widths with multipliers. From the base-width, 16-groove column of the rated-torque table (manual p. 18), the rating is 3.82 lb·in at 2800 rpm and 3.66 lb·in at 3200 rpm. Interpolating to 2813 rpm:
 
 \begin{align}
-\tau_{\mathrm{belt}} &= \tau (2800) - \left[(2813 - 2800) / (3200 - 2800)\right] \times  \left[\tau (2800) - \tau (3200)\right] \nonumber \\
-\tau_{\mathrm{belt}} &= 3.82 - (13 / 400) \times  (3.82 - 3.66)\,\mathrm{lb{\cdot}in} \nonumber \\
-\tau_{\mathrm{belt}} &= 3.82 - 0.0325 \times  0.16 = 3.81\,\mathrm{lb{\cdot}in} \nonumber \\
-\tau_{\mathrm{belt}} &= 3.81\,\mathrm{lb{\cdot}in} \times  0.1130\,\mathrm{N{\cdot}m/(lb{\cdot}in)} \nonumber \\
-\tau_{\mathrm{belt}} &= 0.43\,\mathrm{N{\cdot}m} \label{eq:tau-belt}
+\tau_{\mathrm{base}} &= \tau (2800) - \left[(2813 - 2800) / (3200 - 2800)\right] \times  \left[\tau (2800) - \tau (3200)\right] \nonumber \\
+\tau_{\mathrm{base}} &= 3.82 - (13 / 400) \times  (3.82 - 3.66)\,\mathrm{lb{\cdot}in} \nonumber \\
+\tau_{\mathrm{base}} &= 3.82 - 0.0325 \times  0.16 = 3.81\,\mathrm{lb{\cdot}in} \nonumber \\
+\tau_{\mathrm{base}} &= 3.81\,\mathrm{lb{\cdot}in} \times  0.1130\,\mathrm{N{\cdot}m/(lb{\cdot}in)} \nonumber \\
+\tau_{\mathrm{base}} &= 0.43\,\mathrm{N{\cdot}m} \nonumber
+\end{align}
+Gates does not list a 10 mm 2MGT width, so its multiplier is interpolated between the listed 9 mm (1.64) and 12 mm (2.32) multipliers:
+\begin{align}
+k_{10} &= k_{9} + \left[(10 - 9) / (12 - 9)\right] \times  (k_{12} - k_{9}) \nonumber \\
+k_{10} &= 1.64 + (1/3) \times  (2.32 - 1.64) = 1.87 \nonumber \\
+\tau_{\mathrm{belt}} &= k_{10} \cdot  \tau_{\mathrm{base}} = 1.87 \times  0.43\,\mathrm{N{\cdot}m} \nonumber \\
+\tau_{\mathrm{belt}} &= 0.80\,\mathrm{N{\cdot}m} \label{eq:tau-belt}
 \end{align}
 \begin{align}
 \tau_{\mathrm{min}} &< \tau_{\mathrm{belt}} \nonumber \\
-0.41\,\mathrm{N{\cdot}m} &< 0.43\,\mathrm{N{\cdot}m}\quad\text{(OK, margin 0.43 / 0.41 = 1.05×)} \label{eq:tau-min-2}
+0.41\,\mathrm{N{\cdot}m} &< 0.80\,\mathrm{N{\cdot}m}\quad\text{(OK, margin 0.80 / 0.41 = 1.95×)} \label{eq:tau-min-2}
 \end{align}
-The rated working tension for 2MGT 6 mm long-length belting on a 16-groove sprocket is 39 lb = 173 N, the same as for 20 grooves (Table~6 of~\cite{gates_manual}):
+Including the reflected rotor inertia (0.46 N·m, Eq.~\eqref{eq:tau-tot}), the margin is 0.80 / 0.46 = 1.74×. Gates lists a rated working tension for 2MGT long-length belting on a 16-groove sprocket of 39 lb = 173 N at the base width, the same as for 20 grooves (Table~6 of~\cite{gates_manual}). The 10 mm belt is wider and rated higher, so 173 N is used as a conservative bound:
 
 \begin{align}
 F &< T_{\mathrm{a}} \nonumber \\
-81\,\mathrm{N} &< 173\,\mathrm{N}\quad\text{(OK, margin 173 / 81 = 2.1×)} \label{eq:f-2}
+81\,\mathrm{N} &< 173\,\mathrm{N}\quad\text{(OK, margin at least 173 / 81 = 2.1×)} \label{eq:f-2}
 \end{align}
 The torque ratings assume 6 or more teeth in mesh on the small sprocket~\cite{gates_manual}. With 180° of wrap on the 16T pulley:
 
@@ -228,30 +235,30 @@ The torque ratings assume 6 or more teeth in mesh on the small sprocket~\cite{ga
 \mathrm{TIM} &= (180^{\circ} / 360^{\circ}) \times  16 \nonumber \\
 \mathrm{TIM} &= 8 \ge  6\quad\text{(OK, no de-rating)} \label{eq:tim}
 \end{align}
-The drive's current limit is set so the motor cannot exceed the belt's torque rating (Section~\ref{sec:donated-42bls80}). The acceleration available at the cap (rotor inertia neglected) is
+With the 10 mm belt, the belt is no longer the limiting element: the drive's current limit is set by the motor's 0.56 N·m short-burst allowance (Section~\ref{sec:donated-42bls80}), which is below the belt rating. The acceleration available at that limit, including the reflected rotor inertia, is
 
 \begin{align}
-a_{\mathrm{cap}} &= \tau_{\mathrm{belt}} / (r \cdot  m) \nonumber \\
-a_{\mathrm{cap}} &= 0.43\,\mathrm{N{\cdot}m} / (0.00509\,\mathrm{m} \times  3\,\mathrm{kg}) \nonumber \\
-a_{\mathrm{cap}} &= 0.43 / 0.0153 \nonumber \\
-a_{\mathrm{cap}} &= 28\,\mathrm{m/s^{2}} \label{eq:a-cap}
+a_{\mathrm{cap}} &= \tau_{\mathrm{lim}} / \left[r \cdot  (m + m_{\mathrm{eq}})\right] \nonumber \\
+a_{\mathrm{cap}} &= 0.56\,\mathrm{N{\cdot}m} / (0.00509\,\mathrm{m} \times  3.37\,\mathrm{kg}) \nonumber \\
+a_{\mathrm{cap}} &= 0.56 / 0.0172 \nonumber \\
+a_{\mathrm{cap}} &= 33\,\mathrm{m/s^{2}} \label{eq:a-cap}
 \end{align}
-Gates also gives a belt-length correction factor for its rated-torque tables. That factor accounts for flex fatigue in endless belts running continuously around their sprockets, and it de-rates short belts because each tooth passes the sprockets more often. It is not applied here. The FoosBot belt is an open length clamped to the carriage that moves back and forth over a 150~mm stroke and never runs a full circuit, so the governing check for it is Gates' allowable working tension for long-length belting (Table~6 of~\cite{gates_manual}), which the 81~N peak meets with 2.1× margin. The 0.43~N·m rated torque is kept as a conservative cap on motor torque. The 1.05× torque margin does not include a service factor for shock loads (hard kicks). The design uses the donated 6 mm Studica GT2 belts with the 16T pulleys already in the CAD, and the ODrive current limit is set to the 0.43 N·m belt rating (12.8~A, Section~\ref{sec:donated-42bls80}) so the motor cannot exceed the belt cap.
+Gates also gives a belt-length correction factor for its rated-torque tables. That factor accounts for flex fatigue in endless belts running continuously around their sprockets, and it de-rates short belts because each tooth passes the sprockets more often. It is not applied here. The FoosBot belt is an open length clamped to the carriage that moves back and forth over a 150~mm stroke and never runs a full circuit, so the governing check for it is Gates' allowable working tension for long-length belting (Table~6 of~\cite{gates_manual}), which the 81~N peak meets with at least 2.1× margin. The rated torque is still used as a conservative check. Its 1.95× margin (1.74× with rotor inertia) leaves room for a service factor for shock loads (hard kicks), which the original 6 mm belt, at 1.05×, did not.
 
-A wider GT2 belt would raise the rating without increasing the motor torque the way a 20T pulley would (0.52 N·m peak need and only 1.14× belt margin at 6 mm). Table~\ref{tab:belt-width-margins} records that comparison. Those wider options were not adopted: the 6 mm belts are already on hand, and if the belt limits rail speed in practice the 42BLS80-24-01 becomes limiting at the same time. The planned upgrade in that event is a stronger motor with larger-diameter pulleys on a GT5 belt, which can supply the extra torque those pulleys require.
+Widening the belt raises the rating without increasing the motor torque, which a 20T pulley would do (0.52 N·m peak need). Table~\ref{tab:belt-width-margins} compares the widths. The 10 mm belt was selected; a 12 mm belt would add belt margin but no usable acceleration, because the motor's 0.56 N·m burst allowance is already below the 10 mm rating. If the 42BLS80-24-01 limits rail speed in practice, the planned upgrade is a stronger motor with larger-diameter pulleys on a GT5 belt, which can supply the extra torque those pulleys require.
 
 \begin{table}[htbp]
 \centering
-\caption{16T belt torque rating versus width (Gates 2MGT multipliers on the 6 mm rating at 2813 rpm). The 6 mm belt is the selected design; wider rows are the alternatives that were considered and not adopted.}
+\caption{16T belt torque rating versus width (Gates 2MGT multipliers on the base-width rating at 2813 rpm). The 10 mm belt is the selected design; the 6 mm row is the original donated belt it replaced.}
 \label{tab:belt-width-margins}
 \small
 \begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X@{}}
 \toprule
 \textbf{Width} & \textbf{Multiplier} & \textbf{Rating} & \textbf{Margin vs 0.41 N·m} \\
 \midrule
-6 mm (selected) & 1.00 & 0.43 N·m & 1.05× \\
+6 mm (original, replaced) & 1.00 & 0.43 N·m & 1.05× \\
 9 mm (Gates listed) & 1.64 & 0.70 N·m & 1.7× \\
-10 mm (interpolated) & 1.87 & 0.80 N·m & 1.9× \\
+10 mm (selected, interpolated) & 1.87 & 0.80 N·m & 1.95× \\
 12 mm (Gates listed) & 2.32 & 1.00 N·m & 2.4× \\
 \bottomrule
 \end{tabularx}
@@ -295,9 +302,9 @@ The real no-load speed is slightly below the ideal back-EMF speed because of the
 I &= \tau / K_{\mathrm{t}} \nonumber \\
 I_{\mathrm{rated}} &= 0.185 / 0.0336 = 5.5\,\mathrm{A} \nonumber \\
 I_{\mathrm{peak}} &= 0.41 / 0.0336 = 12.2\,\mathrm{A} \nonumber \\
-I_{\mathrm{lim}} &= 0.43 / 0.0336 = 12.8\,\mathrm{A}\quad\text{(ODrive current limit, belt cap)} \label{eq:i-42bls80}
+I_{\mathrm{lim}} &= 0.56 / 0.0336 = 16.5\,\mathrm{A}\quad\text{(ODrive current limit, motor burst allowance)} \label{eq:i-42bls80}
 \end{align}
-The 12.8~A limit is within the ODrive S1's 20~A free-air motor-current rating~\cite{odrive_s1}. Against the requirements already derived in this section:
+The 16.5~A limit is within the ODrive S1's 20~A free-air motor-current rating~\cite{odrive_s1}. Against the requirements already derived in this section:
 
 \begin{table}[htbp]
 \centering
@@ -319,7 +326,7 @@ No-load belt speed (5900 rpm) & 3.9 m/s & 3.1 m/s \\
 \bottomrule
 \end{tabularx}
 \end{table}
-The selected pulley is 16T. The speed target is met (1.4×). The 0.41~N·m peak needs 12.2~A, about 2.2× the rated-torque current. It is drawn only in short bursts, and the motor can spend up to 20\% of its time at peak torque without exceeding its rated heating (Section~\ref{sec:continuous-torque}). Since no peak torque is published, a common rule of thumb of 3× the rated torque was used as the short-burst limit: 3 × 0.185 = 0.56~N·m (16.5~A). The peak need is inside this allowance, and the 12.8~A current limit keeps the motor below both it and the belt rating. The 20T column is kept only for comparison with the earlier analysis.
+The selected pulley is 16T. The speed target is met (1.4×). The 0.41~N·m peak needs 12.2~A, about 2.2× the rated-torque current. It is drawn only in short bursts, and the motor can spend up to 20\% of its time at peak torque without exceeding its rated heating (Section~\ref{sec:continuous-torque}). Since no peak torque is published, a common rule of thumb of 3× the rated torque was used as the short-burst limit: 3 × 0.185 = 0.56~N·m (16.5~A). The peak need is inside this allowance, so the ODrive current limit is set to 16.5~A. The 10 mm belt's 0.80~N·m rating is above this limit, so the motor, not the belt, is the limiting element. The 20T column is kept only for comparison with the earlier analysis.
 
 \section{Rotation Axis Analysis}\label{sec:rotation-axis-analysis}
 
@@ -768,7 +775,7 @@ Two caveats limit how far this result generalizes. First, the policies were trai
 \paragraph{Decision.} Based on this ablation, the opponent rods will not be measured on the physical table. The trained policies do not need their state: hiding it never reduced the win rate and usually raised it. On the table, the opponent-rod inputs are filled with the \emph{pos+vel hidden} mask, so the observation size and the trained weights are unchanged. Dropping these sensors removes 4 encoders, 4 IR sensors and their wiring from the human side of the table, which also keeps that side closer to a standard table. The 4 spare Cypher MAX encoders and 4 IR sensors stay on hand, and the sensor-hub PCB keeps headers for them (Section~\ref{sec:communication-and-sensors}). If the planned retraining without opponent-rod inputs performs worse, or if replay of the human's rod motion is wanted later, the sensors can be added without a redesign.
 
 \subsubsection{Sim-to-real parameter mismatch and alignment plan}
-Because the constrained RL profile was authored before mechanical CAD and motor selection were finalized, a parameter audit (Table~\ref{tab:sim-to-real-alignment}) reveals that it is not uniformly conservative. Its actuator caps ($\pm 45$~N slide force, $\pm 1.5$~N$\cdot$m spin torque) are conservative relative to the final hardware design (81~N required / 92~N belt cap; 3.32~N$\cdot$m M8325s). These caps are training limits only and are not binding on the hardware: the slide force and spin torque used for design are the values from the hardware analysis (Sections~\ref{sec:linear-axis-analysis} and~\ref{sec:rotation-axis-analysis}). However, its pre-CAD moving mass ($0.18$~kg) and rotational inertia ($6\times 10^{-4}$~kg$\cdot$m$^2$) are substantially lighter than the finalized 3~kg carriage-plus-rod assembly and $1.225\times 10^{-3}$~kg$\cdot$m$^2$ rod inertia (Sections~\ref{sec:linear-axis-analysis}--\ref{sec:rotation-axis-analysis}).
+Because the constrained RL profile was authored before mechanical CAD and motor selection were finalized, a parameter audit (Table~\ref{tab:sim-to-real-alignment}) reveals that it is not uniformly conservative. Its actuator caps ($\pm 45$~N slide force, $\pm 1.5$~N$\cdot$m spin torque) are conservative relative to the final hardware design (81~N required / 110~N at the drive current limit; 3.32~N$\cdot$m M8325s). These caps are training limits only and are not binding on the hardware: the slide force and spin torque used for design are the values from the hardware analysis (Sections~\ref{sec:linear-axis-analysis} and~\ref{sec:rotation-axis-analysis}). However, its pre-CAD moving mass ($0.18$~kg) and rotational inertia ($6\times 10^{-4}$~kg$\cdot$m$^2$) are substantially lighter than the finalized 3~kg carriage-plus-rod assembly and $1.225\times 10^{-3}$~kg$\cdot$m$^2$ rod inertia (Sections~\ref{sec:linear-axis-analysis}--\ref{sec:rotation-axis-analysis}).
 
 In dynamic terms, this creates an actuator bandwidth gap: the constrained simulation permits a peak linear acceleration of $a_{\max} = F/m = 45 / 0.18 = 250\text{ m/s}^2$, roughly $9.3\times$ higher than the hardware target of $27\text{ m/s}^2$ ($81\text{ N} / 3\text{ kg}$). Physically, a policy trained on a $9\times$ snappier rod expects near-instantaneous lateral intercepts and will arrive late or overshoot when deployed on a 3~kg belt carriage. Updating the MuJoCo mass, inertia, friction, motor $K_{\mathrm{t}}$, and ball COR to the finalized hardware values before transfer closes this bandwidth gap.
 
@@ -782,7 +789,7 @@ In dynamic terms, this creates an actuator bandwidth gap: the constrained simula
 \toprule
 \textbf{Parameter} & \textbf{Unconstrained Sim} & \textbf{Constrained Sim} & \textbf{Final Hardware} & \textbf{Implication} \\
 \midrule
-Peak slide force & $\pm 120$~N & $\pm 45$~N & 81~N req.\ (92~N cap) & Sim force is conservative ($\approx 0.5\times$ belt cap) \\
+Peak slide force & $\pm 120$~N & $\pm 45$~N & 81~N req.\ (110~N cap) & Sim force is conservative ($\approx 0.4\times$ drive cap) \\
 Peak spin torque & $\pm 10$~N$\cdot$m & $\pm 1.5$~N$\cdot$m & 3.32~N$\cdot$m cont. & Sim torque is conservative ($0.45\times$ M8325s) \\
 Carriage + rod mass & 2.0~kg (bar) & 0.18~kg & $\approx 3.0$~kg & Pre-CAD mass is $16.7\times$ too light \\
 Rotational inertia & $6\times 10^{-4}$~kg$\cdot$m$^2$ & $6\times 10^{-4}$~kg$\cdot$m$^2$ & $1.225\times 10^{-3}$~kg$\cdot$m$^2$ & Hardware spin inertia is $2.0\times$ higher \\
@@ -887,8 +894,8 @@ Response time & < 250 ms & ≈ 172 ms + processing (Table~\ref{tab:estimated-res
 Rod rotation speed & ≥ 40 rad/s & 251 rad/s ideal, ≈196 rad/s with S1 modulation, at 24 V & Met by analysis \\
 Rotation torque & 0.49 N·m & 3.32 N·m continuous (6.8×) & Met by analysis \\
 Rod linear speed & ≥ 1.2 m/s (design 1.5) & 1.5 m/s at 2813 rpm; 2.13 m/s at rated speed (16T) & Met by analysis \\
-Rod linear acceleration & 27 m/s² & ≈28 m/s² at the 16T belt cap, 3 kg (1.05×) & Marginal by analysis \\
-Belt load & – & 81 N < 173 N working tension (2.1×); 0.41 < 0.43 N·m; 8 teeth in mesh (16T) & Met by analysis \\
+Rod linear acceleration & 27 m/s² & ≈33 m/s² at the 16.5 A motor current limit, 3 kg plus rotor inertia (1.2×) & Met by analysis \\
+Belt load & – & 81 N < 173 N working tension (≥2.1×); 0.41 < 0.80 N·m, 10 mm belt (1.95×); 8 teeth in mesh (16T) & Met by analysis \\
 Shot repeatability & ±2 mm & Not yet measured & Pending single-rod demo \\
 Difficulty & Adjustable & Classical presets; RL 40\% vs Hard (sim, constrained) & Sim yes; real pending \\
 Camera coverage & Full 1.20 × 0.68 m playfield in view & 1.27 × 0.79 m field (JAI at 1.15 m) & Met by analysis \\
@@ -901,4 +908,4 @@ Budget & ≤ \$1,800 & C\$119.36 paid to date; expected spend $\sim$C\$657 inclu
 \end{table}
 
 \section{Summary of Final Design and Expected Performance}\label{sec:summary-of-final-design}
-FoosBot is a bolt-on kit of four rod modules, an overhead camera frame and a 24 V drive system. Each module is designed to translate its rod at 1.5 m/s and about 28 m/s² (16T belt cap) and to spin it to 40 rad/s in about 16 ms including the rotor inertia. The 27 m/s² linear peak needs about 12~A, 2.2× the linear motor's rated-torque current, in short bursts that stay within its rated heating; the 12.8~A current limit holds it at the belt rating (Section~\ref{sec:donated-42bls80}). Rotation still exceeds the measured human values with margin. The expected response time is about 172 ms plus processing, within the 250 ms target. The camera keeps the whole playfield in view at 0.66 mm/px, and the ball moves at most 22 mm per frame. The limiting elements are the 6 mm belt's torque rating, the linear motor's short-term peak current at 3 kg, and supply margin under worst-case two-rod peaks; all three are addressed by current limits and the two-rod rule, and are flagged for measurement during commissioning.
+FoosBot is a bolt-on kit of four rod modules, an overhead camera frame and a 24 V drive system. Each module is designed to translate its rod at 1.5 m/s and about 33 m/s² (motor current limit) and to spin it to 40 rad/s in about 16 ms including the rotor inertia. The 27 m/s² linear peak needs about 12~A, 2.2× the linear motor's rated-torque current, in short bursts that stay within its rated heating; the 16.5~A current limit holds it at the motor's assumed short-burst allowance, below the 10 mm belt's rating (Section~\ref{sec:donated-42bls80}). Rotation still exceeds the measured human values with margin. The expected response time is about 172 ms plus processing, within the 250 ms target. The camera keeps the whole playfield in view at 0.66 mm/px, and the ball moves at most 22 mm per frame. The belt was upsized from 6 mm to 10 mm, so it is no longer a limiting element. The remaining limits are the linear motor's short-term peak current at 3 kg and supply margin under worst-case two-rod peaks; both are addressed by current limits and the two-rod rule, and are flagged for measurement during commissioning.
