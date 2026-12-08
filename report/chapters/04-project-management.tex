@@ -32,7 +32,7 @@ Demonstration & Symposium demo and documentation & Mar 2027 & All \\
 \end{figure}
 
 \section{Budget}\label{sec:budget}
-The funding is \$1,800 CAD: \$600 course funding, \$1,000 seed funding and a \$200 donation from Gastronomous. Almost all major hardware is sponsored or loaned (Table~\ref{tab:sponsored-and-loaned-hardware}), so the expected spending is limited to small parts, shipping and contingency.
+The funding is \$1,800 CAD: \$600 course funding, \$1,000 seed funding and a \$200 donation from Gastronomous. Almost all major hardware is sponsored or loaned (Table~\ref{tab:sponsored-and-loaned-hardware}), so the expected spending is limited to small parts, shipping and contingency. Amounts below are in Canadian dollars unless marked US\$. US-dollar amounts are converted at the Bank of Canada daily rate for 7 Dec 2026 (1~US\$ = 1.4239~C\$)~\cite{boc_fx}. A $\sim$ before a value marks an estimate; all other values are list prices, sponsor terms or amounts paid.
 
 \begin{figure}[htbp]
 \centering
@@ -42,46 +42,60 @@ The funding is \$1,800 CAD: \$600 course funding, \$1,000 seed funding and a \$2
 \end{figure}
 \begin{table}[htbp]
 \centering
-\caption{Sponsored and loaned hardware with approximate notional value (current list prices, new condition; lenses, cables and shipping excluded)}
+\caption{Sponsored and loaned hardware with notional value (current list prices, new condition; lenses, cables and shipping excluded unless noted)}
 \label{tab:sponsored-and-loaned-hardware}
 \small
-\begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash}p{2.6cm}>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}p{4.6cm}@{}}
+\begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash}p{2.6cm}>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}p{5.4cm}@{}}
 \toprule
-\textbf{Sponsor} & \textbf{Contribution} & \textbf{Approx.\ notional value} \\
+\textbf{Sponsor} & \textbf{Contribution} & \textbf{Notional value} \\
 \midrule
-ODrive Robotics & 8 used S1 drives, 4 M8325s motors, 4 42BLS80-24-01 motors, encoder magnets & $\approx$ US\$1,880 (8 × \$149 S1~\cite{odrive_s1_price}, 4 × \$149 M8325s~\cite{odrive_m8325s}, 4 × $\approx$\$24 for the 42BLS80's listed replacement~\cite{omc_42bsa78}) \\
-Studica & 4 × 250 mm linear slides, GT2 belts, belt clamps, 8 encoders, 8 IR sensors & $\approx$ US\$600 (4 × \$24.99 slides~\cite{studica_slide}, 8 × \$47.99 Cypher MAX~\cite{studica_cypher_price}, 8 × \$11.99 IR sensors~\cite{studica_ir_price}, belts $\approx$ \$22~\cite{studica_belt}) \\
-JAI / Integrys & GOX-2402M-USB camera with 6 mm lens (demo loan) & $\approx$ C\$1,080 camera body~\cite{edmund_gox2402} \\
-Cognex & In-Sight 3801M camera (loan) & Not publicly listed (quote only) \\
+ODrive Robotics & 8 used S1 drives, 4 M8325s motors, 4 42BLS80-24-01 motors, encoder magnets & US\$1,880 (C\$2,677): 8 × US\$149 S1~\cite{odrive_s1_price}, 4 × US\$149 M8325s~\cite{odrive_m8325s}, 4 × $\approx$US\$24 for the 42BLS80's listed replacement~\cite{omc_42bsa78} \\
+Studica & 4 × 250 mm linear slides, GT2 belts, belt clamps, 12 Cypher MAX encoders, 8 IR sensors & C\$1,181.82 (pre-tax): 4 × C\$32.99 slides~\cite{studica_slide}, 2 × C\$14.33 belt 2-packs~\cite{studica_belt}, 8 × C\$7.16 belt clamps~\cite{studica_clamp}, 12 × C\$68.86 Cypher MAX~\cite{studica_cypher_ca}, 8 × C\$17.20 IR sensors~\cite{studica_ir_ca} \\
+JAI / Integrys & GOX-2402M-USB camera with 6 mm lens (demo loan) & $\approx$C\$1,080 camera body~\cite{edmund_gox2402} \\
+Cognex & In-Sight 3801M camera (loan) & $\sim$US\$8,500 (C\$12,103), indicative third-party listing for the In-Sight 3800 series~\cite{cognex_is3800_price} \\
+Rocky Mountain Motion Control & 3030 T-slot extrusion for the camera frame (1 × 4 m bar, cut to 4 × 1.9 m, 2 × 1.0 m, 1 × 1.65 m), sponsored & C\$569, valued at E3 machine-shop prices \\
+Protocase & Manufacturing sponsorship credit (materials included) & C\$500 in-kind credit \\
 UW ECE & Nebula training server (2 × RTX A4500 Ada) & Compute access; not priced \\
-Protocase & Manufacturing sponsorship credit (materials included) & Credit; amount not stated \\
-Gastronomous & \$200 donation & C\$200 \\
+Gastronomous & \$200 cash donation (counted in the \$1,800 funding) & C\$200 \\
 \midrule
-\textbf{Total (priced items)} & & $\approx$ US\$2,480 + C\$1,280 \\
+\textbf{Total in-kind and loaned (excluding the Gastronomous cash)} & & C\$6,008 without the Cognex loan; C\$18,111 with it \\
 \bottomrule
 \end{tabularx}
 \end{table}
 \begin{table}[htbp]
 \centering
-\caption{Expected costs}
+\caption{Expected costs against the \$1,800 CAD budget. $\sim$ marks an estimate; amounts to buy exclude tax, which is added as a separate line.}
 \label{tab:expected-costs}
 \small
-\begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X@{}}
+\begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash}X c >{\raggedright\arraybackslash}p{4.6cm}@{}}
 \toprule
-\textbf{Item} & \textbf{Qty} & \textbf{Unit cost} & \textbf{Total} & \textbf{Source} \\
+\textbf{Item} & \textbf{Qty} & \textbf{Cost (CAD)} \\
 \midrule
-GT2 16T pulley, 5 mm bore & 4 (+ spares) & \tbd{price} & \tbd{} & To be selected (5 mm bore, to match the 42BLS80-24-01 shaft) \\
-GT2 idler pulley & 4 & \tbd{price} & \tbd{} & Amazon.ca listing \\
-Mean Well LRS-350-24 supply (or LRS-600-24) & 1 & \tbd{price} & \tbd{} & Distributor quote \\
-Microcontroller, CAN transceiver, USB-UART & 1 & \tbd{price} & \tbd{} & Not yet selected \\
-3030 extrusion, T-nuts, fasteners & – & \tbd{price or sponsored?} & \tbd{} & Extrusion supplier \\
-Printing filament (PETG) & – & \tbd{} & \tbd{} & – \\
-Lighting (if needed) & – & \tbd{} & \tbd{} & – \\
-Shipping of donated ODrive hardware & 1 & \$40.63 USD & \$40.63 USD & Stripe receipt, 4 Dec 2026 (INV-2135) \\
-Polycarbonate guard sheet & – & \tbd{} & \tbd{} & – \\
-CSA re-inspection contingency & 1 & ≥ \$600 & \$600 & MESS advice \\
-Contingency & – & – & \tbd{} & – \\
+\multicolumn{3}{@{}l}{\textit{Paid}} \\
+Shipping of donated ODrive hardware (Stripe receipt, 3 Dec 2026, INV-2135) & 1 & US\$40.63 = C\$57.85 \\
+Freight of sponsored 3030 extrusion (Rocky Mountain order RS708944, 1 Dec 2026, incl.\ HST) & 1 & C\$61.51 \\
+\midrule
+\multicolumn{3}{@{}l}{\textit{To buy (list prices)}} \\
+GT2 16T pulley, 5 mm bore (Amazon.ca Saipor 5-pack, C\$9.99~\cite{amazon_16t_pulley}) & 4 (+1 spare) & C\$9.99 \\
+GT2 idler pulley, toothless, 5 mm bore (Amazon.ca Saipor 5-pack, C\$10.99~\cite{amazon_idler}) & 4 (+1 spare) & C\$10.99 \\
+Mean Well LRS-350-24 supply (DigiKey Canada~\cite{digikey_lrs350}) & 1 & C\$55.05 \\
+\midrule
+\multicolumn{3}{@{}l}{\textit{To buy (estimates)}} \\
+Sensor-hub PCB: STM32G474 Nucleo (US\$20.13~\cite{digikey_nucleo_g474}), CAN transceiver, connectors, PCB fabrication, 5 V adapter, UI parts & 1 & $\sim$C\$150 \\
+3030 frame hardware: M6 T-nuts, M6 × 16 SHCS, washers, M6 × 35 bolts (extrusion itself sponsored by Rocky Mountain) & -- & $\sim$C\$45 \\
+Printing filament (PETG), $\sim$1--2 kg at $\sim$C\$18/kg & -- & $\sim$C\$35 \\
+Hardware E-stop, 22 mm twist-release & 1 & $\sim$C\$20 \\
+Polycarbonate guard sheet, 24 × 24 in, 1/8 in (size not specified yet) & -- & $\sim$C\$50 \\
+Lighting, if needed (loan or donation sought; machine-vision bar lights list $\sim$US\$860--950 each if bought) & -- & C\$0 assumed \\
+Miscellaneous wiring, fuses, brake resistors & -- & $\sim$C\$100 \\
+\midrule
+HST (13\%) on items to buy, C\$476.03 × 0.13 & & $\sim$C\$61.88 \\
+\textbf{Expected spend} (paid C\$119.36 + to buy C\$476.03 + HST) & & \textbf{$\sim$C\$657.27} \\
+\textbf{Remaining of \$1,800} & & \textbf{$\sim$C\$1,142.73} \\
+\midrule
+CSA re-inspection contingency, only if a retry is needed (MESS advice) & 1 & C\$600 \\
+\textbf{Remaining if the CSA contingency is used} & & \textbf{$\sim$C\$542.73} \\
 \bottomrule
 \end{tabularx}
 \end{table}
-\actionreq{Fill in Table~\ref{tab:expected-costs} from quotes and the team expense tracker, and add a total versus the \$1,800 budget.}
+
