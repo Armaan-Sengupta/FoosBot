@@ -14,3 +14,4 @@
 *.xdv
 *.pdf
 !main.pdf
+!figures/drawings/*.pdf

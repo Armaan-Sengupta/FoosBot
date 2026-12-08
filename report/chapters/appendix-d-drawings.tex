@@ -1,20 +1,262 @@
 \chapter{Engineering Drawings}\label{app:engineering-drawings}
-The following CAD models exist and need formal drawings:
+This appendix holds the SolidWorks drawings for every custom part and every assembly in the FoosBot CAD (Table~\ref{tab:drawing-index}). Purchased and loaned items are listed in the assembly bills of materials but are not drawn: the foosball table, motors, ODrive S1 controllers, encoders, magnets, the MGN12H linear rail, and the GT2 belt, pulley and idler. All drawings are ANSI B size (17 $\times$ 11 in), use third-angle projection, and are dimensioned in millimetres, with general tolerances in the title block. Each drawing is rotated to fit the page. The source files are in \texttt{cad/drawings/} (\texttt{.SLDDRW}), and full-size PDFs are in \texttt{cad/drawings/pdf/}.
 
-\begin{itemize}
-  \item Assemblies: rod module (rung actuator), camera mount and full table assembly.
-  \item Parts: M8325s rod coupler, M8325s enclosure base and lid with hex adapter, 42BLS Cypher bracket and hex adapter, table-side 3030 bracket, JAI GOX-2402 3030 mount, Cognex IS3800 3030 mount, rod-module brackets (base, upright, support, NEMA mount, idler holder, 45° and 90° mounts).
-\end{itemize}
-\actionreq{Produce SolidWorks drawings (ANSI, title block, tolerances, material, third-angle projection) for every custom part and an exploded assembly drawing with balloons and BOM for the rod module and camera frame. Insert them here. Drawings are 10\% of the grade together with this appendix.}
-\begin{figure}[htbp]
+Printed parts are PETG, as in the BOM (Appendix~\ref{app:bill-of-materials}). Extrusion parts are cut from donated 3030 stock. The table-side bracket and the Cognex plate are machined 6061-T6 aluminum.
+
+\begin{table}[htbp]
 \centering
-\includegraphics[width=0.8\linewidth,height=0.38\textheight,keepaspectratio]{figures/bls_expl}
-\caption{Exploded view of the 42BLS encoder and drive mount (to be replaced by a formal drawing).}
-\label{fig:bls_expl}
-\end{figure}
-\begin{figure}[htbp]
+\caption{Drawing index.}
+\label{tab:drawing-index}
+\small
+\begin{tabularx}{\linewidth}{@{}llXl@{}}
+\toprule
+Dwg.\ no. & Type & Title & Material / source \\
+\midrule
+FB-000 & Assembly & FoosBot top-level assembly (Fig.~\ref{fig:dwg-fb-000}) & See BOM \\
+FB-100 & Assembly & Rod module assembly (Fig.~\ref{fig:dwg-fb-100}) & See BOM \\
+FB-150 & Assembly & 42BLS80 encoder and drive assembly (Fig.~\ref{fig:dwg-fb-150}) & See BOM \\
+FB-160 & Assembly & M8325s encoder and drive assembly (Fig.~\ref{fig:dwg-fb-160}) & See BOM \\
+FB-200 & Assembly & Camera frame assembly (Fig.~\ref{fig:dwg-fb-200}) & See BOM \\
+FB-101 & Part & Base rail, 3030 $\times$ 450 (Fig.~\ref{fig:dwg-fb-101}) & 6063-T5 extrusion \\
+FB-102 & Part & Support rail, 3030 $\times$ 250 (Fig.~\ref{fig:dwg-fb-102}) & 6063-T5 extrusion \\
+FB-103 & Part & Carriage upright (Fig.~\ref{fig:dwg-fb-103}) & PETG, printed \\
+FB-104 & Part & Belt anchor cap (Fig.~\ref{fig:dwg-fb-104}) & PETG, printed \\
+FB-105 & Part & Idler holder (Fig.~\ref{fig:dwg-fb-105}) & PETG, printed \\
+FB-106 & Part & 42BLS80 motor mount (Fig.~\ref{fig:dwg-fb-106}) & PETG, printed \\
+FB-107 & Part & Motor-to-wall bracket (Fig.~\ref{fig:dwg-fb-107}) & PETG, printed \\
+FB-108 & Part & M8325s rod coupler (Fig.~\ref{fig:dwg-fb-108}) & PETG, printed \\
+FB-109 & Part & 3030 45\textdegree{} bracket (Fig.~\ref{fig:dwg-fb-109}) & PETG, printed \\
+FB-110 & Part & 3030 90\textdegree{} bracket (Fig.~\ref{fig:dwg-fb-110}) & PETG, printed \\
+FB-111 & Part & 3030 gusset plate (Fig.~\ref{fig:dwg-fb-111}) & PETG, printed \\
+FB-151 & Part & 42BLS80 encoder bracket (Fig.~\ref{fig:dwg-fb-151}) & PETG, printed \\
+FB-152 & Part & 42BLS80 encoder hex adapter (Fig.~\ref{fig:dwg-fb-152}) & PETG, printed \\
+FB-161 & Part & M8325s enclosure base (Fig.~\ref{fig:dwg-fb-161}) & PETG, printed \\
+FB-162 & Part & M8325s enclosure lid (Fig.~\ref{fig:dwg-fb-162}) & PETG, printed \\
+FB-163 & Part & M8325s encoder hex adapter (Fig.~\ref{fig:dwg-fb-163}) & PETG, printed \\
+FB-201 & Part & Camera frame upright, 3030 $\times$ 1400 (Fig.~\ref{fig:dwg-fb-201}) & 6063-T5 extrusion \\
+FB-202 & Part & Camera frame crossbar, 3030 $\times$ 780.8 (Fig.~\ref{fig:dwg-fb-202}) & 6063-T5 extrusion \\
+FB-203 & Part & Camera frame top bar, 3030 $\times$ 1315 (Fig.~\ref{fig:dwg-fb-203}) & 6063-T5 extrusion \\
+FB-204 & Part & Table-side 3030 bracket (Fig.~\ref{fig:dwg-fb-204}) & 6061-T6, machined \\
+FB-205 & Part & Cognex IS3800 3030 mount plate (Fig.~\ref{fig:dwg-fb-205}) & 6061-T6, machined \\
+FB-206 & Part & JAI GO-X2402 3030 mount (Fig.~\ref{fig:dwg-fb-206}) & PETG, printed \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\clearpage
+\begin{figure}[p]
 \centering
-\includegraphics[width=0.8\linewidth,height=0.38\textheight,keepaspectratio]{figures/m8_expl}
-\caption{Exploded view of the M8325s encoder and drive mount (to be replaced by a formal drawing).}
-\label{fig:m8_expl}
+\includegraphics[angle=90,height=0.9\textheight,width=\linewidth,keepaspectratio]{figures/drawings/FB-000_master}
+\caption{Drawing FB-000: FoosBot top-level assembly.}
+\label{fig:dwg-fb-000}
 \end{figure}
+\clearpage
+
+\begin{figure}[p]
+\centering
+\includegraphics[angle=90,height=0.9\textheight,width=\linewidth,keepaspectratio]{figures/drawings/FB-100_rung-actuator}
+\caption{Drawing FB-100: Rod module assembly.}
+\label{fig:dwg-fb-100}
+\end{figure}
+\clearpage
+
+\begin{figure}[p]
+\centering
+\includegraphics[angle=90,height=0.9\textheight,width=\linewidth,keepaspectratio]{figures/drawings/FB-150_bls42_cypher_full_assembly}
+\caption{Drawing FB-150: 42BLS80 encoder and drive assembly.}
+\label{fig:dwg-fb-150}
+\end{figure}
+\clearpage
+
+\begin{figure}[p]
+\centering
+\includegraphics[angle=90,height=0.9\textheight,width=\linewidth,keepaspectratio]{figures/drawings/FB-160_m8325s_cypher_full_assembly}
+\caption{Drawing FB-160: M8325s encoder and drive assembly.}
+\label{fig:dwg-fb-160}
+\end{figure}
+\clearpage
+
+\begin{figure}[p]
+\centering
+\includegraphics[angle=90,height=0.9\textheight,width=\linewidth,keepaspectratio]{figures/drawings/FB-200_camera-mount}
+\caption{Drawing FB-200: Camera frame assembly.}
+\label{fig:dwg-fb-200}
+\end{figure}
+\clearpage
+
+\begin{figure}[p]
+\centering
+\includegraphics[angle=90,height=0.9\textheight,width=\linewidth,keepaspectratio]{figures/drawings/FB-101_base}
+\caption{Drawing FB-101: Base rail, 3030 $\times$ 450.}
+\label{fig:dwg-fb-101}
+\end{figure}
+\clearpage
+
+\begin{figure}[p]
+\centering
+\includegraphics[angle=90,height=0.9\textheight,width=\linewidth,keepaspectratio]{figures/drawings/FB-102_support}
+\caption{Drawing FB-102: Support rail, 3030 $\times$ 250.}
+\label{fig:dwg-fb-102}
+\end{figure}
+\clearpage
+
+\begin{figure}[p]
+\centering
+\includegraphics[angle=90,height=0.9\textheight,width=\linewidth,keepaspectratio]{figures/drawings/FB-103_linear-connector}
+\caption{Drawing FB-103: Carriage upright.}
+\label{fig:dwg-fb-103}
+\end{figure}
+\clearpage
+
+\begin{figure}[p]
+\centering
+\includegraphics[angle=90,height=0.9\textheight,width=\linewidth,keepaspectratio]{figures/drawings/FB-104_belt-anchor-cap}
+\caption{Drawing FB-104: Belt anchor cap.}
+\label{fig:dwg-fb-104}
+\end{figure}
+\clearpage
+
+\begin{figure}[p]
+\centering
+\includegraphics[angle=90,height=0.9\textheight,width=\linewidth,keepaspectratio]{figures/drawings/FB-105_idler-holder}
+\caption{Drawing FB-105: Idler holder.}
+\label{fig:dwg-fb-105}
+\end{figure}
+\clearpage
+
+\begin{figure}[p]
+\centering
+\includegraphics[angle=90,height=0.9\textheight,width=\linewidth,keepaspectratio]{figures/drawings/FB-106_nema-mount}
+\caption{Drawing FB-106: 42BLS80 motor mount.}
+\label{fig:dwg-fb-106}
+\end{figure}
+\clearpage
+
+\begin{figure}[p]
+\centering
+\includegraphics[angle=90,height=0.9\textheight,width=\linewidth,keepaspectratio]{figures/drawings/FB-107_nema-to-wall}
+\caption{Drawing FB-107: Motor-to-wall bracket.}
+\label{fig:dwg-fb-107}
+\end{figure}
+\clearpage
+
+\begin{figure}[p]
+\centering
+\includegraphics[angle=90,height=0.9\textheight,width=\linewidth,keepaspectratio]{figures/drawings/FB-108_m8325s_rod_coupler}
+\caption{Drawing FB-108: M8325s rod coupler.}
+\label{fig:dwg-fb-108}
+\end{figure}
+\clearpage
+
+\begin{figure}[p]
+\centering
+\includegraphics[angle=90,height=0.9\textheight,width=\linewidth,keepaspectratio]{figures/drawings/FB-109_45deg-mount}
+\caption{Drawing FB-109: 3030 45\textdegree{} bracket.}
+\label{fig:dwg-fb-109}
+\end{figure}
+\clearpage
+
+\begin{figure}[p]
+\centering
+\includegraphics[angle=90,height=0.9\textheight,width=\linewidth,keepaspectratio]{figures/drawings/FB-110_90deg-mount}
+\caption{Drawing FB-110: 3030 90\textdegree{} bracket.}
+\label{fig:dwg-fb-110}
+\end{figure}
+\clearpage
+
+\begin{figure}[p]
+\centering
+\includegraphics[angle=90,height=0.9\textheight,width=\linewidth,keepaspectratio]{figures/drawings/FB-111_Part1}
+\caption{Drawing FB-111: 3030 gusset plate.}
+\label{fig:dwg-fb-111}
+\end{figure}
+\clearpage
+
+\begin{figure}[p]
+\centering
+\includegraphics[angle=90,height=0.9\textheight,width=\linewidth,keepaspectratio]{figures/drawings/FB-151_bls42_cypher_bracket}
+\caption{Drawing FB-151: 42BLS80 encoder bracket.}
+\label{fig:dwg-fb-151}
+\end{figure}
+\clearpage
+
+\begin{figure}[p]
+\centering
+\includegraphics[angle=90,height=0.9\textheight,width=\linewidth,keepaspectratio]{figures/drawings/FB-152_bls42_cypher_hex_adapter}
+\caption{Drawing FB-152: 42BLS80 encoder hex adapter.}
+\label{fig:dwg-fb-152}
+\end{figure}
+\clearpage
+
+\begin{figure}[p]
+\centering
+\includegraphics[angle=90,height=0.9\textheight,width=\linewidth,keepaspectratio]{figures/drawings/FB-161_m8325s_enclosure_base}
+\caption{Drawing FB-161: M8325s enclosure base.}
+\label{fig:dwg-fb-161}
+\end{figure}
+\clearpage
+
+\begin{figure}[p]
+\centering
+\includegraphics[angle=90,height=0.9\textheight,width=\linewidth,keepaspectratio]{figures/drawings/FB-162_m8325s_enclosure_lid}
+\caption{Drawing FB-162: M8325s enclosure lid.}
+\label{fig:dwg-fb-162}
+\end{figure}
+\clearpage
+
+\begin{figure}[p]
+\centering
+\includegraphics[angle=90,height=0.9\textheight,width=\linewidth,keepaspectratio]{figures/drawings/FB-163_m8325s_cypher_hex_adapter}
+\caption{Drawing FB-163: M8325s encoder hex adapter.}
+\label{fig:dwg-fb-163}
+\end{figure}
+\clearpage
+
+\begin{figure}[p]
+\centering
+\includegraphics[angle=90,height=0.9\textheight,width=\linewidth,keepaspectratio]{figures/drawings/FB-201_uprights}
+\caption{Drawing FB-201: Camera frame upright, 3030 $\times$ 1400.}
+\label{fig:dwg-fb-201}
+\end{figure}
+\clearpage
+
+\begin{figure}[p]
+\centering
+\includegraphics[angle=90,height=0.9\textheight,width=\linewidth,keepaspectratio]{figures/drawings/FB-202_crossbar}
+\caption{Drawing FB-202: Camera frame crossbar, 3030 $\times$ 780.8.}
+\label{fig:dwg-fb-202}
+\end{figure}
+\clearpage
+
+\begin{figure}[p]
+\centering
+\includegraphics[angle=90,height=0.9\textheight,width=\linewidth,keepaspectratio]{figures/drawings/FB-203_top-bar}
+\caption{Drawing FB-203: Camera frame top bar, 3030 $\times$ 1315.}
+\label{fig:dwg-fb-203}
+\end{figure}
+\clearpage
+
+\begin{figure}[p]
+\centering
+\includegraphics[angle=90,height=0.9\textheight,width=\linewidth,keepaspectratio]{figures/drawings/FB-204_table_side_3030_bracket}
+\caption{Drawing FB-204: Table-side 3030 bracket.}
+\label{fig:dwg-fb-204}
+\end{figure}
+\clearpage
+
+\begin{figure}[p]
+\centering
+\includegraphics[angle=90,height=0.9\textheight,width=\linewidth,keepaspectratio]{figures/drawings/FB-205_cognex_is3800_3030_mount}
+\caption{Drawing FB-205: Cognex IS3800 3030 mount plate.}
+\label{fig:dwg-fb-205}
+\end{figure}
+\clearpage
+
+\begin{figure}[p]
+\centering
+\includegraphics[angle=90,height=0.9\textheight,width=\linewidth,keepaspectratio]{figures/drawings/FB-206_jai_gox2402_3030_mount}
+\caption{Drawing FB-206: JAI GO-X2402 3030 mount.}
+\label{fig:dwg-fb-206}
+\end{figure}
+\clearpage
+
