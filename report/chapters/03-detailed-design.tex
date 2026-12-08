@@ -860,8 +860,6 @@ A full-stroke 150~mm move represents the worst case; typical lateral intercepts 
 \subsection{Hex hub sliding test}\label{sec:hex-hub-sliding-test}
 To test whether the rotation motor could stay fixed, 3D-printed PLA hex hubs were tested sliding along a printed hex shaft while transmitting torque, at 1, 2 and 3 mm clearances. The hubs locked up as soon as torque was applied. The fixed-motor concept was abandoned on October 15 in favor of a moving rotation motor on a belt carriage.
 
-\actionreq{Add photos of the hex-hub test and any torque or clearance measurements.}
-
 \subsection{Vision trial}\label{sec:vision-trial}
 The first vision trial was run before the camera hardware was on the table. Footage of play was recorded at 60~fps with an iPhone camera held above the table. That footage was then run through the Cognex In-Sight software in simulation (emulator) mode, using the same vision job that will run on the camera. At first the job detected the printed dots on the playfield as the ball; once edge filtering was tuned, it tracked the ball through the recorded play. Ball coordinates were logged in image space. The trial shows that the Cognex vision tools can find and follow the ball. At 60~fps a 3.6~m/s shot moves 60~mm between frames, about 1.7 ball diameters, which is why the final camera must run at 100~fps or more (Table~\ref{tab:design-versus-specifications}).
 
