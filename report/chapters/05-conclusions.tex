@@ -1,0 +1,27 @@
+\chapter{Conclusions and Recommendations}\label{ch:conclusions-and-recommendations}
+FoosBot meets its speed, sensing and coverage specifications by analysis. The donated 42BLS80-24-01 meets the linear continuous torque need at its rating, but the peak needs about 2.2× its rated-torque current in short bursts (Section~\ref{sec:donated-42bls80}), and the 16T belt's torque rating is only 1.05× the peak need, so the drive current is capped at the belt rating. The belt-driven carriage and direct-drive rotation were chosen after testing showed a printed sliding hub could not transmit torque and calculations showed lead screws and commercial actuators were too slow. Simulation demonstrated that an RL agent can beat a strong classical controller (95\% unconstrained, 40\% with realistic limits), and that realistic hardware limits change the game significantly, which justifies training under those limits before hardware transfer.
+
+Recommendations for the next phase:
+
+\begin{itemize}
+  \item Check on the bench the values derived from vendor data (42BLS80-24-01 \ensuremath{K_{\mathrm{t}}}, motor heating at peak current), and weigh the remaining carriage parts.
+  \item Set the linear drive current cap to 12.8~A so the motor cannot exceed the 16T, 6 mm belt's 0.43 N·m rating. If the belt or the 42BLS80-24-01 limits rail speed in practice, replace both with a stronger motor and larger-diameter pulleys on a GT5 belt.
+  \item Align the simulation's actuator limits with the measured hardware before the next training round, then add actuator and camera-noise domain randomization.
+  \item Run the JAI vs Cognex trial with explicit pass/fail criteria (latency, detection rate, position error) and decide on lighting.
+  \item Measure end-to-end latency and shot repeatability on the single-rod prototype before replicating to four rods.
+\end{itemize}
+
+\paragraph{Critical reflection.} The design is sound by analysis, but several of its margins are thin, and a few values had to be approximated; these will be refined as parts arrive and are tested. Three things would be done differently with hindsight:
+\begin{itemize}
+  \item \textbf{Build physical prototypes earlier.} The fixed-rotation-motor concept was only ruled out by the hex-hub test in mid-October. A cheap physical test of each candidate rod drive in the first weeks would have settled the architecture sooner and left more time for the linear axis.
+  \item \textbf{Size the linear drive for margin, not around the donated parts.} The donated 42BLS80-24-01 and the 6~mm GT2 belt shaped the linear drive, and both end up close to their limits: the belt has only 1.05× margin at peak, and the motor needs about 2.2× its rated-torque current in bursts. Free hardware saved money but cost design margin. A drive chosen for the requirement first (for example a GT5 belt with a larger motor) would have been more robust.
+  \item \textbf{Constrain the simulation from the start.} The first policies were trained with unconstrained actuators. Their 95\% win rate fell to 40\% once realistic limits were applied, so much of the early training went into a problem easier than the real one.
+\end{itemize}
+The biggest remaining risks are:
+\begin{itemize}
+  \item \textbf{Linear axis at peak.} Belt torque and motor peak current are held only by a drive current cap.
+  \item \textbf{Sim-to-real transfer.} The policy has never commanded real hardware, and the rotor inertia, $K_{\mathrm{t}}$ and part masses it depends on are still estimates.
+  \item \textbf{Vision.} The ball tracking has only been shown on 60~fps phone footage, and lighting and end-to-end latency on the real camera are untested.
+  \item \textbf{Power and certification.} The supply runs at about 95\% of its rating under a two-rod peak, and only one CSA attempt is free.
+  \item \textbf{Schedule.} The single-rod prototype in January 2027 gates everything after it.
+\end{itemize}

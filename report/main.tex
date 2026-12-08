@@ -1,0 +1,82 @@
+\documentclass[11pt,letterpaper,oneside]{report}
+
+% ---------------------------------------------------------------- packages
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage[margin=1in]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs,tabularx,array}
+\usepackage{xltabular}
+\usepackage[table]{xcolor}
+\usepackage{caption}
+\usepackage{subcaption}
+\usepackage{float}
+\usepackage{textcomp}
+\usepackage{newunicodechar}
+\usepackage{enumitem}
+\usepackage{url}
+\usepackage[nottoc,notlof,notlot]{tocbibind}
+\usepackage[hidelinks]{hyperref}
+\usepackage{xurl}
+
+\captionsetup{font=small,labelfont=bf}
+\setlist{itemsep=2pt,topsep=4pt}
+\numberwithin{equation}{chapter}
+\setlength{\parskip}{4pt}
+\graphicspath{{./}}
+
+\input{macros}
+
+% ---------------------------------------------------------------- document
+\begin{document}
+
+\pagenumbering{alph}
+\begin{titlepage}
+  \centering
+  \vspace*{3cm}
+  {\LARGE\bfseries FoosBot: Autonomous Foosball Training Opponent\par}
+  \vspace{1cm}
+  {\large MTE 481 Final Design Report\par}
+  {\large Group 11, Fall 2026\par}
+  \vspace{1.5cm}
+  {\large
+  Armaan Sengupta (20991907)\\
+  Owen Moogk (21006256)\\
+  Sitansh Mehta (20894627)\\
+  Tessa Pugh (20951889)\par}
+  \vspace{1.5cm}
+  Department of Mechanical and Mechatronics Engineering\\
+  University of Waterloo\par
+  \vspace{0.5cm}
+  Due December 8, 2026\par
+  \vfill
+\end{titlepage}
+
+\pagenumbering{roman}
+\include{chapters/00-executive-summary}
+
+\tableofcontents
+\listoffigures
+\listoftables
+\listofactions
+
+\cleardoublepage
+\pagenumbering{arabic}
+\include{chapters/01-introduction}
+\include{chapters/02-alternatives}
+\include{chapters/03-detailed-design}
+\include{chapters/04-project-management}
+\include{chapters/05-conclusions}
+\include{chapters/06-teamwork}
+
+\nocite{*}
+\bibliographystyle{IEEEtran}
+\bibliography{references}
+
+\include{chapters/appendix-a-calculations}
+\include{chapters/appendix-b-bom}
+\include{chapters/appendix-d-drawings}
+
+\end{document}

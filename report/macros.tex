@@ -1,0 +1,45 @@
+% ---------------------------------------------------------------- action items
+% \actionreq{...}  block-level ACTION REQUIRED note (red box), listed in the List of Action Items
+% \tbd{...}        inline ACTION REQUIRED marker (red text), also listed
+% Delete each call once the item is resolved; the list at the front updates itself.
+\definecolor{arred}{RGB}{200,0,0}
+\newcounter{actionitem}
+\makeatletter
+\newcommand{\listofactions}{%
+  \chapter*{List of Action Items}%
+  \addcontentsline{toc}{chapter}{List of Action Items}%
+  \@starttoc{act}}
+\newcommand{\l@actionitem}{\@dottedtocline{1}{0em}{3.6em}}
+\makeatother
+\newcommand{\addaction}[1]{%
+  \refstepcounter{actionitem}%
+  \addcontentsline{act}{actionitem}{\protect\numberline{AR\theactionitem}#1}}
+\newcommand{\actionreq}[1]{%
+  \par\smallskip\noindent
+  \fcolorbox{arred}{red!8}{\parbox{\dimexpr\linewidth-2\fboxsep-2\fboxrule\relax}{%
+    \addaction{#1}\color{arred}\textbf{ACTION REQUIRED (AR\theactionitem):} #1}}%
+  \par\smallskip}
+\newcommand{\tbd}[1]{%
+  \addaction{\ifx&#1&Value to be confirmed (\ifnum\value{section}=0 Appendix~\thechapter\else Section~\thesection\fi)\else#1\fi}%
+  \textcolor{arred}{\textbf{[AR\theactionitem\ifx&#1&\else: #1\fi]}}}
+\newcommand{\todo}[1]{\actionreq{#1}} % alias
+
+% ---------------------------------------------------------------- unicode in prose
+\newunicodechar{⁴}{\ensuremath{^{4}}}
+\newunicodechar{⁵}{\ensuremath{^{5}}}
+\newunicodechar{⁶}{\ensuremath{^{6}}}
+\newunicodechar{⁻}{\ensuremath{^{-}}}
+\newunicodechar{ₓ}{\ensuremath{_{x}}}
+\newunicodechar{Δ}{\ensuremath{\Delta}}
+\newunicodechar{Ω}{\ensuremath{\Omega}}
+\newunicodechar{α}{\ensuremath{\alpha}}
+\newunicodechar{θ}{\ensuremath{\theta}}
+\newunicodechar{π}{\ensuremath{\pi}}
+\newunicodechar{τ}{\ensuremath{\tau}}
+\newunicodechar{ω}{\ensuremath{\omega}}
+\newunicodechar{−}{\ensuremath{-}}
+\newunicodechar{√}{\ensuremath{\surd}}
+\newunicodechar{≈}{\ensuremath{\approx}}
+\newunicodechar{≤}{\ensuremath{\le}}
+\newunicodechar{≥}{\ensuremath{\ge}}
+\newunicodechar{⟹}{\ensuremath{\Longrightarrow}}

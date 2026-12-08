@@ -1,0 +1,98 @@
+\chapter{Project Management}\label{ch:project-management}
+
+\section{Schedule}\label{sec:schedule}
+\begin{table}[htbp]
+\centering
+\caption{Schedule for manufacturing, commissioning, system testing and data collection}
+\label{tab:schedule-for-manufacturing-commissioning}
+\small
+\begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X@{}}
+\toprule
+\textbf{Phase} & \textbf{Task} & \textbf{Dates} & \textbf{Depends on} \\
+\midrule
+Manufacturing & Receive ODrive drives and motors; Studica slides, belts, encoders, IR sensors & Early Dec 2026 & Sponsor shipments \\
+Manufacturing & Receive 3030 extrusion; print brackets, couplers, enclosures & Dec 2026 & Extrusion delivery (about Dec 10–12) \\
+Manufacturing & Build one rod module & Dec 2026 & Parts above \\
+Commissioning & Motor and drive bring-up; measure \ensuremath{K_{\mathrm{t}}}, set current limits (belt cap) & Dec 2026 – Jan 2027 & Rod module \\
+Commissioning & Encoder and IR calibration; camera trial (JAI vs Cognex), lighting decision & Dec 2026 – Jan 2027 & Camera frame \\
+System testing & Single-rod working (closed-loop tracking and kicking) & Jan 2027 & Commissioning \\
+Manufacturing & Replicate on all 4 rods; Protocase aluminum brackets & Jan – Feb 2027 & Single-rod results \\
+System testing & Full-table integration with classical controller & Feb 2027 & All modules \\
+Data collection & Measure friction, COR, motor lag; sim-to-real validation of RL agent & Feb 2027 & Full table \\
+Data collection & Player trials and tuning; repeatability tests & Feb 2027 & Full table \\
+Demonstration & Symposium demo and documentation & Mar 2027 & All \\
+\bottomrule
+\end{tabularx}
+\end{table}
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.8\linewidth,height=0.38\textheight,keepaspectratio]{figures/gantt}
+\caption{Project schedule at month resolution, derived from Table~\ref{tab:schedule-for-manufacturing-commissioning} (bars indicate planned windows, not exact dates).}
+\label{fig:gantt}
+\end{figure}
+
+\section{Budget}\label{sec:budget}
+The funding is \$1,800 CAD: \$600 course funding, \$1,000 seed funding and a \$200 donation from Gastronomous. Almost all major hardware is sponsored or loaned (Table~\ref{tab:sponsored-and-loaned-hardware}), so the expected spending is limited to small parts, shipping and contingency. Amounts are in Canadian dollars. A $\sim$ before a value marks an estimate; all other values are list prices, sponsor terms or amounts paid.
+
+\begin{table}[htbp]
+\centering
+\caption{Sponsored and loaned hardware with notional value (current list prices, new condition; lenses, cables and shipping excluded unless noted)}
+\label{tab:sponsored-and-loaned-hardware}
+\small
+\begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash}p{2.6cm}>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}p{5.4cm}@{}}
+\toprule
+\textbf{Sponsor} & \textbf{Contribution} & \textbf{Notional value} \\
+\midrule
+ODrive Robotics & 8 used S1 drives, 4 M8325s motors, 4 42BLS80-24-01 motors, encoder magnets & C\$1,697 -- 8 ODrive S1 drives\newline C\$849 -- 4 M8325s motors\newline C\$131 -- 4 42BLS80-24-01 motors \\ \addlinespace
+Studica & 4 × 250 mm linear slides, GT2 belts, belt clamps, 12 Cypher MAX encoders, 8 IR sensors & C\$131.96 -- 4 linear slides\newline C\$28.66 -- 2 GT2 belt 2-packs\newline C\$57.28 -- 8 belt clamps\newline C\$826.32 -- 12 Cypher MAX encoders\newline C\$137.60 -- 8 IR sensors \\ \addlinespace
+JAI / Integrys & GOX-2402M-USB camera with 6 mm lens (demo loan) & C\$1,080 -- GOX-2402M-USB camera \\ \addlinespace
+Cognex & In-Sight 3801M camera (loan) & C\$12,103 -- In-Sight 3801M camera \\ \addlinespace
+Rocky Mountain Motion Control & 3030 T-slot extrusion for the camera frame (1 × 4 m bar, cut to 4 × 1.9 m, 2 × 1.0 m, 1 × 1.65 m), sponsored & C\$569 -- 3030 extrusion \\ \addlinespace
+Protocase & Manufacturing sponsorship credit (materials included) & C\$500 -- manufacturing credit \\ \addlinespace
+Prof.\ James Tung (Neural and Rehabilitation Engineering Lab) & Full-size competition foosball table (loan; to be returned after the project). Probably a Tornado T-3000: no logo or serial plate seen & C\$4,799 -- foosball table \\ \addlinespace
+UW ECE & Nebula training server (2 × RTX A4500 Ada) & Not priced -- server access \\ \addlinespace
+Gastronomous & \$200 cash donation (counted in the \$1,800 funding) & C\$200 -- cash donation \\ \addlinespace
+\midrule
+\multicolumn{2}{@{}l}{\textbf{Total in-kind and loaned (excluding the Gastronomous cash)}} & C\$10,807 without the Cognex loan; C\$22,910 with it \\
+\bottomrule
+\end{tabularx}
+\par\smallskip
+{\raggedright\footnotesize Sources: ODrive S1~\cite{odrive_s1_price}; M8325s~\cite{odrive_m8325s}; 42BLS80-24-01, valued at its listed replacement~\cite{omc_42bsa78}; Studica parts~\cite{studica_slide,studica_belt,studica_clamp,studica_cypher_ca,studica_ir_ca}; JAI camera body~\cite{edmund_gox2402}; Cognex In-Sight 3800 series, indicative third-party listing~\cite{cognex_is3800_price}; 3030 extrusion, E3 machine-shop prices; foosball table, Tornado T-3000 list price at Home Billiards, Vancouver~\cite{homebilliards_t3000}.\par}
+\end{table}
+\begin{table}[htbp]
+\centering
+\caption{Expected costs against the \$1,800 CAD budget. $\sim$ marks an estimate; amounts to buy exclude tax, which is added as a separate line.}
+\label{tab:expected-costs}
+\small
+\begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash}X c >{\raggedright\arraybackslash}p{4.6cm}@{}}
+\toprule
+\textbf{Item} & \textbf{Qty} & \textbf{Cost (CAD)} \\
+\midrule
+\multicolumn{3}{@{}l}{\textit{Paid}} \\
+Shipping of donated ODrive hardware (Stripe receipt, 3 Dec 2026, INV-2135) & 1 & US\$40.63 = C\$57.85 \\
+Freight of sponsored 3030 extrusion (Rocky Mountain order RS708944, 1 Dec 2026, incl.\ HST) & 1 & C\$61.51 \\
+\midrule
+\multicolumn{3}{@{}l}{\textit{To buy (list prices)}} \\
+GT2 16T pulley, 5 mm bore (Amazon.ca Saipor 5-pack, C\$9.99~\cite{amazon_16t_pulley}) & 4 (+1 spare) & C\$9.99 \\
+GT2 idler pulley, toothless, 5 mm bore (Amazon.ca Saipor 5-pack, C\$10.99~\cite{amazon_idler}) & 4 (+1 spare) & C\$10.99 \\
+Mean Well LRS-350-24 supply (DigiKey Canada~\cite{digikey_lrs350}) & 1 & C\$55.05 \\
+\midrule
+\multicolumn{3}{@{}l}{\textit{To buy (estimates)}} \\
+Sensor-hub PCB: STM32G474 Nucleo (US\$20.13~\cite{digikey_nucleo_g474}), CAN transceiver, connectors, PCB fabrication, 5 V adapter, UI parts & 1 & $\sim$C\$150 \\
+3030 frame hardware: M6 T-nuts, M6 × 16 SHCS, washers, M6 × 35 bolts (extrusion itself sponsored by Rocky Mountain) & -- & $\sim$C\$45 \\
+Printing filament (PETG), $\sim$1--2 kg at $\sim$C\$18/kg & -- & $\sim$C\$35 \\
+Hardware E-stop, 22 mm twist-release & 1 & $\sim$C\$20 \\
+Polycarbonate guard sheet, 24 × 24 in, 1/8 in (size not specified yet) & -- & $\sim$C\$50 \\
+Lighting, if needed (loan or donation sought; machine-vision bar lights list $\sim$US\$860--950 each if bought) & -- & C\$0 assumed \\
+Miscellaneous wiring, fuses, brake resistors & -- & $\sim$C\$100 \\
+\midrule
+HST (13\%) on items to buy, C\$476.03 × 0.13 & & $\sim$C\$61.88 \\
+\textbf{Expected spend} (paid C\$119.36 + to buy C\$476.03 + HST) & & \textbf{$\sim$C\$657.27} \\
+\textbf{Remaining of \$1,800} & & \textbf{$\sim$C\$1,142.73} \\
+\midrule
+CSA re-inspection contingency, only if a retry is needed (MESS advice) & 1 & C\$600 \\
+\textbf{Remaining if the CSA contingency is used} & & \textbf{$\sim$C\$542.73} \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
