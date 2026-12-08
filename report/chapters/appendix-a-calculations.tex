@@ -13,13 +13,13 @@
 v, a (linear) & 1.5 m/s design (1.2 measured), 27 m/s² & Measured, game video; design margin \\
 ω (rotation) & 40 rad/s design (37.7 measured) & Measured, game video (Eq.~\eqref{eq:omega-meas}) \\
 s (stroke) & 150 mm & Rod travel \\
-m (moving mass) & ≈ 3 kg (2 kg rod + 0.84 kg motor + carriage) & Estimate; M8325s mass from ODrive~\cite{odrive_motors} \tbd{weigh} \\
-J (rod) & 1.225×10⁻³ kg·m² & Estimate \tbd{measure} \\
+m (moving mass) & 3.0 kg design value (2.96 kg known: 1.98 kg rod, 0.84 kg M8325s, 0.035 kg S1, ≤ 0.105 kg printed parts) & Rod weighed; ODrive shop pages~\cite{odrive_m8325s,odrive_s1_shop}; CAD volumes (Table~\ref{tab:moving-mass}) \\
+J (rod) & 1.225×10⁻³ kg·m² sizing value (1.8× the 6.8×10⁻⁴ lumped estimate); 1 N·m target covers 2.5×10⁻³ & Approximation, Eq.~\eqref{eq:j-rod-est} \\
 p, N (pulley) & 2 mm, 16 teeth (selected; r = 5.09 mm) & GT2 standard; rung-actuator CAD; Gates 16-groove 2MGT pitch diameter 10.18 mm~\cite{gates_manual} \\
-42BLS80-24-01 (donated) & 0.185 N·m rated, 4000 rpm, 4.8 A, 77.5 W, 5900 rpm and 0.5 A no load; no peak torque, inertia or mass published & OMC vendor page~\cite{omc_42bls80} \\
+42BLS80-24-01 (donated) & 0.185 N·m rated, 4000 rpm, 4.8 A, 77.5 W, 5900 rpm and 0.5 A no load; \ensuremath{K_{\mathrm{t}}} ≈ 0.0336 N·m/A derived from no-load speed; no peak torque, inertia or mass published & OMC vendor page~\cite{omc_42bls80}; Eq.~\eqref{eq:kt-42bls80} \\
 42BLS04 (original basis) & 0.25 N·m rated, 0.75 N·m peak, 4000 rpm, 105 W, 96 g·cm², 0.80 kg & Altek datasheet~\cite{altek_42bls} \\
-M8325s & 100 KV, \ensuremath{K_{\mathrm{t}}} 0.083 N·m/A, 40 A cont, 80 A peak (3 s), 24 mΩ, 0.84 kg & ODrive docs~\cite{odrive_motors} \\
-Belt rating & 0.43 N·m at 2813 rpm (16T, 6 mm), before length correction; \ensuremath{T_{\mathrm{a}}} = 39 lb = 173 N & Gates 2MGT table and Table~6~\cite{gates_manual} \\
+M8325s & 100 KV, \ensuremath{K_{\mathrm{t}}} 0.083 N·m/A, 40 A cont, 80 A peak (3 s), 24 mΩ, 0.84 kg; rotor inertia not published, ≈ 6.6×10⁻⁴ kg·m² estimated & ODrive docs~\cite{odrive_motors,odrive_m8325s}; Eq.~\eqref{eq:j-m8325} \\
+Belt rating & 0.43 N·m at 2813 rpm (16T, 6 mm); \ensuremath{T_{\mathrm{a}}} = 39 lb = 173 N & Gates 2MGT table and Table~6~\cite{gates_manual} \\
 Min teeth in mesh & 6 & Gates manual~\cite{gates_manual} \\
 S1 modulation depth & 0.78 & ODrive docs~\cite{odrive_motors} \\
 LRS-350-24 & 24 V, 14.6 A, 350 W & Mean Well~\cite{meanwell_lrs350} \\

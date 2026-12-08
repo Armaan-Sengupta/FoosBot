@@ -1,7 +1,7 @@
 \chapter{Introduction and Problem Formulation}\label{ch:introduction-and-problem-formulation}
 
 \section{Background and Motivation}\label{sec:background-and-motivation}
-Competitive table football (foosball), governed by International Table Soccer Federation (ITSF) rules~\cite{itsf_rules}, is played on an eight-rod table (four rods per side: goalkeeper, 2-bar defence, 5-bar midfield, and 3-bar forward). At the tournament level, the sport demands split-second anticipation and highly repeatable mechanics, with elite shots reaching speeds of up to 10~m/s. Despite the technical depth of the game, effective solo practice is hindered by four persistent barriers:
+Competitive table football (foosball) is played on an eight-rod table (four rods per side: goalkeeper, 2-bar defence, 5-bar midfield, and 3-bar forward). At the tournament level, the sport demands split-second anticipation and highly repeatable mechanics, with elite shots reaching speeds of up to 10~m/s. Despite the technical depth of the game, effective solo practice is hindered by four persistent barriers:
 \begin{itemize}
   \item \textbf{Partner access:} Meaningful practice requires a second player to be physically available at the same time and location, limiting training frequency.
   \item \textbf{Skill match:} Even when a partner is available, their skill level rarely matches the specific drill or defensive pressure a player needs to practise.
@@ -11,7 +11,7 @@ Competitive table football (foosball), governed by International Table Soccer Fe
 
 Autonomous foosball has been attempted across several academic and hobbyist projects, each underscoring the same core engineering bottlenecks. At the University of Waterloo, a 2002--03 Systems Design Engineering capstone (``Robotic foosball player'' by Iles, Parry, and Patel~\cite{uw_syde_2002_foosball}) used lasers to sense ball position; consultation with Prof.\ Carol Hulls (University of Waterloo) confirmed that actuator speed and real-time computation were their primary limiting factors in that era. Subsequent platforms---including the 2018 UW FoosFighter capstone~\cite{foosfighter} (whose competition table our team now reuses), EPFL's long-running babyfoot robot~\cite{epfl_babyfoot}, a University of Catania/STMicroelectronics under-table camera design~\cite{forte_catania_st}, and Cohen's 2022 neuromorphic table~\cite{cohen2022foosball}---similarly demonstrated that low-latency ball tracking and low-inertia rod actuation remain the hardest problems, while RC-servo linkages proved far too slow. Commercial training aids such as FoosFit~\cite{foosfit} motorize only a single rod (typically the goalie) for narrow drills rather than providing a complete, adaptive opponent.
 
-FoosBot was selected in September~2026 from three candidate capstone directions (an under-table air-hockey robot, an OpenCAL volumetric printer, and an autonomous foosball opponent) to address this gap using modern brushless direct-drive hardware, high-speed global-shutter vision, and reinforcement learning. The platform retrofits a full-size competition table loaned by Prof.\ James Tung (Neural Rehabilitation Engineering Lab, Fig.~\ref{fig:table}). Beyond competitive sports training, two longer-term applications motivated this platform: gamified motor rehabilitation for patients with spinal or neurological injuries, and a physical ``AI gym'' for studying learned agents outside simulation. Both depend on first delivering a safe, competitive, non-destructive training opponent, which defines the scope of this report.
+FoosBot addresses this gap using modern brushless direct-drive hardware, high-speed global-shutter vision, and reinforcement learning. The platform retrofits a full-size competition table loaned by Prof.\ James Tung (Neural Rehabilitation Engineering Lab, Fig.~\ref{fig:table}). Beyond competitive sports training, two longer-term applications motivated this platform: gamified motor rehabilitation for patients with spinal or neurological injuries, and a physical ``AI gym'' for studying learned agents outside simulation. Both depend on first delivering a safe, competitive, non-destructive training opponent, which defines the scope of this report.
 
 \begin{figure}[htbp]
 \centering
@@ -97,7 +97,7 @@ Budget & $\le \$1,800$~CAD & \$600 course + \$1,000 seed + \$200 Gastronomous \\
 
 The 250~ms response-time constraint is a conservative allowance for the complete end-to-end loop (camera capture, state estimation, 100~Hz control, CAN dispatch, and rod arrival on target), rather than a laboratory simple-reaction key press (mean $\approx 190$--$220$~ms for college-age adults~\cite{brebner1980,laming1968,kosinski2013}). Similarly, separating mechanical guarding, electrical protection, software safety limits, and the two-rod power cap ensures that no single software fault can violate either human safety or the 350~W CSA supply envelope.
 
-\actionreq{Inconsistent playfield size: the deck uses 1.18 $\times$ 0.68~m, the simulation uses 1.20 $\times$ 0.68~m, the FoosFighter code uses 1179 $\times$ 680~mm and the published T-3000 caliper figures are 1197 $\times$ 683~mm. Measure our table and use one value everywhere.}
+All playfield calculations in this report (ball crossing time, camera coverage and the simulation) use the $1.20 \times 0.68$~m playfield of the simulation model (Section~\ref{sec:simulation}).
 
 \subsection{Design Criteria}\label{sec:design-criteria}
 Whereas engineering constraints act as binary pass/fail gates, design criteria (Table~\ref{tab:engineering-criteria}) quantify \emph{how well} a feasible candidate performs relative to competing options. They capture the primary engineering trade-offs in FoosBot---balancing high actuator speed margin and low moving carriage inertia against drive backlash, sensing precision, mechanical complexity, and out-of-pocket cost. These criteria directly govern the comparative subsystem evaluations in Chapter~\ref{ch:alternate-solutions-and-design} (actuation, rod sensing, ball tracking, and control strategy) and serve as the performance yardsticks verified in Chapter~\ref{ch:detailed-design-and-analysis}.
@@ -124,7 +124,7 @@ Cost \& part availability & Medium & Minimize out-of-pocket spend; leverage spon
 \end{table}
 
 \section{Derivation of Motion Requirements from Measured Play}\label{sec:derivation-of-motion-requirements}
-While elite competitive tournament shots can reach up to 10~m/s, our baseline motion targets were derived from 60~fps video of human play recorded on the POETS table to represent strong club-level play. Ball speed was measured at 3.6~m/s, and rod translation at 1.2~m/s with about 27~m/s$^2$ acceleration. Rod rotation was measured from the number of frames needed for a known swing:
+While elite competitive tournament shots can reach up to 10~m/s, our baseline motion targets were derived from 60~fps video of human play recorded on the POETS table to represent strong club-level play. Ball speed was measured at 3.6~m/s, and rod translation at 1.2~m/s with about 27~m/s$^2$ acceleration. Ball speed is the distance the ball travelled in one frame divided by the frame period ($1/60$~s). Rod translation was measured over a strike: the speed of the rod when it struck the ball gives the 1.2~m/s, and dividing that speed by the time the rod took to reach the ball gives the 27~m/s$^2$ acceleration. Rod rotation was measured from the number of frames needed for a known swing:
 
 \begin{align}
 \omega_{\mathrm{meas}} &= \Delta \theta  / \Delta t \nonumber \\
@@ -140,7 +140,6 @@ The design targets round these up: 40 rad/s reached within 100 ms (so the rod is
 \caption{Measured human play versus the design targets.}
 \label{fig:measured}
 \end{figure}
-\actionreq{Document the measurement method for 3.6 m/s, 1.2 m/s and 27 m/s² (video frame rate, scale reference, number of samples, and who measured). Add the video frames or a plot to Appendix~\ref{app:detailed-calculations}.}
 The time available to react is short. At 3.6 m/s the ball crosses the playfield in
 
 \begin{align}

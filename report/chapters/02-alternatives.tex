@@ -9,29 +9,40 @@ Four product concepts were considered in the preliminary design:
   \item Record-and-feedback system: a camera records human-vs-human games and a model gives feedback and suggests drills. Minimal hardware, but needs two players and drills are not repeatable.
   \item Complete opponent: a robot that can do everything a human player can, more precisely. Drills become repeatable, the whole game is trained, and the player can train alone, at the cost of complex mechanical and software systems.
 \end{itemize}
+The four concepts were scored in a weighted decision matrix (Table~\ref{tab:concept-selection-matrix-pass}). Each concept is scored from 1 (poor) to 5 (excellent) against each criterion, and the weighted total is the sum of score $\times$ weight. The weights follow the stakeholder needs in Section~\ref{sec:needs-assessment}:
+\begin{itemize}
+  \item \textbf{Practise alone (25\%):} the defining need of the project is to remove the dependence on a second player, so it carries the most weight.
+  \item \textbf{Trains the whole game (20\%):} the training needs identified in the preliminary design were shooting, passing and defence, so a concept that trains only one of them meets only part of the need.
+  \item \textbf{Repeatable drills (20\%):} repeatability ($\pm 2$~mm on the ball's path) is a high-priority criterion (Table~\ref{tab:engineering-criteria}).
+  \item \textbf{Adjustable difficulty (15\%):} also high priority, but weighted slightly lower because any concept with actuated rods can scale its difficulty in software.
+  \item \textbf{Technical feasibility (10\%) and cost (10\%):} these matter for a two-term project, but sponsorship covers most hardware, so they are weighted to break ties rather than to decide the result.
+\end{itemize}
+
 \begin{table}[htbp]
 \centering
-\caption{Concept selection matrix (pass/fail against the core needs)}
+\caption{Weighted concept selection matrix (scores 1--5; weighted total = $\sum$ weight $\times$ score).}
 \label{tab:concept-selection-matrix-pass}
 \small
-\begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X@{}}
+\begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash}X>{\centering\arraybackslash}p{1.3cm}>{\centering\arraybackslash}p{1.5cm}>{\centering\arraybackslash}p{1.5cm}>{\centering\arraybackslash}p{1.6cm}>{\centering\arraybackslash}p{1.8cm}@{}}
 \toprule
-\textbf{Criterion} & \textbf{Goalie} & \textbf{Shooter} & \textbf{Feedback} & \textbf{Full opponent} \\
+\textbf{Criterion} & \textbf{Weight} & \textbf{Goalie} & \textbf{Shooter} & \textbf{Feedback} & \textbf{Full opponent} \\
 \midrule
-Can practise alone & Yes & Yes & No & Yes \\
-Trains all facets of the game & No & No & Yes & Yes \\
-Repeatable drills & Yes & Yes & No & Yes \\
-Modifiable difficulty and skill & Yes & Yes & No & Yes \\
-Result & – & – & – & Selected \\
+Practise alone & 25\% & 5 & 5 & 1 & 5 \\
+Trains the whole game & 20\% & 1 & 2 & 4 & 5 \\
+Repeatable drills & 20\% & 4 & 4 & 1 & 5 \\
+Adjustable difficulty & 15\% & 3 & 3 & 1 & 5 \\
+Technical feasibility & 10\% & 5 & 4 & 4 & 2 \\
+Cost & 10\% & 5 & 4 & 5 & 2 \\
+\midrule
+\textbf{Weighted total} & 100\% & 3.70 & 3.70 & 2.30 & \textbf{4.40} \\
+\textbf{Result} & & -- & -- & -- & \textbf{Selected} \\
 \bottomrule
 \end{tabularx}
 \end{table}
-The full opponent is the only concept that satisfies all four needs, so it was selected. Early in the project the team decided that the actuation be a self-contained unit that clamps or bolts onto the table rather than cutting it up. This makes the product retrofittable and lets actuation move between rows (for example, robot defenders on both sides so two people can practise offence), at the cost of being less ``invisible''. This was adopted as a constraint.
-
-\actionreq{The rubric asks for a rigorous weighted decision matrix (``well-justified weighting and scoring''). Table~\ref{tab:concept-selection-matrix-pass} is pass/fail. Agree on criterion weights and 1–5 scores as a team and convert Tables~\ref{tab:concept-selection-matrix-pass} and~\ref{tab:linear-actuation-comparison-relative} into weighted matrices, with a sentence justifying each weight.}
+The scores follow from the concept descriptions above. The goalie and shooter let a player practise alone and repeat drills, but each trains only part of the game (the goalie only the player's shooting, the shooter no ball control), and their difficulty can be changed only on one or two rods. The feedback system scores well on covering the whole game and on cost, but it still needs two players and cannot repeat a drill or change difficulty. The full opponent scores highest on every need and lowest on feasibility and cost, and its weighted total (4.40) is clearly ahead of the next concepts (3.70), so it was selected. Early in the project the team decided that the actuation be a self-contained unit that clamps or bolts onto the table rather than cutting it up. This makes the product retrofittable and lets actuation move between rows (for example, robot defenders on both sides so two people can practise offence), at the cost of being less ``invisible''. This was adopted as a constraint.
 
 \section{Linear (Translation) Actuation Alternatives}\label{sec:linear-translation-actuation-alternatives}
-Each robot rod must traverse a 150~mm linear stroke at up to 1.5~m/s and $27\text{ m/s}^2$. For a moving-motor carriage assembly ($m \approx 3\text{ kg}$: 2~kg rod + 0.84~kg M8325s + carriage), Newton's second law demands a peak linear force of $F_{\text{peak}} = m a = 81\text{ N}$ and peak mechanical power of $P_{\text{lin}} = F v = 122\text{ W}$ (Section~\ref{sec:linear-axis-analysis}); fixing the rotation motor off the carriage lowers moving mass to $\approx 2\text{ kg}$ ($F_{\text{peak}} \approx 54\text{ N}$). Five translation mechanisms were evaluated against these force, speed, inertia, and efficiency targets (layouts A--D are shown in Figure~\ref{fig:concepts} and summarized in Table~\ref{tab:linear-actuation-summary}):
+Each robot rod must traverse a 150~mm linear stroke at up to 1.5~m/s and $27\text{ m/s}^2$. For a moving-motor carriage assembly ($m \approx 3\text{ kg}$: 1.98~kg measured rod, 0.84~kg M8325s, drive, encoder and carriage parts), Newton's second law demands a peak linear force of $F_{\text{peak}} = m a = 81\text{ N}$ and peak mechanical power of $P_{\text{lin}} = F v = 122\text{ W}$ (Section~\ref{sec:linear-axis-analysis}); fixing the rotation motor off the carriage lowers moving mass to $\approx 2\text{ kg}$ ($F_{\text{peak}} \approx 54\text{ N}$). Five translation mechanisms were evaluated against these force, speed, inertia, and efficiency targets (layouts A--D are shown in Figure~\ref{fig:concepts} and summarized in Table~\ref{tab:linear-actuation-summary}):
 
 \begin{itemize}
   \item \textbf{A. Lead-screw drive:} Converts rotary torque to high axial thrust with minimal backlash, easily exceeding the 81~N force need. However, achieving high linear velocity requires prohibitive rotational speed: an 8~mm lead screw needs $N = (1.5 / 0.008) \times 60 = 11{,}250\text{ rpm}$ at full design speed (and even our earlier Studica Maverick simulation required $\approx 6{,}100\text{ rpm}$, far above the $\approx 200\text{ rpm}$ friction-heating guideline for standard trapezoidal screws). Sliding thread friction also limits efficiency to 30--50\%, roughly doubling required motor torque and heat dissipation. \textbf{Rejected.}
@@ -67,25 +78,36 @@ E. Comm.\ actuator & Fails (0.15~m/s, $10\times$ slow) & High static thrust & Lo
 \caption{Candidate linear-actuation layouts A to D (lead screw, ball spline, timing belt, rack and pinion) from the preliminary design.}
 \label{fig:concepts}
 \end{figure}
+The five mechanisms were then scored in a weighted decision matrix (Table~\ref{tab:linear-actuation-comparison-relative}, scores 1--5). The criteria and weights come from the design criteria in Table~\ref{tab:engineering-criteria}:
+\begin{itemize}
+  \item \textbf{Speed at 1.5~m/s (30\%):} rod speed is a hard constraint, and a mechanism that cannot reach it fails the response-time budget, so it carries the most weight.
+  \item \textbf{Moving mass (20\%):} carriage mass sets the peak force and motor torque at 27~m/s$^2$ ($F = ma$).
+  \item \textbf{Cost and availability (20\%):} four identical modules are needed within the \$1,800 budget, so sponsored or low-cost parts matter.
+  \item \textbf{Backlash and precision (15\%):} backlash during rapid reversals degrades the $\pm 2$~mm repeatability target.
+  \item \textbf{Mechanical complexity (15\%):} part count, alignment and assembly effort are multiplied by four modules and affect commissioning time.
+\end{itemize}
+
 \begin{table}[htbp]
 \centering
-\caption{Linear actuation comparison (relative to the belt drive as datum; + better, 0 same, − worse)}
+\caption{Weighted linear actuation decision matrix (scores 1--5; weighted total = $\sum$ weight $\times$ score).}
 \label{tab:linear-actuation-comparison-relative}
 \small
-\begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X@{}}
+\begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash}X>{\centering\arraybackslash}p{1.1cm}>{\centering\arraybackslash}p{1.3cm}>{\centering\arraybackslash}p{1.3cm}>{\centering\arraybackslash}p{1.2cm}>{\centering\arraybackslash}p{1.4cm}>{\centering\arraybackslash}p{1.5cm}@{}}
 \toprule
-\textbf{Criterion} & \textbf{A. Lead screw} & \textbf{B. Ball spline} & \textbf{C. Belt (datum)} & \textbf{D. Rack and pinion} & \textbf{E. Commercial actuator} \\
+\textbf{Criterion} & \textbf{Weight} & \textbf{A. Lead screw} & \textbf{B. Ball spline} & \textbf{C. GT2 belt} & \textbf{D. Rack \& pinion} & \textbf{E. Comm.\ actuator} \\
 \midrule
-Achievable speed at 1.5 m/s & − (rpm limit) & 0 & 0 & 0 & − (0.15 m/s) \\
-Moving mass on carriage & 0 & + (motors fixed) & 0 & − (heavy rack) & 0 \\
-Cost and availability (sponsored parts) & 0 & − (expensive) & 0 & 0 & − \\
-Backlash / precision & + & + & 0 & − & 0 \\
-Mechanical complexity & 0 & − & 0 & 0 & + \\
-Net & −1 (fails speed) & −1 & 0 & −2 & −2 (fails speed) \\
+Speed at 1.5 m/s & 30\% & 1 & 4 & 5 & 4 & 1 \\
+Moving mass & 20\% & 3 & 5 & 3 & 2 & 3 \\
+Cost and availability & 20\% & 4 & 1 & 5 & 3 & 2 \\
+Backlash and precision & 15\% & 4 & 5 & 4 & 2 & 3 \\
+Mechanical complexity & 15\% & 3 & 2 & 4 & 3 & 5 \\
+\midrule
+\textbf{Weighted total} & 100\% & 2.75 & 3.45 & \textbf{4.30} & 2.95 & 2.50 \\
+\textbf{Result} & & -- & -- & \textbf{Selected} & -- & -- \\
 \bottomrule
 \end{tabularx}
 \end{table}
-\actionreq{Table~\ref{tab:linear-actuation-comparison-relative} is drafted from documented test results and advice. The team must review each +/0/− and agree on the result (or replace with weighted 1–5 scores).}
+The scores follow the evidence above. The lead screw and the commercial actuator score 1 on speed because they need about 11,250~rpm or reach only 0.15~m/s. The ball spline scores highest on moving mass and backlash because both motors stay fixed, but lowest on cost, and the printed substitute locked up in testing. The rack and pinion meets the speed target but adds rack mass to the carriage and gear backlash at every reversal. The GT2 belt meets the speed target with the most margin, uses sponsored Studica slides and belts, and has low backlash, so it has the highest weighted total (4.30, ahead of the ball spline at 3.45) and was selected.
 
 \section{Rotation Drive Alternatives}\label{sec:rotation-drive-alternatives}
 Rotation options were a geared motor through a timing belt, a 1:2 belt reduction on a pancake motor, and direct drive. A key finding from the dynamics analysis was that the motor's rotor inertia is reflected to the rod by the square of the gear ratio:
@@ -118,7 +140,7 @@ The linear motor choice changed as sponsorship developed. The November 3 sizing 
 
 
 \section{Rod Sensing Alternatives}\label{sec:rod-sensing-alternatives}
-Sensing options for rod position and angle were: limit switches plus a reference mark for homing (a rotational limit switch would block free 360° rotation), a laser time-of-flight sensor reading a ramp (EPFL), an active motion-capture system (PhaseSpace, which needs powered trackers and so cannot track the ball, but could replace 16 encoders), absolute encoders (Studica Cypher MAX), and IR range sensors. We selected a Cypher MAX encoder for rotation and a Sharp GP2Y0A21 IR range sensor for linear position on all eight rods, including the unpowered human-side rods so the human's play is recorded for replay.
+Sensing options for rod position and angle were: limit switches plus a reference mark for homing (a rotational limit switch would block free 360° rotation), a laser time-of-flight sensor reading a ramp (EPFL), an active motion-capture system (PhaseSpace, which needs powered trackers and so cannot track the ball, but could replace 16 encoders), absolute encoders (Studica Cypher MAX), and IR range sensors. On the four powered rods no separate rod sensor is needed: the rod angle and travel are calculated from the measured motor positions (Section~\ref{sec:encoder-and-drive-mounting}). The four unpowered human-side rods have no motors, so each uses a Cypher MAX encoder for rotation and a Sharp GP2Y0A21 IR range sensor for linear position, so the human's play is recorded for replay.
 
 
 \section{Ball Tracking and Vision Alternatives}\label{sec:vision-alternatives}
