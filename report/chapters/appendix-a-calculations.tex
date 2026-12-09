@@ -16,8 +16,8 @@ s (stroke) & 150 mm & Rod travel \\
 m (moving mass) & 3.0 kg design value (2.96 kg known: 1.98 kg rod, 0.84 kg M8325s, 0.035 kg S1, ≤ 0.105 kg printed parts) & Rod weighed; ODrive shop pages~\cite{odrive_m8325s,odrive_s1_shop}; CAD volumes (Table~\ref{tab:moving-mass}) \\
 J (rod) & 1.225×10⁻³ kg·m² sizing value (1.8× the 6.8×10⁻⁴ lumped estimate); 1 N·m target covers 2.5×10⁻³ & Approximation, Eq.~\eqref{eq:j-rod-est} \\
 p, N (pulley) & 2 mm, 16 teeth (selected; r = 5.09 mm) & GT2 standard; rung-actuator CAD; Gates 16-groove 2MGT pitch diameter 10.18 mm~\cite{gates_manual} \\
-42BLS80-24-01 (donated) & 0.185 N·m rated, 4000 rpm, 4.8 A, 77.5 W, 5900 rpm and 0.5 A no load; \ensuremath{K_{\mathrm{t}}} ≈ 0.0336 N·m/A derived from no-load speed; no peak torque, inertia or mass published (peak taken as 3× continuous for short bursts, Section~\ref{sec:donated-42bls80}) & OMC vendor page~\cite{omc_42bls80}; Eq.~\eqref{eq:kt-42bls80} \\
-42BLS04 (original basis) & 0.25 N·m rated, 0.75 N·m peak, 4000 rpm, 105 W, 96 g·cm², 0.80 kg & Altek datasheet~\cite{altek_42bls} \\
+42BLS80-24-01 (donated) & 0.185 N·m rated, 4000 rpm, 4.8 A, 77.5 W, 5900 rpm and 0.5 A no load; \ensuremath{K_{\mathrm{t}}} ≈ 0.0336 N·m/A derived from no-load speed; no peak torque or mass published (peak taken as 3× continuous for short bursts, Section~\ref{sec:donated-42bls80}) & OMC vendor page~\cite{omc_42bls80}; Eq.~\eqref{eq:kt-42bls80} \\
+42BLS04 (original basis) & 0.25 N·m rated, 0.75 N·m peak, 4000 rpm, 105 W, 96 g·cm² (reflects to 0.37 kg on the 16T pulley, Eq.~\eqref{eq:m-eq}), 0.80 kg & Altek datasheet~\cite{altek_42bls} \\
 M8325s & 100 KV, \ensuremath{K_{\mathrm{t}}} 0.083 N·m/A, 40 A cont, 80 A peak (3 s), 24 mΩ, 0.84 kg; rotor inertia not published, ≈ 1.0×10⁻⁴ kg·m² from ODrive's guidance (≈ 4 kg equivalent on the 16T pulley) & ODrive docs~\cite{odrive_motors,odrive_m8325s}; Eq.~\eqref{eq:j-m8325} \\
 Belt rating & 0.80 N·m at 2813 rpm (16T, 10 mm; base-width 0.43 N·m × interpolated multiplier 1.87); \ensuremath{T_{\mathrm{a}}} ≥ 39 lb = 173 N & Gates 2MGT table and Table~6~\cite{gates_manual} \\
 Min teeth in mesh & 6 & Gates manual~\cite{gates_manual} \\
@@ -45,38 +45,41 @@ Tables~\ref{tab:ppo-hyperparameters} and~\ref{tab:domain-rand-ranges} document t
 \toprule
 \textbf{Parameter} & \textbf{Value} & \textbf{Notes} \\
 \midrule
-Policy / value network & $[512, 512, 256]$ SiLU MLP & Combined actor--critic trunk (8-D actor + 1-D critic heads) \\
-Algorithm & PPO (SB3 / MJX GPU) & Warm-started via BC + 2$\times$ DAgger ($>1$M transitions) \\
-Parallel environments & 1,024--2,048 (MJX); 8 (CPU) & Nebula 2$\times$ RTX A4500 Ada (7,100--7,900 steps/s) \\
+Actor network & $[512, 512, 256]$ SiLU MLP & Separate from the value network; no shared weights. About 422,000 actor weights. Critic removed at deployment \\
+Algorithm & PPO (SB3 / MJX GPU) & Warm-started via BC (120,000 transitions), then DAgger; actor frozen for 4~million steps while the critic warms up \\
+Opponent mix & 40\% Classical Hard / 60\% self-play & Past-self snapshots in the remaining 60\% \\
+Parallel environments & 1,024 (MJX); 16 (CPU) & One RTX A4500 (about 10,000 steps/s; 180~million steps in about 7~h) \\
 Total constrained steps & 180,000,000 & Retraining under motor, friction, and 2-rod limits \\
-Rollout horizon (\texttt{n\_steps}) & 512 & Steps per environment per policy update \\
-Minibatch (\texttt{batch\_size}) & 256 & SGD minibatch size \\
-Optimization epochs (\texttt{n\_epochs}) & 8 & Passes per collected rollout batch \\
+Rollout batch & 32,000 steps & Steps collected per policy update \\
+Minibatch size & 256 & SGD minibatch size \\
+Optimization epochs & 4 & Passes per collected rollout batch \\
 Learning rate & $1\times 10^{-4}$ & Constant Adam step size \\
-Clip range / target KL & 0.2 / 0.01 & Dual trust-region brake against policy collapse \\
-Discount / GAE ($\gamma$ / $\lambda$) & 0.99 / 0.95 & Balances 100~Hz credit assignment over rallies \\
+Clip range / target KL & 0.15 / 0.01 & Probability-ratio clip of $\pm 15\%$; KL target stops an update that drifts too far \\
+Discount / GAE ($\gamma$ / $\lambda$) & 0.996 / 0.95 & $\gamma = 0.996$ stretches credit over about 2.5~s \\
 Entropy coefficient & 0.00 & Zeroed out; non-zero entropy drowned sparse goal rewards \\
-Evaluation cadence & Every 100k steps, 20 games & Checkpoint saved on best evaluation win rate \\
+Observation scale & Z-score, clip $\pm 10$ & Applied before the actor; stale statistics break a resumed policy \\
+Actor forward pass & $49.4$~$\mu$s & Mean over 20,000 CPU steps; critic and exploration noise off \\
+Evaluation cadence & Every few million steps, 20 games & Live CPU checks; checkpoint saved on the best evaluation win rate \\
 \bottomrule
 \end{tabularx}
 \end{table}
 
 \begin{table}[htbp]
 \centering
-\caption[Planned domain randomization ranges for sim-to-real transfer]{Planned domain randomization ranges for sim-to-real transfer (\texttt{DomainRandomizationRanges})}
+\caption{Domain randomization: Round~5 Gentle ranges used in training, and wider ranges planned for transfer}
 \label{tab:domain-rand-ranges}
 \small
 \begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash}p{4.0cm}>{\raggedright\arraybackslash}p{3.0cm}>{\raggedright\arraybackslash}X@{}}
 \toprule
 \textbf{Physical Parameter} & \textbf{Nominal Value} & \textbf{Planned Randomization Range} \\
 \midrule
-Ball mass & 0.025~kg & 0.022--0.028~kg (implemented in \texttt{FoosballEnv}) \\
-Surface / ball friction scale & $1.0\times$ (calibrated v2.1) & 0.85--1.15$\times$ (implemented in \texttt{FoosballEnv}) \\
+Observation position noise & 0~mm & $\pm 1.5$~mm (Round~5 Gentle DR) \\
+Actuator gain scale & $1.0\times$ & $0.95$--$1.05\times$ (Round~5 Gentle DR) \\
+Ball mass & 0.025~kg & 0.022--0.028~kg (planned for transfer retraining) \\
+Surface / ball friction scale & $1.0\times$ (calibrated v2.1) & 0.85--1.15$\times$ (planned for transfer retraining) \\
 Restitution (COR) scale & $1.0\times$ (0.339 floor / 0.655 wall) & 0.90--1.10$\times$ (planned for transfer retraining) \\
 Rod damping scale & $1.0\times$ & 0.80--1.20$\times$ (planned for transfer retraining) \\
-Actuator / CAN delay & 0~ms & 0--3 control steps (0--30~ms at 100~Hz) \\
-Ball pos / vel noise ($\sigma$) & 0~m / 0~m/s & 0.002~m (2~mm) / 0.05~m/s \\
-Rod pos / vel noise ($\sigma$) & 0~m / 0~m/s & 0.001~m (1~mm) / 0.02~m/s \\
+Actuator / CAN delay & 0~ms & 0--3 control steps (0--30~ms at 100~Hz; planned) \\
 \bottomrule
 \end{tabularx}
 \end{table}
