@@ -90,7 +90,7 @@ Software safety limits & Travel limits, watchdog, force/torque caps & Bounds act
 Wall \& bus power & 120~V AC / 15~A outlet; 24~V DC / 14.6~A (350~W) bus & Standard lab power; Mean Well LRS-350-24 supply \\
 Active rod power limit & $\le 2$ robot rods driven simultaneously & Caps mechanical peak to 284~W inside 350~W supply \\
 ITSF rod compliance & No spinning $>360^\circ$; 0 own OOB faults & Official ITSF rules~\cite{itsf_rules}; enforced in RL and safety checks \\
-Budget & $\le \$1,800$~CAD & \$600 course + \$1,000 seed + \$200 Gastronomous \\
+Budget & $\le$~\$1,800~CAD & \$600 course + \$1,000 seed + \$200 Gastronomous \\
 \bottomrule
 \end{tabularx}
 \end{table}
@@ -170,7 +170,7 @@ The patent search on Google Patents was used mainly as a research tool, to learn
 \textbf{Patent (holder, status)} & \textbf{What it covers} & \textbf{Relevance to FoosBot} \\
 \midrule
 DE 102 12 475 B4~\cite{pat_de10212475} (Univ.\ Freiburg, KiRo robot; expired) & Table football machine: a camera or sensors track the ball and figures, and motors translate and rotate the rods. & Closest prior art. Its rotation motor is fixed and drives a sliding shaft, the approach our hex-hub test rejected (Section~\ref{sec:hex-hub-sliding-test}). \\ \addlinespace
-DE 10 2004 001 127 B4~\cite{pat_de102004001127} (ASP Gauselmann; lapsed) & The same machine with an IR camera under a transparent playfield. & Avoids occlusion but needs a clear playfield, so FoosBot keeps an overhead camera as the baseline and is testing the JAI under the table. \\ \addlinespace
+DE 10 2004 001 127 B4~\cite{pat_de102004001127} (ASP Gauselmann; lapsed) & The same machine with an IR camera under a transparent playfield. & Avoids occlusion but needs a clear playfield, so FoosBot uses an overhead camera. \\ \addlinespace
 WO 2001/041884 A1~\cite{pat_wo2001041884} (Roke Manor Research; ceased) & Multi-camera 3D ball tracking and flight-path prediction (cricket). & The same idea of predicting where the ball will arrive, done in 2D with one camera. \\ \addlinespace
 EP 1 773 057 A1~\cite{pat_ep1773057} (withdrawn) & Sector cameras track a ball and signal when it enters a target zone. & A basis for detecting goals from the camera track. \\ \addlinespace
 CN 105922275 A~\cite{pat_cn105922275} (Univ.\ of Shanghai for Sci.\ \& Tech.; rejected) & Air-hockey robot with linear-axis strikers and a sensor inside the puck. & FoosBot instead keeps a standard ball and tracks it optically. \\ \addlinespace
@@ -180,4 +180,4 @@ US 11,273,553 B2~\cite{pat_us11273553} (Autodesk; active) & Converts simulated i
 \end{tabularx}
 \end{table}
 
-The review shaped three design choices: an overhead camera as the baseline rather than an under-table one, an unmodified ball, and a rotation motor that rides on the carriage instead of a fixed motor driving a sliding shaft. The patents closest to FoosBot have lapsed, and the two active ones cover different machine-learning methods, so none of them restricts this project.
+The review shaped three design choices: an overhead camera rather than an under-table one, an unmodified ball, and a rotation motor that rides on the carriage instead of a fixed motor driving a sliding shaft. The patents closest to FoosBot have lapsed, and the two active ones cover different machine-learning methods, so none of them restricts this project.

@@ -572,13 +572,13 @@ FoosBot's software spans two distinct architectures: an \emph{offline training-p
 On the physical table, a host PC executes the 100~Hz control loop (10~ms period). The state estimator fuses overhead global-shutter camera detections (ball position and velocity) with rod states into the 50-D observation vector: on the powered rods, rod angle and travel are calculated from the motor positions (Section~\ref{sec:encoder-and-drive-mounting}); the unpowered opponent rods are not sensed, and their inputs are masked (Section~\ref{sec:opp-rod-obs-ablation}). The active high-level controller (classical or RL) outputs normalized velocity targets for the four robot rods. Between the high-level controller and the motors, a deterministic safety layer enforces software travel limits, the hardware E-stop interlock, a stale-observation watchdog, and the hard two-rod-at-a-time power limit. Validated velocity setpoints are dispatched over CAN bus to eight \textbf{ODrive S1} motor controllers, where each ODrive S1 runs its own high-rate low-level feedback loop (closing inner current, velocity, and position control using the encoder on each motor's rear shaft).
 
 \subsection{Training-phase software architecture}\label{sec:training-architecture}
-Offline development runs inside a modular simulation and training stack. A single procedural table specification generates identical CPU (MuJoCo) and GPU (MJX) physics models. A Gymnasium environment wrapper coordinates physics stepping, ball spawning, contact-based event detection, ITSF rule-compliance tracking, and three-tier reward computation. Training is orchestrated on UW ECE's Nebula server (one RTX A4500) using a behavioural-cloning and DAgger warm-start pipeline followed by MJX GPU-parallelized PPO (1,024 parallel environments at about 10,000 steps/s) against a mix of 60\% past self-play snapshots and 40\% Classical Hard. Trained checkpoints are validated on CPU through an automated benchmark runner before export to the physical-table runtime.
+Offline development runs inside a modular simulation and training stack. A single procedural table specification generates identical CPU (MuJoCo) and GPU (MJX) physics models. A Gymnasium environment wrapper coordinates physics stepping, ball spawning, contact-based event detection, ITSF rule-compliance tracking, and three-tier reward computation. Training is orchestrated on UW ECE's Nebula server (one RTX A4500) using a behavioral-cloning and DAgger warm-start pipeline followed by MJX GPU-parallelized PPO (1,024 parallel environments at about 10,000 steps/s) against a mix of 60\% past self-play snapshots and 40\% Classical Hard. Trained checkpoints are validated on CPU through an automated benchmark runner before export to the physical-table runtime.
 
 \subsection{Simulation}\label{sec:simulation}
 The table is modeled in MuJoCo~\cite{todorov2012mujoco} with a Gymnasium interface using a 0.5~ms physics step (implicit integrator and a pyramidal friction cone) and 20 physics steps per control step, for 100~Hz control. Key modeled subsystems are:
 \begin{itemize}
   \item \textbf{Playfield, walls, and corner ramps:} A $1.20 \times 0.68$~m playfield bounded by 50~mm thick, 0.16~m tall walls and 0.20~m wide goal pockets. Four $7^\circ$ tilted box corner ramps (0.15~m legs) prevent dead corners without unstable mesh collisions in MJX.
-  \item \textbf{Ball:} A 25~g sphere. The design value for the ball diameter is 35~mm; the current simulation models it with an 18~mm radius (36~mm), a 3\% difference that will be set to 35~mm when the simulation is calibrated to the table with contact friction $(0.12, 0.002, 0.0005)$ and mild viscous air/surface damping ($0.025$) for smooth rolling deceleration. After replays showed unrealistic bounce, floor/wall bounce coefficients were calibrated from $0.684/0.683$ to $0.339/0.655$ (v2.1), cutting mirror draws from 60\% to 25\%.
+  \item \textbf{Ball:} A 25~g, 36~mm sphere (18~mm radius) with contact friction $(0.12, 0.002, 0.0005)$ and mild viscous air/surface damping ($0.025$) for smooth rolling deceleration. After replays showed unrealistic bounce, floor/wall bounce coefficients were calibrated from $0.684/0.683$ to $0.339/0.655$ (v2.1), cutting drawn matches from 60\% to 25\%.
   \item \textbf{Rods and player figures:} Eight solid 16~mm bars (2.0~kg each, 150~mm spacing, 79.375~mm axis height) in the standard 1-2-5-3 lineup. Each figure comprises a 12~mm radius leg (32~g) and an $18 \times 22 \times 22$~mm foot (8~g, 8~mm floor clearance) with high contact friction $(0.35, 0.005, 0.0002)$ for crisp ball trapping and shooting.
   \item \textbf{Motor actuators:} Velocity-controlled slide ($k_v = 60.0$) and spin ($k_v = 2.0$) actuators with joint damping ($1.5$ slide, $0.04$ spin), rotor armature ($0.02$, $0.002$), and configurable force and torque limits.
 \end{itemize}
@@ -618,7 +618,7 @@ Action $\mathbf{u}$ & 8 & Normalized $[-1,1]^8$ scaled to $\pm v_{\text{slide,ma
 \subsubsection{Training pipeline and hyperparameters}
 Training proceeds in four stages, each addressing a specific failure mode of direct RL:
 \begin{enumerate}
-  \item \textbf{Behavioural cloning:} The $[512, 512, 256]$ SiLU actor is pre-trained by supervised mean-squared error on 120,000 transitions from the hard classical controller, overcoming the sparse-reward exploration bottleneck for intercept-and-kick timing.
+  \item \textbf{Behavioral cloning:} The $[512, 512, 256]$ SiLU actor is pre-trained by supervised mean-squared error on 120,000 transitions from the hard classical controller, overcoming the sparse-reward exploration bottleneck for intercept-and-kick timing.
   \item \textbf{DAgger:} The actor is then corrected on its own rollouts. The hard controller labels the states the student actually visits, so compounding error grows linearly rather than quadratically~\cite{ross2011dagger}.
   \item \textbf{Critic warm-up:} The actor weights stay frozen for four million steps while the value network is fitted to the cloned actor's discounted returns, so early critic error cannot change the actor.
   \item \textbf{MJX PPO + mixed self-play:} With the actor unlocked, the policy is fine-tuned with PPO on one RTX~A4500 (1,024 parallel MJX environments at about 10,000 steps/s) against 60\% past self-play snapshots and 40\% Classical Hard.
@@ -850,7 +850,7 @@ Image processing \& state estimation & $\le 8.0$~ms & Allocated budget (TBD on h
 Policy / controller inference & $\le 10.0$~ms & 100~Hz loop period \\
 Safety layer \& CAN bus dispatch & $\le 2.0$~ms & Allocated budget (1~Mbps CAN; TBD) \\
 ODrive S1 drive response & $\le 5.0$~ms & Allocated budget (current/velocity ramp; TBD) \\
-Full 150~mm linear move (worst case) & 156~ms & Section~\ref{sec:kinematics} (15~ms rotation in parallel) \\
+Full 150~mm linear move (worst case) & 156~ms & Section~\ref{sec:kinematics} (16~ms rotation in parallel) \\
 \midrule
 \textbf{Total budgeted worst case} & \textbf{187.2--189.0~ms} & \textbf{61--63~ms ($\approx 25\%$) margin under 250~ms} \\
 \bottomrule
@@ -886,7 +886,7 @@ Table~\ref{tab:design-versus-specifications} compares the design with each engin
 \textbf{Specification} & \textbf{Target} & \textbf{Design value} & \textbf{Status} \\
 \midrule
 Ball speed handled & 3.6 m/s & > 100 fps: ball moves ≤ 36 mm per frame (22 mm at 162 fps) & Partial (camera only) \\
-Response time & < 250 ms & ≈ 172 ms + processing (Table~\ref{tab:estimated-response-time-budget}) & Pending measurement \\
+Response time & < 250 ms & ≈ 187–189 ms worst case (Table~\ref{tab:estimated-response-time-budget}) & Pending measurement \\
 Rod rotation speed & ≥ 40 rad/s & 251 rad/s ideal, ≈196 rad/s with S1 modulation, at 24 V & Met by analysis \\
 Rotation torque & 0.49 N·m & 3.32 N·m continuous (6.8×) & Met by analysis \\
 Rod linear speed & ≥ 1.2 m/s (design 1.5) & 1.5 m/s at 2813 rpm; 2.13 m/s at rated speed (16T) & Met by analysis \\
@@ -898,10 +898,10 @@ Camera coverage & Full 1.20 × 0.68 m playfield in view & 1.27 × 0.79 m field (
 Rod angle sensing & 0.5° & 0.176° incremental & Met by analysis \\
 Rod linear sensing & 1 mm & Unverified & Pending measurement \\
 Non-destructive retrofit & No drilling & Brackets on existing cabinet bolts & Met by design \\
-Budget & ≤ \$1,800 & C\$119.36 paid to date; expected spend $\sim$C\$657 including estimates and HST (Table~\ref{tab:expected-costs}); parts donated or loaned & On track \\
+Budget & ≤ \$1,800 & C\$119.36 paid to date; expected spend $\sim$C\$690 including estimates and HST (Table~\ref{tab:expected-costs}); parts donated or loaned & On track \\
 \bottomrule
 \end{tabularx}
 \end{table}
 
 \section{Summary of Final Design and Expected Performance}\label{sec:summary-of-final-design}
-FoosBot is a bolt-on kit of four rod modules, an overhead camera frame and a 24 V drive system. Each module is designed to translate its rod at 1.5 m/s and about 33 m/s² (motor current limit) and to spin it to 40 rad/s in about 16 ms including the rotor inertia. The 27 m/s² linear peak needs about 12~A, 2.2× the linear motor's rated-torque current, in short bursts that stay within its rated heating; the 16.5~A current limit holds it at the motor's assumed short-burst allowance, below the 10 mm belt's rating (Section~\ref{sec:donated-42bls80}). Rotation still exceeds the measured human values with margin. The expected response time is about 172 ms plus processing, within the 250 ms target. The camera keeps the whole playfield in view at 0.66 mm/px, and the ball moves at most 22 mm per frame. The belt was upsized from 6 mm to 10 mm, so it is no longer a limiting element. The remaining limits are the linear motor's short-term peak current at 3 kg and supply margin under worst-case two-rod peaks; both are addressed by current limits and the two-rod rule, and are flagged for measurement during commissioning.
+FoosBot is a bolt-on kit of four rod modules, an overhead camera frame and a 24 V drive system. Each module is designed to translate its rod at 1.5 m/s and about 33 m/s² (motor current limit) and to spin it to 40 rad/s in about 16 ms including the rotor inertia. The 27 m/s² linear peak needs about 12~A, 2.2× the linear motor's rated-torque current, in short bursts that stay within its rated heating; the 16.5~A current limit holds it at the motor's assumed short-burst allowance, below the 10 mm belt's rating (Section~\ref{sec:donated-42bls80}). Rotation still exceeds the measured human values with margin. The budgeted worst-case response time is 187–189 ms, within the 250 ms target. The camera keeps the whole playfield in view at 0.66 mm/px, and the ball moves at most 22 mm per frame. The belt was upsized from 6 mm to 10 mm, so it is no longer a limiting element. The remaining limits are the linear motor's short-term peak current at 3 kg and supply margin under worst-case two-rod peaks; both are addressed by current limits and the two-rod rule, and are flagged for measurement during commissioning.
