@@ -17,10 +17,10 @@ Use this checklist when the physical table is available. Each measured real valu
 
 | Real measurement | Sim field | How to measure | Status |
 |------------------|-----------|----------------|--------|
-| Surface friction | `geom_friction[floor]` | Slide tests / video tracking | |
-| Ball bounce restitution | `geom_solref[ball]` | Drop tests | |
+| Surface friction | `PhysicsConfig.floor_friction` → `geom_friction[floor]` | Slide tests / video tracking | |
+| Ball bounce restitution | `PhysicsConfig.floor_restitution` / `wall_restitution` (direct `solref`) | Drop tests | |
 | Rod damping (slide/spin) | `jnt_damping` | Free decay after impulse | |
-| Player-ball friction | player geom friction | Strike tests | |
+| Player-ball friction | `PhysicsConfig.player_friction` | Strike tests | |
 
 ## Actuation
 

@@ -310,7 +310,7 @@ def build_xml_string(
         '      <freejoint name="ball_free"/>',
         f'      <geom name="ball_geom" type="sphere" size="{spec.ball_radius:g}" mass="{spec.ball_mass:g}" '
         f'rgba="1 1 1 1" friction="{_fmt(cfg.ball_friction)}" solref="{_fmt(cfg.ball_solref)}" '
-        f'solimp="{_fmt(cfg.default_solimp)}" condim="{cfg.condim}"/>',
+        f'solimp="{_fmt(cfg.default_solimp)}" condim="{cfg.ball_condim}"/>',
         '      <site name="ball_site" pos="0 0 0" size="0.005" rgba="1 0 1 0.5"/>',
         "    </body>",
         "  </worldbody>",
