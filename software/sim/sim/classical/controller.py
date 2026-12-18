@@ -11,6 +11,7 @@ import numpy as np
 
 from sim.classical.predictor import predict_ball_intercept
 from sim.classical.primitives import (
+    BALL_Z_LIFT_MAX,
     _hold_spin,
     block_goal,
     lift_out_of_way,
@@ -73,7 +74,7 @@ _DIFFICULTIES: dict[str, _DifficultyProfile] = {
         max_bounces=4,
         kp_slide_phys=13.5,
         kd_slide_phys=0.55,
-        power=0.68,
+        power=0.60,
         use_rod_lift=True,
         corner_aim=True,
         gk_def_overlap=True,
@@ -256,11 +257,13 @@ class ClassicalFoosballPolicy:
 
     def __call__(self, obs: np.ndarray) -> np.ndarray:
         bx, by, bvx, bvy, my_rods, opp_rods = self._unpack_obs(obs)
+        bz = float(np.asarray(obs, dtype=np.float64).reshape(-1)[2])
         prof = self.profile
 
         # Convert physical PD gains to normalized slide command space.
         kp = prof.kp_slide_phys / self.v_slide_max
         kd = prof.kd_slide_phys / self.v_slide_max
+        clear_power = min(prof.power, 0.54)
 
         opp_gk_slide = opp_rods[0][0]
         opp_def_slide = opp_rods[1][0]
@@ -274,9 +277,9 @@ class ClassicalFoosballPolicy:
         fwd_x, fwd_figs, fwd_lim = self._canonical_rod_geom("my", "fwd")
 
         def _should_lift(rod_x: float, speed_thresh: float) -> bool:
-            if not prof.use_rod_lift:
+            if not prof.use_rod_lift or bz > BALL_Z_LIFT_MAX:
                 return False
-            if bx >= rod_x - 0.025 or bvx <= speed_thresh:
+            if bx >= rod_x - 0.06 or bvx <= speed_thresh:
                 return False
             # Lift if ball trajectory crosses near this rod within 0.65 s.
             pred = predict_ball_intercept(
@@ -301,9 +304,10 @@ class ClassicalFoosballPolicy:
             clear_aim = 0.006 if by < 0.0 else -0.006
             s_cmd, w_cmd = timed_kick(
                 bx, by, bvx, bvy, gk_x, gk_slide, gk_spin, gk_figs,
-                direction=1.0, power=prof.power, slide_limit=gk_lim,
+                direction=1.0, power=clear_power, slide_limit=gk_lim,
                 rod_slide_vel=gk_sv, rod_spin_vel=gk_wv, aim_y_offset=clear_aim,
                 kp=kp, kd=kd, y_bound=self.y_bound, max_bounces=prof.max_bounces,
+                ball_z=bz,
             )
             gk_mode = "clear_kick"
         elif bx < gk_x - 0.025:
@@ -318,7 +322,7 @@ class ClassicalFoosballPolicy:
                 goal_x=goal_x_def, goal_half_w=self.goal_half_w,
                 rod_slide_vel=gk_sv, rod_spin=gk_spin, rod_spin_vel=gk_wv,
                 direction=1.0, max_bounces=prof.max_bounces, y_bound=self.y_bound,
-                kp=kp, kd=kd,
+                kp=kp, kd=kd, ball_z=bz,
             )
             gk_mode = "block_goal"
         action[0], action[1] = s_cmd, w_cmd
@@ -334,9 +338,10 @@ class ClassicalFoosballPolicy:
             clear_aim = (0.006 if by >= 0.0 else -0.006) if prof.corner_aim else 0.0
             s_cmd, w_cmd = timed_kick(
                 bx, by, bvx, bvy, def_x, def_slide, def_spin, def_figs,
-                direction=1.0, power=prof.power, slide_limit=def_lim,
+                direction=1.0, power=clear_power, slide_limit=def_lim,
                 rod_slide_vel=def_sv, rod_spin_vel=def_wv, aim_y_offset=clear_aim,
                 kp=kp, kd=kd, y_bound=self.y_bound, max_bounces=prof.max_bounces,
+                ball_z=bz,
             )
             def_mode = "clear_kick"
         else:
@@ -349,7 +354,7 @@ class ClassicalFoosballPolicy:
                 goal_x=goal_x_def, goal_half_w=self.goal_half_w,
                 rod_slide_vel=def_sv, rod_spin=def_spin, rod_spin_vel=def_wv,
                 direction=1.0, max_bounces=prof.max_bounces, y_bound=self.y_bound,
-                kp=kp, kd=kd, lane_bias_y=lane_bias,
+                kp=kp, kd=kd, lane_bias_y=lane_bias, ball_z=bz,
             )
             def_mode = "block_stagger" if lane_bias != 0.0 else "block_goal"
         action[2], action[3] = s_cmd, w_cmd
@@ -376,6 +381,7 @@ class ClassicalFoosballPolicy:
                 direction=1.0, power=prof.power, slide_limit=mid_lim,
                 rod_slide_vel=mid_sv, rod_spin_vel=mid_wv, aim_y_offset=aim_offset,
                 kp=kp, kd=kd, y_bound=self.y_bound, max_bounces=prof.max_bounces,
+                ball_z=bz,
             )
             mid_mode = "timed_kick"
         elif mid_rel_x > 0.16:
@@ -385,13 +391,13 @@ class ClassicalFoosballPolicy:
                 goal_x=goal_x_def, goal_half_w=self.goal_half_w,
                 rod_slide_vel=mid_sv, rod_spin=mid_spin, rod_spin_vel=mid_wv,
                 direction=1.0, max_bounces=prof.max_bounces, y_bound=self.y_bound,
-                kp=kp, kd=kd,
+                kp=kp, kd=kd, ball_z=bz,
             )
             mid_mode = "press_block"
         else:
             # Ball behind midfield moving slowly: hold clear lane or prep for pass.
             s_cmd, _ = track_y(by, mid_slide, mid_figs, mid_lim, rod_slide_vel=mid_sv, kp=0.75 * kp, kd=kd)
-            w_cmd = _hold_spin(0.55 if prof.use_rod_lift else 0.25, mid_spin, mid_wv, 1.0, max_cmd=0.6)
+            w_cmd = _hold_spin(0.55 if prof.use_rod_lift else 0.25, mid_spin, mid_wv, 1.0, max_cmd=0.45)
             mid_mode = "hold_lane"
         action[4], action[5] = s_cmd, w_cmd
 
@@ -418,6 +424,7 @@ class ClassicalFoosballPolicy:
                 direction=1.0, power=prof.power, slide_limit=fwd_lim,
                 rod_slide_vel=fwd_sv, rod_spin_vel=fwd_wv, aim_y_offset=aim_offset,
                 kp=kp, kd=kd, y_bound=self.y_bound, max_bounces=prof.max_bounces,
+                ball_z=bz,
             )
             fwd_mode = "shoot_kick"
         elif fwd_rel_x > 0.18:
@@ -427,7 +434,7 @@ class ClassicalFoosballPolicy:
                 goal_x=goal_x_def, goal_half_w=self.goal_half_w,
                 rod_slide_vel=fwd_sv, rod_spin=fwd_spin, rod_spin_vel=fwd_wv,
                 direction=1.0, max_bounces=prof.max_bounces, y_bound=self.y_bound,
-                kp=kp, kd=kd,
+                kp=kp, kd=kd, ball_z=bz,
             )
             fwd_mode = "press_block"
         else:

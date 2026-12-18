@@ -194,6 +194,15 @@ class _BaseFoosballActionWrapper(gym.ActionWrapper):
             )
         return 0.0, 0.0, 0.0, 0.0
 
+    def _read_ball_z(self) -> float:
+        """Return ball vertical height from MuJoCo data or obs."""
+        base = self.env.unwrapped
+        if hasattr(base, "_ball_pos"):
+            return float(base._ball_pos()[2])
+        if self._last_obs is not None and self._last_obs.shape[0] >= 3:
+            return float(self._last_obs[2])
+        return 0.018
+
     def _norm_to_slide(self, rod: str, slide_norm: float) -> float:
         lo, hi = self._slide_ranges[rod]
         clipped = float(np.clip(slide_norm, -1.0, 1.0))
@@ -382,6 +391,7 @@ class MacroActionWrapper(_BaseFoosballActionWrapper):
         kd_slide: float = 0.1,
         kp_spin: float = 30.0,
         kd_spin: float = 0.1,
+        skill_power: float = 1.0,
     ) -> None:
         super().__init__(env)
         if decision_skip < 1:
@@ -394,6 +404,7 @@ class MacroActionWrapper(_BaseFoosballActionWrapper):
         self.kd_slide = float(kd_slide)
         self.kp_spin = float(kp_spin)
         self.kd_spin = float(kd_spin)
+        self.skill_power = float(skill_power)
         self._kick_dir = -1.0 if self._team == "away" else 1.0
         self.skill_executor = skill_executor if skill_executor is not None else self._default_skill_executor
 
@@ -498,8 +509,10 @@ class MacroActionWrapper(_BaseFoosballActionWrapper):
                 rod_spin_vel=spin_v,
                 direction=self._kick_dir,
                 goal_x=goal_x,
+                power=self.skill_power,
                 kp=kp_norm,
                 kd=kd_norm,
+                ball_z=self._read_ball_z(),
             )
             return np.array([s_cmd, w_cmd], dtype=np.float32)
         s_cmd, w_cmd = self._builtin_skill_cmd(
