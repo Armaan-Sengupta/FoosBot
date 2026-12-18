@@ -63,23 +63,11 @@ def main() -> int:
             obs, info = env.reset(seed=i + 1)
     print("v2 steps + events/rewards ok", "anneal_scale=", info["anneal_scale"])
 
-    # 2. Legacy v1 fallback (table_v1.xml, 42-D angle obs, v1 rewards)
-    env_v1 = FoosballEnv(
-        task="B",
-        constraint="none",
-        away_policy="zero",
-        model_variant="v1",
-        obs_spin_encoding="angle",
-        reward_mode="v1",
-        v_slide_max=0.8,
-        w_spin_max=25.0,
-    )
-    obs_v1, _ = env_v1.reset(seed=0, options={"reset_mode": "deterministic"})
-    assert obs_v1.shape == (42,), obs_v1.shape
+    # 2. Deterministic replay & StateLogger on 50-D sincos table_v2
     logger = StateLogger()
-    summary = replay_rollout(env_v1, ScriptedAttackerPolicy(seed=2), seed=100, logger=logger)
-    print("v1 replay ok", summary["steps"], summary["total_reward"], summary["home_goal"])
-    env_v1.close()
+    summary = replay_rollout(env, ScriptedAttackerPolicy(seed=2), seed=100, logger=logger)
+    assert len(logger.frames) == summary["steps"]
+    print("replay ok", summary["steps"], summary["total_reward"], summary["home_goal"])
 
     for c in ("no_direct", "require_pass", "no_same_rod_spam"):
         env_c = FoosballEnv(task="B", constraint=c, away_policy="zero")
@@ -130,7 +118,7 @@ def main() -> int:
         wrapped.close()
     print("action wrappers ok:", ACTION_MODES)
 
-    # 5. Real interface smoke (with v2 50-D sincos obs)
+    # 5. Real interface smoke (50-D sincos obs)
     env2 = FoosballEnv()
     env2.reset(seed=1)
     act = SimActuatorAdapter(env2)

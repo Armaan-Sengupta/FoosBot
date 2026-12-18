@@ -22,7 +22,7 @@ from sim.envs.spawn import SPAWN_MODES, BallSpawnConfig
 from sim.events import EventDetector, SimEvents
 from sim.eval import NumpyMLPPolicyAdapter, PolicyAdapter, SB3PolicyAdapter, CallablePolicyAdapter, evaluate_matchup
 from sim.physics import DEFAULT_PHYSICS_CONFIG, DEFAULT_TABLE_SPEC, PhysicsConfig, TableSpec
-from sim.rewards.v2 import AnnealedRewardConfig, AnnealedRewardEngine
+from sim.rewards import AnnealedRewardConfig, AnnealedRewardEngine
 
 __all__ = [
     "ACTION_MODES",

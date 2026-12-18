@@ -11,7 +11,7 @@ Each saved row is one control step (frame_skip physics steps):
 
     state_t, action_t, state_t+1
 
-`state` is the 42-D FoosballEnv observation. `action` is 16-D in [-1, 1]:
+`state` is the 50-D FoosballEnv observation. `action` is 16-D in [-1, 1]:
 home rods, then away rods, each rod slide then spin. `ball_force` is the
 world-frame force (N) applied to the ball during that step. It is not part
 of the action; it is logged so the disturbance is not invisible.
@@ -21,8 +21,8 @@ Default length is 100_000 control steps (the low end of the 100k–500k target).
 
 Run from ``software/sim``:
 
-    python scripts/collect_exploration.py
-    python scripts/collect_exploration.py --steps 500000 --output runs/exploration
+    python scripts/collect_sim_data.py
+    python scripts/collect_sim_data.py --steps 500000 --output runs/exploration
 """
 
 from __future__ import annotations

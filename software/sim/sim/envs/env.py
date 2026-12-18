@@ -14,16 +14,13 @@ from gymnasium import spaces
 from sim.classical.controller import ClassicalFoosballPolicy
 from sim.envs.scripted import ScriptedAwayPolicy
 from sim.envs.spawn import BallSpawnConfig, resolve_spawn_call, resolve_target_rod
-from sim.events.detector import HOME_ROD_XS, EventDetector
-from sim.rewards import RewardComputer, RewardConfig
-from sim.rewards.constraints import ConstraintConfig, ConstraintId, ConstraintTracker
-from sim.rewards.v2 import AnnealedRewardConfig, AnnealedRewardEngine
+from sim.events import HOME_ROD_XS, EventDetector
+from sim.rewards import AnnealedRewardConfig, AnnealedRewardEngine, ConstraintConfig, ConstraintId, ConstraintTracker
 
 ENV_VERSION = "2.0.0"
 MODELS_DIR = Path(__file__).resolve().parent.parent / "mujoco_models"
 MODEL_VARIANTS: dict[str, Path] = {
     "v2": MODELS_DIR / "table_v2.xml",
-    "v1": MODELS_DIR / "table_v1.xml",
     "single_rod": MODELS_DIR / "table_single_rod.xml",
 }
 MODEL_PATH = MODEL_VARIANTS["v2"]
@@ -32,14 +29,9 @@ MODEL_PATH = MODEL_VARIANTS["v2"]
 ROD_NAMES = ("gk", "def", "mid", "fwd")
 N_RODS_PER_TEAM = len(ROD_NAMES)
 ACTION_DIM = N_RODS_PER_TEAM * 2
-# v1 angle encoding: 4 floats per rod (slide, spin, slide_v, spin_v)
-OBS_DIM_V1 = 6 + (N_RODS_PER_TEAM * 2) * 4 + 4
-OBS_DIM_REDUCED_V1 = 6 + 4 + 4
-# v2 sincos encoding: 5 floats per rod (slide, sin(spin), cos(spin), slide_v, spin_v)
-OBS_DIM_V2 = 6 + (N_RODS_PER_TEAM * 2) * 5 + 4
-OBS_DIM_REDUCED_V2 = 6 + 5 + 4
-OBS_DIM = OBS_DIM_V2
-OBS_DIM_REDUCED = OBS_DIM_REDUCED_V2
+# Sincos rod encoding: 5 floats per rod (slide, sin(spin), cos(spin), slide_v, spin_v)
+OBS_DIM = 6 + (N_RODS_PER_TEAM * 2) * 5 + 4
+OBS_DIM_REDUCED = 6 + 5 + 4
 
 HOME_ACTUATOR_IDX = list(range(ACTION_DIM))
 AWAY_ACTUATOR_IDX = list(range(ACTION_DIM, 2 * ACTION_DIM))
@@ -159,9 +151,7 @@ class FoosballEnv(gym.Env):
         domain_rand: bool = False,
         control_rod: str | None = None,
         obs_mode: str | None = None,  # full | reduced | None=auto
-        obs_spin_encoding: str = "sincos",  # sincos | angle
-        reward_mode: str = "v2",  # v2 | v1
-        model_variant: str = "v2",  # v2 | v1 | single_rod
+        model_variant: str = "v2",  # v2 | single_rod
         ball_track: float | None = None,
         touch: float | None = None,
         touch_forward: float | None = None,
@@ -202,16 +192,6 @@ class FoosballEnv(gym.Env):
         if obs_mode == "reduced" and self.control_rod is None:
             raise ValueError("obs_mode='reduced' requires control_rod to be set")
         self.obs_mode = obs_mode
-
-        enc_norm = str(obs_spin_encoding).strip().lower()
-        if enc_norm not in ("sincos", "angle"):
-            raise ValueError(f"obs_spin_encoding must be 'sincos' or 'angle', got {obs_spin_encoding!r}")
-        self.obs_spin_encoding = enc_norm
-
-        rew_norm = str(reward_mode).strip().lower()
-        if rew_norm not in ("v2", "v1"):
-            raise ValueError(f"reward_mode must be 'v2' or 'v1', got {reward_mode!r}")
-        self.reward_mode = rew_norm
 
         var_norm = str(model_variant).strip().lower()
         if var_norm not in MODEL_VARIANTS:
@@ -283,10 +263,7 @@ class FoosballEnv(gym.Env):
                 target_list.append((int(s_aid), int(r_aid)))
 
         action_dim = 2 if self.control_rod is not None else ACTION_DIM
-        if self.obs_mode == "reduced":
-            obs_dim = OBS_DIM_REDUCED_V2 if self.obs_spin_encoding == "sincos" else OBS_DIM_REDUCED_V1
-        else:
-            obs_dim = OBS_DIM_V2 if self.obs_spin_encoding == "sincos" else OBS_DIM_V1
+        obs_dim = OBS_DIM_REDUCED if self.obs_mode == "reduced" else OBS_DIM
         self.action_space = spaces.Box(low=-1.0, high=1.0, shape=(action_dim,), dtype=np.float32)
         self.observation_space = spaces.Box(
             low=-np.inf, high=np.inf, shape=(obs_dim,), dtype=np.float32
@@ -298,38 +275,23 @@ class FoosballEnv(gym.Env):
         )
         progress_sign = -1.0 if self._swap_roles else 1.0
 
-        reward_cfg = RewardConfig(
-            task=self.task,
-            ball_track=0.0 if ball_track is None else float(ball_track),
-            touch=0.0 if touch is None else float(touch),
-            touch_forward=0.0 if touch_forward is None else float(touch_forward),
-            oob_penalty=0.0 if oob_penalty is None else float(oob_penalty),
-            progress_sign=progress_sign,
-        )
+        reward_cfg = AnnealedRewardConfig(task=self.task, progress_sign=progress_sign)
+        reward_cfg.oob_fault_loss = bool(oob_fault_loss)
+        if ball_track is not None:
+            reward_cfg.ball_track = float(ball_track)
+        if touch is not None:
+            reward_cfg.touch = float(touch)
+        if touch_forward is not None:
+            reward_cfg.touch_forward = float(touch_forward)
+        if oob_penalty is not None:
+            reward_cfg.oob_penalty = float(oob_penalty)
+        if timeout_penalty is not None:
+            reward_cfg.timeout_penalty = float(timeout_penalty)
         if ball_progress is not None:
             reward_cfg.ball_progress = float(ball_progress)
-        self.reward_computer = RewardComputer(reward_cfg)
-
-        if self.reward_mode == "v2":
-            v2_cfg = AnnealedRewardConfig(task=self.task, progress_sign=progress_sign)
-            v2_cfg.oob_fault_loss = bool(oob_fault_loss)
-            if ball_track is not None:
-                v2_cfg.ball_track = float(ball_track)
-            if touch is not None:
-                v2_cfg.touch = float(touch)
-            if touch_forward is not None:
-                v2_cfg.touch_forward = float(touch_forward)
-            if oob_penalty is not None:
-                v2_cfg.oob_penalty = float(oob_penalty)
-            if timeout_penalty is not None:
-                v2_cfg.timeout_penalty = float(timeout_penalty)
-            if ball_progress is not None:
-                v2_cfg.ball_progress = float(ball_progress)
-            v2_cfg.move_slide_penalty = float(move_slide_penalty)
-            v2_cfg.move_spin_penalty = float(move_spin_penalty)
-            self.reward_engine: AnnealedRewardEngine | None = AnnealedRewardEngine(v2_cfg)
-        else:
-            self.reward_engine = None
+        reward_cfg.move_slide_penalty = float(move_slide_penalty)
+        reward_cfg.move_spin_penalty = float(move_spin_penalty)
+        self.reward_engine = AnnealedRewardEngine(reward_cfg)
 
         self.constraint_tracker = ConstraintTracker(
             ConstraintConfig(constraint_id=ConstraintId(constraint))
@@ -385,10 +347,8 @@ class FoosballEnv(gym.Env):
         return "away" if self._swap_roles else "home"
 
     def set_anneal_progress(self, frac: float) -> float:
-        """Update v2 reward shaping annealing progress in [0.0, 1.0]."""
-        if self.reward_engine is not None:
-            return self.reward_engine.set_anneal_progress(frac)
-        return 1.0
+        """Update reward shaping annealing progress in [0.0, 1.0]."""
+        return self.reward_engine.set_anneal_progress(frac)
 
     def _build_away_policy(self, policy_name: str) -> Any:
         name = str(policy_name).strip().lower()
@@ -408,7 +368,6 @@ class FoosballEnv(gym.Env):
                 difficulty=classical_map[name],
                 v_slide_max=self.v_slide_max,
                 w_spin_max=self.w_spin_max,
-                obs_spin_encoding=self.obs_spin_encoding,
             )
             pol.configure_from_model(self.model)
             return pol
@@ -418,7 +377,6 @@ class FoosballEnv(gym.Env):
                 difficulty="hard",
                 v_slide_max=self.v_slide_max,
                 w_spin_max=self.w_spin_max,
-                obs_spin_encoding=self.obs_spin_encoding,
             )
             hard.configure_from_model(self.model)
             med = ClassicalFoosballPolicy(
@@ -426,7 +384,6 @@ class FoosballEnv(gym.Env):
                 difficulty="medium",
                 v_slide_max=self.v_slide_max,
                 w_spin_max=self.w_spin_max,
-                obs_spin_encoding=self.obs_spin_encoding,
             )
             med.configure_from_model(self.model)
             npz_path = Path(__file__).resolve().parents[2] / "runs" / "round3_gpu1" / "r3_vel_bc_selfplay_direct" / "best_policy.npz"
@@ -454,9 +411,7 @@ class FoosballEnv(gym.Env):
             self.task == "C" and self.control_rod is None and self.away_policy_name == "scripted"
         )
         progress_sign = -1.0 if self._swap_roles else 1.0
-        self.reward_computer.config.progress_sign = progress_sign
-        if self.reward_engine is not None:
-            self.reward_engine.config.progress_sign = progress_sign
+        self.reward_engine.config.progress_sign = progress_sign
 
     def _qpos_adr(self, joint_name: str) -> int:
         jid = self._joint_ids[joint_name]
@@ -489,9 +444,7 @@ class FoosballEnv(gym.Env):
 
     def _encode_rod_state(self, team: str, rod: str) -> list[float]:
         slide, spin, slide_v, spin_v = self._rod_state(team, rod)
-        if self.obs_spin_encoding == "sincos":
-            return [slide, float(np.sin(spin)), float(np.cos(spin)), slide_v, spin_v]
-        return [slide, spin, slide_v, spin_v]
+        return [slide, float(np.sin(spin)), float(np.cos(spin)), slide_v, spin_v]
 
     def _get_obs_full(self) -> np.ndarray:
         ball_p = self._ball_pos()
@@ -811,14 +764,11 @@ class FoosballEnv(gym.Env):
         track_rod = self.control_rod or "fwd"
         init_ball_x = float(self._ball_pos()[0])
         init_track_err = self._track_error("home", track_rod)
-        self.reward_computer.reset(init_ball_x, track_error=init_track_err)
-        if self.reward_engine is not None:
-            self.reward_engine.reset(init_ball_x, track_error=init_track_err)
+        self.reward_engine.reset(init_ball_x, track_error=init_track_err)
         if self._away_policy is not None and hasattr(self._away_policy, "reset"):
             self._away_policy.reset(seed)
 
         obs = self._get_obs()
-        anneal_scale = self.reward_engine.shaping_scale if self.reward_engine is not None else 1.0
         info = {
             "env_version": self.env_version,
             "task": self.task,
@@ -826,11 +776,9 @@ class FoosballEnv(gym.Env):
             "target_rod": target_rod,
             "control_rod": self.control_rod,
             "obs_mode": self.obs_mode,
-            "obs_spin_encoding": self.obs_spin_encoding,
-            "reward_mode": self.reward_mode,
             "model_variant": self.model_variant,
             "agent_team": self.agent_team,
-            "anneal_scale": float(anneal_scale),
+            "anneal_scale": float(self.reward_engine.shaping_scale),
             **self.constraint_tracker.info_snapshot(),
             **self.event_detector.to_info_dict(cumulative=True),
         }
@@ -937,7 +885,6 @@ class FoosballEnv(gym.Env):
             timeout=is_timeout,
             controlled_rod_x=controlled_rod_x,
         )
-        anneal_scale = self.reward_engine.shaping_scale if self.reward_engine is not None else 1.0
 
         dt_ctrl = float(self.frame_skip) * float(self.model.opt.timestep)
         target_rods = [self.control_rod] if self.control_rod is not None else list(ROD_NAMES)
@@ -968,11 +915,9 @@ class FoosballEnv(gym.Env):
             "dead_ball_reserves": float(self._ep_dead_reserves),
             "ep_slide_m": float(self._ep_slide_m),
             "ep_spin_rad": float(self._ep_spin_rad),
-            "anneal_scale": float(anneal_scale),
+            "anneal_scale": float(self.reward_engine.shaping_scale),
             "control_rod": self.control_rod,
             "obs_mode": self.obs_mode,
-            "obs_spin_encoding": self.obs_spin_encoding,
-            "reward_mode": self.reward_mode,
             "model_variant": self.model_variant,
             "agent_team": self.agent_team,
             "track_error": track_error,
@@ -983,33 +928,20 @@ class FoosballEnv(gym.Env):
             **self.constraint_tracker.info_snapshot(),
             **self.event_detector.to_info_dict(cumulative=True),
         }
-        if self.reward_engine is not None:
-            reward, reward_components = self.reward_engine.compute(
-                events,
-                ball_x=float(ball[0]),
-                track_error=track_error,
-                ball_vx=ball_vx,
-                goal_valid=goal_valid if home_goal else True,
-                rod_slide_delta=rod_slide_delta,
-                rod_spin_delta=rod_spin_delta,
-            )
-            info["reward_components"] = reward_components
-            if home_goal:
-                info["valid_home_goal"] = bool(goal_valid)
-                if not goal_valid:
-                    info["invalid_home_goal"] = True
-        else:
-            reward = self.reward_computer.compute(
-                ball_x=float(ball[0]),
-                home_goal=home_goal,
-                away_goal=away_goal,
-                goal_valid=goal_valid if home_goal else False,
-                info=info,
-                track_error=track_error,
-                touched=touched,
-                ball_vx=ball_vx,
-                oob=oob,
-            )
+        reward, reward_components = self.reward_engine.compute(
+            events,
+            ball_x=float(ball[0]),
+            track_error=track_error,
+            ball_vx=ball_vx,
+            goal_valid=goal_valid if home_goal else True,
+            rod_slide_delta=rod_slide_delta,
+            rod_spin_delta=rod_spin_delta,
+        )
+        info["reward_components"] = reward_components
+        if home_goal:
+            info["valid_home_goal"] = bool(goal_valid)
+            if not goal_valid:
+                info["invalid_home_goal"] = True
 
         terminated = bool(home_goal or away_goal or oob)
         truncated = bool(self._step_count >= self.max_episode_steps and not terminated)

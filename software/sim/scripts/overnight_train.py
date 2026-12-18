@@ -15,12 +15,12 @@ from typing import Any
 
 import yaml
 
-from sim.actions.wrappers import wrap_action_mode
+from sim.actions import wrap_action_mode
 from sim.classical.controller import ClassicalFoosballPolicy
 from sim.envs.env import FoosballEnv
 from sim.envs.scripted import ScriptedAwayPolicy
 from sim.eval.adapter import CallablePolicyAdapter, SB3PolicyAdapter, evaluate_matchup, resolve_vecnormalize_path
-from sim.training.trainer import env_kwargs_from_config_v2
+from sim.training import env_kwargs_from_config
 
 SIM_ROOT = Path(__file__).resolve().parent.parent
 
@@ -36,11 +36,11 @@ class OvernightStage:
 
 
 DEFAULT_STAGES: tuple[OvernightStage, ...] = (
-    OvernightStage("01_single_rod_gk", "configs/cpu_single_rod_gk.yaml", 500_000, full_table_matchup=False),
-    OvernightStage("02_single_rod_fwd", "configs/cpu_single_rod_fwd.yaml", 500_000, full_table_matchup=False),
-    OvernightStage("03_full_table_vel", "configs/cpu_full_table_vel.yaml", 1_500_000, full_table_matchup=True),
-    OvernightStage("04_full_table_pos", "configs/cpu_full_table_pos.yaml", 1_500_000, full_table_matchup=True),
-    OvernightStage("05_full_table_macro", "configs/cpu_full_table_macro.yaml", 300_000, full_table_matchup=True),
+    OvernightStage("01_single_rod_gk", "configs/cpu/single_rod_gk.yaml", 500_000, full_table_matchup=False),
+    OvernightStage("02_single_rod_fwd", "configs/cpu/single_rod_fwd.yaml", 500_000, full_table_matchup=False),
+    OvernightStage("03_full_table_vel", "configs/cpu/full_table_vel.yaml", 1_500_000, full_table_matchup=True),
+    OvernightStage("04_full_table_pos", "configs/cpu/full_table_pos.yaml", 1_500_000, full_table_matchup=True),
+    OvernightStage("05_full_table_macro", "configs/cpu/full_table_macro.yaml", 300_000, full_table_matchup=True),
 )
 
 
@@ -141,7 +141,7 @@ def _run_tool_checked(cmd: list[str], *, cwd: Path, label: str, schedule_log: Pa
 
 def _run_full_table_matchups(model_path: Path, config_path: Path, n_episodes: int = 10) -> dict[str, Any]:
     config = yaml.safe_load(config_path.read_text(encoding="utf-8")) or {}
-    env_kwargs = env_kwargs_from_config_v2(config)
+    env_kwargs = env_kwargs_from_config(config)
     env_kwargs["away_policy"] = "zero"
     action_mode = str(config.get("action_mode", "vel")).strip().lower()
     action_kwargs = dict(config.get("action_kwargs") or {})
@@ -157,14 +157,12 @@ def _run_full_table_matchups(model_path: Path, config_path: Path, n_episodes: in
         )
         return wrap_action_mode(base, mode=action_mode, **action_kwargs)
 
-    spin_enc = str(env_kwargs.get("obs_spin_encoding", "sincos"))
     probe_env = FoosballEnv(**env_kwargs)
     classical_easy = ClassicalFoosballPolicy(
         team="away",
         difficulty="easy",
         v_slide_max=probe_env.v_slide_max,
         w_spin_max=probe_env.w_spin_max,
-        obs_spin_encoding=spin_enc,
     )
     classical_easy.configure_from_model(probe_env.model)
     probe_env.close()
@@ -196,7 +194,7 @@ def _write_summary(output_dir: Path, records: list[dict[str, Any]]) -> None:
     os.replace(json_tmp, json_path)
 
     lines = [
-        "# Overnight v2 Training Summary",
+        "# Overnight Training Summary",
         "",
         "| Stage | Status | Steps | Duration (min) | Diagnose Reward | Goals/Ep | OOB Rate | vs Scripted | vs Classical Easy |",
         "|---|---|---|---|---|---|---|---|---|",
@@ -247,7 +245,7 @@ def run_overnight(args: argparse.Namespace) -> list[dict[str, Any]]:
     stages = parse_stages(args.stages)
 
     _log(
-        f"Overnight v2 plan: {[s.name for s in stages]} | n_envs={args.n_envs} | seed={args.seed} | resume={args.resume}",
+        f"Overnight plan: {[s.name for s in stages]} | n_envs={args.n_envs} | seed={args.seed} | resume={args.resume}",
         schedule_log,
     )
     if args.dry_run:
@@ -270,7 +268,7 @@ def run_overnight(args: argparse.Namespace) -> list[dict[str, Any]]:
             cmd = [
                 sys.executable,
                 "-u",
-                str(SIM_ROOT / "scripts" / "train_v2.py"),
+                str(SIM_ROOT / "scripts" / "train.py"),
                 "--config",
                 str(cfg_path),
                 "--output",
@@ -375,13 +373,13 @@ def run_overnight(args: argparse.Namespace) -> list[dict[str, Any]]:
         )
         _write_summary(output_dir, records)
 
-    _log("Overnight v2 schedule complete.", schedule_log)
+    _log("Overnight schedule complete.", schedule_log)
     return records
 
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Run staged overnight CPU RL training and evaluation.")
-    parser.add_argument("--output", type=str, default="runs/overnight_v2", help="Root directory for run stages")
+    parser.add_argument("--output", type=str, default="runs/overnight", help="Root directory for run stages")
     parser.add_argument("--n-envs", type=int, default=6, help="Parallel SubprocVecEnv workers per stage")
     parser.add_argument("--seed", type=int, default=0, help="Base RNG seed")
     parser.add_argument(

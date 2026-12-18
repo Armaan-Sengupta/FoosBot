@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Play or export video/keyframes for any trained SB3 v2 foosball policy."""
+"""Play or export video/keyframes for any trained SB3 foosball policy."""
 
 from __future__ import annotations
 
@@ -13,10 +13,10 @@ import mujoco
 import numpy as np
 import yaml
 
-from sim.actions.wrappers import wrap_action_mode
+from sim.actions import wrap_action_mode
 from sim.envs.env import FoosballEnv
 from sim.eval.adapter import SB3PolicyAdapter, resolve_vecnormalize_path
-from sim.training.trainer import env_kwargs_from_config_v2
+from sim.training import env_kwargs_from_config
 
 
 def _load_demo_helpers() -> tuple[Any, Any, Any, Any]:
@@ -38,7 +38,7 @@ def play(args: argparse.Namespace) -> dict[str, Any]:
     with open(args.config, encoding="utf-8") as f:
         config = yaml.safe_load(f) or {}
 
-    env_kwargs = env_kwargs_from_config_v2(config)
+    env_kwargs = env_kwargs_from_config(config)
     if args.away is not None:
         env_kwargs["away_policy"] = args.away
     if args.max_steps is not None:
@@ -231,7 +231,7 @@ def play(args: argparse.Namespace) -> dict[str, Any]:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="Play or export rollouts for a trained SB3 v2 policy.")
+    parser = argparse.ArgumentParser(description="Play or export rollouts for a trained SB3 policy.")
     parser.add_argument("--model", type=str, required=True, help="Path to SB3 model .zip")
     parser.add_argument("--config", type=str, required=True, help="Path to YAML training config")
     parser.add_argument("--vecnorm", type=str, default=None, help="Optional VecNormalize .pkl override")

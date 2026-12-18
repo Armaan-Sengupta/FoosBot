@@ -2,7 +2,7 @@
 
 System-level documentation for the autonomous foosball table.
 
-Discipline-specific notes stay next to their code — for example sim env specs live under `software/sim/sim/docs/`.
+Discipline-specific notes stay next to their code — for example simulation specs, developer walkthrough, and calibration checklists live under [`software/sim/docs/`](../software/sim/docs/) (see [`software/sim/README.md`](../software/sim/README.md)).
 
 ## Contents
 

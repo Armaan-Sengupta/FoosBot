@@ -1,14 +1,13 @@
-"""SB3 v2 training pipeline with Windows-safe SubprocVecEnv, checkpoint/resume, and TensorBoard."""
+"""SB3 training pipeline with Windows-safe SubprocVecEnv, checkpoint/resume, and TensorBoard."""
 
 from __future__ import annotations
 
-import inspect
 import json
 import os
 import signal
 import threading
 from pathlib import Path
-from typing import Any, SupportsFloat
+from typing import Any, Callable, SupportsFloat
 
 import gymnasium as gym
 import numpy as np
@@ -17,13 +16,13 @@ from stable_baselines3.common.callbacks import BaseCallback, CallbackList, EvalC
 from stable_baselines3.common.monitor import Monitor
 from stable_baselines3.common.vec_env import DummyVecEnv, SubprocVecEnv, VecNormalize
 
+from sim.actions import wrap_action_mode
 from sim.envs.env import FoosballEnv
 from sim.eval.adapter import resolve_vecnormalize_path
 
 VALID_ACTION_MODES: tuple[str, ...] = ("vel", "pos_pd", "hybrid", "macro")
 
-# Episode-end keys recorded by Monitor; missing keys default to 0.0 for v1/v2 compatibility.
-MONITOR_INFO_KEYWORDS_V2: tuple[str, ...] = (
+MONITOR_INFO_KEYWORDS: tuple[str, ...] = (
     "home_goal",
     "away_goal",
     "oob",
@@ -37,14 +36,12 @@ MONITOR_INFO_KEYWORDS_V2: tuple[str, ...] = (
     "own_goal",
 )
 
-# Allowlisted config keys forwarded to FoosballEnv when accepted by its constructor.
+# Config keys forwarded to FoosballEnv.__init__.
 ENV_CONFIG_KEYS: tuple[str, ...] = (
     "away_policy",
     "domain_rand",
     "control_rod",
     "obs_mode",
-    "obs_spin_encoding",
-    "reward_mode",
     "model_variant",
     "reset_mode",
     "frame_skip",
@@ -60,27 +57,19 @@ ENV_CONFIG_KEYS: tuple[str, ...] = (
     "oob_fault_loss",
     "timeout_penalty",
     "ball_progress",
-    "use_v2_rewards",
-    "use_v2_events",
-    "reward_version",
-    "obs_version",
-    "table_variant",
+    "max_active_rods",
+    "move_slide_penalty",
+    "move_spin_penalty",
 )
 
 
-def env_kwargs_from_config_v2(config: dict[str, Any]) -> dict[str, Any]:
-    """Map YAML config fields onto FoosballEnv kwargs accepted by the current env."""
-    sig = inspect.signature(FoosballEnv.__init__)
-    accepts_var_kw = any(
-        p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
-    )
-    accepted = set(sig.parameters.keys())
-    kwargs: dict[str, Any] = {}
-    for key in ENV_CONFIG_KEYS:
-        if key in config and config[key] is not None:
-            if accepts_var_kw or key in accepted:
-                kwargs[key] = config[key]
-    return kwargs
+def env_kwargs_from_config(config: dict[str, Any]) -> dict[str, Any]:
+    """Map YAML config fields onto FoosballEnv constructor kwargs."""
+    return {
+        key: config[key]
+        for key in ENV_CONFIG_KEYS
+        if key in config and config[key] is not None
+    }
 
 
 def _apply_action_mode(
@@ -93,15 +82,6 @@ def _apply_action_mode(
         raise ValueError(
             f"Unknown action_mode {action_mode!r}; expected one of {VALID_ACTION_MODES}."
         )
-    try:
-        from sim.actions.wrappers import wrap_action_mode
-    except ImportError as exc:
-        if mode == "vel":
-            return env
-        raise ImportError(
-            f"action_mode={mode!r} requires sim.actions.wrappers.wrap_action_mode, "
-            "which is not present in this worktree yet."
-        ) from exc
     return wrap_action_mode(env, mode=mode, **dict(action_kwargs or {}))
 
 
@@ -138,7 +118,7 @@ class FoosballEnvFactory:
         rank: int = 0,
         action_mode: str = "vel",
         action_kwargs: dict[str, Any] | None = None,
-        info_keywords: tuple[str, ...] = MONITOR_INFO_KEYWORDS_V2,
+        info_keywords: tuple[str, ...] = MONITOR_INFO_KEYWORDS,
         monitor: bool = True,
         env_kwargs: dict[str, Any] | None = None,
     ) -> None:
@@ -166,7 +146,7 @@ class FoosballEnvFactory:
         return env
 
 
-def build_vec_env_v2(
+def build_vec_env(
     n_envs: int = 4,
     *,
     task: str = "B",
@@ -175,7 +155,7 @@ def build_vec_env_v2(
     use_subprocess: bool = False,
     action_mode: str = "vel",
     action_kwargs: dict[str, Any] | None = None,
-    info_keywords: tuple[str, ...] = MONITOR_INFO_KEYWORDS_V2,
+    info_keywords: tuple[str, ...] = MONITOR_INFO_KEYWORDS,
     **env_kwargs: Any,
 ) -> DummyVecEnv | SubprocVecEnv:
     """Build a vectorized Foosball env using picklable factories."""
@@ -199,7 +179,7 @@ def build_vec_env_v2(
     return DummyVecEnv(factories)
 
 
-def wrap_normalize_v2(
+def wrap_normalize(
     venv: DummyVecEnv | SubprocVecEnv,
     *,
     training: bool = True,
@@ -212,15 +192,6 @@ def wrap_normalize_v2(
         norm_reward=False,
         clip_obs=10.0,
     )
-
-
-def _env_has_attr(venv: Any, attr_name: str) -> bool:
-    try:
-        if hasattr(venv, "has_attr"):
-            return bool(venv.has_attr(attr_name))
-        return len(venv.get_attr(attr_name)) > 0
-    except (AttributeError, NotImplementedError):
-        return False
 
 
 def _json_safe(obj: Any) -> Any:
@@ -305,29 +276,22 @@ class _SaveBestVecNormalizeCallback(BaseCallback):
 
 
 class FoosballMetricsAndAnnealCallback(BaseCallback):
-    """Log episode metrics to TensorBoard and update reward annealing if supported."""
+    """Log episode metrics to TensorBoard and update reward annealing."""
 
     def __init__(self, target_timesteps: int) -> None:
         super().__init__(verbose=0)
         self.target_timesteps = max(1, int(target_timesteps))
         self.anneal_progress = 0.0
-        self._has_anneal = False
 
     def _compute_progress(self) -> float:
         return float(np.clip(self.num_timesteps / self.target_timesteps, 0.0, 1.0))
 
     def _push_anneal_progress(self) -> None:
         self.anneal_progress = self._compute_progress()
-        if not self._has_anneal or self.training_env is None:
-            return
-        try:
+        if self.training_env is not None:
             self.training_env.env_method("set_anneal_progress", self.anneal_progress)
-        except (AttributeError, NotImplementedError):
-            self._has_anneal = False
 
     def _on_training_start(self) -> None:
-        if self.training_env is not None:
-            self._has_anneal = _env_has_attr(self.training_env, "set_anneal_progress")
         self._push_anneal_progress()
 
     def _on_rollout_start(self) -> None:
@@ -466,7 +430,7 @@ def train_sb3_ppo(
     target_timesteps = int(config.get("total_timesteps", 100_000))
     checkpoint_freq = max(1, int(config.get("checkpoint_freq", 25_000)))
     device = config.get("device", "auto")
-    env_kwargs = env_kwargs_from_config_v2(config)
+    env_kwargs = env_kwargs_from_config(config)
 
     eval_env_kwargs = dict(env_kwargs)
     if config.get("eval_away_policy") is not None:
@@ -474,7 +438,7 @@ def train_sb3_ppo(
     if config.get("eval_domain_rand") is not None:
         eval_env_kwargs["domain_rand"] = bool(config["eval_domain_rand"])
 
-    raw_venv = build_vec_env_v2(
+    raw_venv = build_vec_env(
         n_envs=n_envs,
         task=task,
         constraint=constraint,
@@ -484,7 +448,7 @@ def train_sb3_ppo(
         action_kwargs=action_kwargs,
         **env_kwargs,
     )
-    raw_eval_venv = build_vec_env_v2(
+    raw_eval_venv = build_vec_env(
         n_envs=1,
         task=task,
         constraint=constraint,
@@ -518,17 +482,15 @@ def train_sb3_ppo(
                 env.training = True
                 env.norm_reward = False
             else:
-                env = wrap_normalize_v2(raw_venv, training=True)
+                env = wrap_normalize(raw_venv, training=True)
         else:
-            env = wrap_normalize_v2(raw_venv, training=True)
+            env = wrap_normalize(raw_venv, training=True)
 
-        eval_env = wrap_normalize_v2(raw_eval_venv, training=False)
+        eval_env = wrap_normalize(raw_eval_venv, training=False)
         eval_env.obs_rms = env.obs_rms
         eval_env.training = False
         eval_env.norm_reward = False
-        if config.get("eval_anneal_progress") is not None and _env_has_attr(
-            eval_env, "set_anneal_progress"
-        ):
+        if config.get("eval_anneal_progress") is not None:
             eval_env.env_method("set_anneal_progress", float(config["eval_anneal_progress"]))
 
         if resuming:

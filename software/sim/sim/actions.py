@@ -150,32 +150,20 @@ class _BaseFoosballActionWrapper(gym.ActionWrapper):
         if obs is None:
             return [(0.0, 0.0, 0.0, 0.0) for _ in self.controlled_rods]
         obs_len = obs.shape[0]
-        # v2 obs uses 5 floats per rod (slide, sin, cos, slide_v, spin_v) -> 15-D reduced or 50-D full.
-        stride = 5 if (obs_len in (15, 50) or obs_len >= 50) else 4
-        if obs_len <= 15:  # reduced one-rod obs: ball(6) + rod(4 or 5) + goals(4)
-            vals = obs[6 : 6 + stride]
-            if stride == 5:
-                spin = float(np.arctan2(vals[1], vals[2]))
-                return [(float(vals[0]), spin, float(vals[3]), float(vals[4]))]
-            return [(float(vals[0]), wrap_pi(float(vals[1])), float(vals[2]), float(vals[3]))]
+        # 5 floats per rod (slide, sin, cos, slide_v, spin_v) -> 15-D reduced or 50-D full.
+        stride = 5
+        if obs_len == 15:  # reduced one-rod obs: ball(6) + rod(5) + goals(4)
+            vals = obs[6:11]
+            spin = float(np.arctan2(vals[1], vals[2]))
+            return [(float(vals[0]), spin, float(vals[3]), float(vals[4]))]
 
         team_offset = 6 + (4 * stride if self._team == "away" else 0)
         states: list[tuple[float, float, float, float]] = []
         for rod in self.controlled_rods:
             idx = ROD_NAMES.index(rod)
             base_i = team_offset + idx * stride
-            if stride == 5:
-                spin = float(np.arctan2(obs[base_i + 1], obs[base_i + 2]))
-                states.append((float(obs[base_i]), spin, float(obs[base_i + 3]), float(obs[base_i + 4])))
-            else:
-                states.append(
-                    (
-                        float(obs[base_i]),
-                        wrap_pi(float(obs[base_i + 1])),
-                        float(obs[base_i + 2]),
-                        float(obs[base_i + 3]),
-                    )
-                )
+            spin = float(np.arctan2(obs[base_i + 1], obs[base_i + 2]))
+            states.append((float(obs[base_i]), spin, float(obs[base_i + 3]), float(obs[base_i + 4])))
         return states
 
     def _read_ball_kinematics(self) -> tuple[float, float, float, float]:

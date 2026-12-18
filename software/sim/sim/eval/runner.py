@@ -50,8 +50,9 @@ def evaluate_policy(
     seeds: tuple[int, ...] = EVAL_SEEDS,
     away_policy: str = "scripted",
     n_episodes_per_seed: int = 1,
+    env_factory: Callable[[], Any] | None = None,
 ) -> dict[str, Any]:
-    env = FoosballEnv(task=task, constraint=constraint, away_policy=away_policy)
+    env = env_factory() if env_factory is not None else FoosballEnv(task=task, constraint=constraint, away_policy=away_policy)
     episodes: list[EpisodeEvents] = []
     try:
         for seed in seeds:
@@ -99,24 +100,15 @@ def constraint_benchmark(
     policy: Callable[[np.ndarray], np.ndarray],
     constraints: tuple[str, ...] = ("none", "no_direct", "require_pass", "no_same_rod_spam"),
     seeds: tuple[int, ...] = EVAL_SEEDS,
+    env_factory: Callable[[str], Any] | None = None,
 ) -> dict[str, Any]:
     out: dict[str, Any] = {}
     for c in constraints:
-        out[c] = evaluate_policy(policy, task="B", constraint=c, seeds=seeds)
+        factory = (lambda c=c: env_factory(c)) if env_factory is not None else None
+        out[c] = evaluate_policy(policy, task="B", constraint=c, seeds=seeds, env_factory=factory)
     # Counterfactual: unconstrained goals that would be illegal under each constraint
-    unconstrained = evaluate_policy(policy, task="B", constraint="none", seeds=seeds)
     cf: dict[str, float] = {}
-    for c in constraints:
-        if c == "none":
-            continue
-        illegal = 0
-        total_goals = 0
-        for ep in unconstrained["episodes"]:
-            # Re-run is expensive; use stored episode flags approximately via re-eval infos
-            pass
-        cf[c] = 0.0
-    # Proper counterfactual pass using fresh rollouts
-    env = FoosballEnv(task="B", constraint="none", away_policy="scripted")
+    env = env_factory("none") if env_factory is not None else FoosballEnv(task="B", constraint="none", away_policy="scripted")
     try:
         tallies = {c: {"goals": 0, "would_illegal": 0} for c in constraints if c != "none"}
         for seed in seeds:

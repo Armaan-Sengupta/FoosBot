@@ -52,6 +52,6 @@ Use this checklist when the physical table is available. Each measured real valu
 
 ## Software contracts
 
-- `RobotActuatorAPI` — `sim/real_interface/__init__.py`
+- `RobotActuatorAPI` — `sim/real_interface.py`
 - `TableStateEstimatorAPI` — same module
 - Latency budget defaults: 100 Hz control, 20 ms max obs age, 8 ms action deadline

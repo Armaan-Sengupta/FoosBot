@@ -5,21 +5,8 @@ from __future__ import annotations
 import numpy as np
 
 
-def wrap_angle(angle: float) -> float:
-    return float((angle + np.pi) % (2 * np.pi) - np.pi)
-
-
-def _detect_obs_stride(obs: np.ndarray) -> int:
-    """Infer per-rod observation stride: 4 for legacy v1 (42-D), 5 for v2 sincos (50-D)."""
-    n = int(obs.shape[0])
-    if n == 42:
-        return 4
-    if n == 50:
-        return 5
-    rem = n - 10
-    if rem > 0 and rem % 8 == 0 and (rem // 8) in (4, 5):
-        return rem // 8
-    return 5 if n >= 50 else 4
+# 50-D sincos obs layout: ball (6) + 8 rods * 5 floats [slide, sin, cos, slide_v, spin_v] + goals (4).
+_ROD_OBS_STRIDE = 5
 
 
 class ScriptedAwayPolicy:
@@ -34,8 +21,7 @@ class ScriptedAwayPolicy:
             self.rng = np.random.default_rng(seed)
 
     def __call__(self, obs: np.ndarray) -> np.ndarray:
-        stride = _detect_obs_stride(obs)
-        slide_idxs = tuple(6 + (4 + i) * stride for i in range(4))
+        slide_idxs = tuple(6 + (4 + i) * _ROD_OBS_STRIDE for i in range(4))
         ball_x = float(obs[0])
         spin = 0.0
         if ball_x > 0.0:
@@ -56,8 +42,7 @@ class ScriptedAttackerPolicy:
         self._phase = 0
 
     def __call__(self, obs: np.ndarray) -> np.ndarray:
-        stride = _detect_obs_stride(obs)
-        slide_idxs = tuple(6 + i * stride for i in range(4))
+        slide_idxs = tuple(6 + i * _ROD_OBS_STRIDE for i in range(4))
         self._phase += 1
         spin = float(np.clip(np.sin(self._phase * 0.15) + 0.2 * self.rng.normal(), -1, 1))
         return _track_rods(obs, slide_idxs, gain=3.0, spin=spin)
