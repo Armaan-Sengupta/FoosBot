@@ -91,6 +91,7 @@ class MJXEnvConfig:
     inactive_rod_settle_max_cmd: float = 0.0
     domain_rand: bool = False
     latency_obs: bool = False
+    opp_obs_mask: str = "none"  # none | pos | all: hide opponent rods from the home policy obs
     fixed_latency_steps: int = 0
     latency_min_steps: int = 1
     latency_max_steps: int = 3
@@ -458,6 +459,10 @@ class MJXFoosballEnv:
             self.latency_obs = bool(self.cfg.latency_obs) and (self.obs_mode == "full")
             self.obs_dim = self.base_obs_dim + (4 * self.action_dim + 4 + 4 + 6) if self.latency_obs else self.base_obs_dim
 
+        self.opp_obs_mask = str(self.cfg.opp_obs_mask).strip().lower()
+        if self.opp_obs_mask not in ("none", "pos", "all"):
+            raise ValueError(f"opp_obs_mask must be one of none|pos|all, got {self.cfg.opp_obs_mask!r}")
+
         self.model_path: Path = MODEL_VARIANTS[var]
         mj_model = mujoco.MjModel.from_xml_path(str(self.model_path))
 
@@ -690,6 +695,15 @@ class MJXFoosballEnv:
         away_goal_xy = self._goal_away_pos[:2] - ball_p[:2]
         return jnp.concatenate([ball_p, ball_v, home_enc, away_enc, home_goal_xy, away_goal_xy]).astype(jnp.float32)
 
+    def _mask_opp_rods(self, obs_50d: jax.Array) -> jax.Array:
+        """Zero the opponent rods in the home policy obs (slide 0, rotation 0 rad); same shape out."""
+        if self.opp_obs_mask == "none":
+            return obs_50d
+        opp = jnp.broadcast_to(jnp.array([0.0, 0.0, 1.0, 0.0, 0.0], dtype=jnp.float32), (4, 5))
+        if self.opp_obs_mask == "pos":
+            opp = opp.at[:, 3:].set(obs_50d[26:46].reshape(4, 5)[:, 3:])
+        return obs_50d.at[26:46].set(opp.reshape(-1))
+
     def _append_pair_obs(self, obs_50d: jax.Array, active_pair: jax.Array, pair_cooldown: jax.Array) -> jax.Array:
         denom = jnp.float32(max(1, int(self.cfg.pair_switch_cooldown_steps)))
         cd_norm = pair_cooldown.astype(jnp.float32) / denom
@@ -716,6 +730,7 @@ class MJXFoosballEnv:
                     dtype=jnp.float32,
                 )
                 obs = obs.at[6:46].add(rod_noise.reshape(-1))
+            obs = self._mask_opp_rods(obs)
             if self.action_mode == "vel_pair":
                 ap = jnp.int32(0) if active_pair is None else active_pair
                 cd = jnp.int32(0) if pair_cooldown is None else pair_cooldown
