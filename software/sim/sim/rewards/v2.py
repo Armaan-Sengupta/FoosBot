@@ -28,6 +28,11 @@ class AnnealedRewardConfig:
     shot_on_target: float = 0.08
     save_block: float = 0.15
     pass_completed: float = 0.05
+    soft_trap_reward: float = 0.0
+    trap_max_speed: float = 0.35
+    trap_max_rel_speed: float = 0.50
+    carry_reward: float = 0.0
+    tactical_finish_bonus: float = 0.0
 
     # Unannealed regularization and anti-hack penalties
     alive: float = -0.0001
@@ -35,10 +40,14 @@ class AnnealedRewardConfig:
     oob_penalty: float = 0.25
     timeout_penalty: float = 0.50
     stall_penalty: float = 0.005
+    dead_ball_stall_penalty: float = 0.0
     spin_spam_penalty: float = 0.002
     own_goal_penalty: float = 0.30
     move_slide_penalty: float = 0.0
     move_spin_penalty: float = 0.0
+    action_rate_penalty: float = 0.0
+    spin_zero_cross_penalty: float = 0.0
+    idle_rod_penalty: float = 0.0
 
     # Linear shaping annealing from 1.0 down to min_shaping_scale
     min_shaping_scale: float = 0.05
@@ -83,6 +92,11 @@ class AnnealedRewardEngine:
         goal_valid: bool = True,
         rod_slide_delta: float = 0.0,
         rod_spin_delta: float = 0.0,
+        soft_trap_score: float = 0.0,
+        carry_disp: float = 0.0,
+        delta_a_sq: float = 0.0,
+        spin_zero_crossings: float = 0.0,
+        idle_rod_cmd_sq: float = 0.0,
     ) -> tuple[float, dict[str, float]]:
         """Compute scalar reward and component breakdown from SimEvents and kinematics."""
         cfg = self.config
@@ -139,6 +153,16 @@ class AnnealedRewardEngine:
             reward += pass_r
             components["pass_completed"] = pass_r
 
+        if soft_trap_score > 0.0 and cfg.soft_trap_reward != 0.0:
+            trap_r = scale * cfg.soft_trap_reward * float(soft_trap_score)
+            reward += trap_r
+            components["soft_trap"] = trap_r
+
+        if carry_disp > 0.0 and cfg.carry_reward != 0.0:
+            carry_r = scale * cfg.carry_reward * float(carry_disp)
+            reward += carry_r
+            components["ball_carry"] = carry_r
+
         # 2. Unannealed outcome rewards
         if events.goal_home:
             if goal_valid:
@@ -150,8 +174,17 @@ class AnnealedRewardEngine:
                 components["invalid_goal_penalty"] = inv_pen
 
         if events.goal_away:
-            reward += cfg.goal_away
-            components["goal_away"] = cfg.goal_away
+            if events.own_goal and cfg.own_goal_penalty != 0.0:
+                own_r = -abs(cfg.own_goal_penalty)
+                reward += own_r
+                components["own_goal_penalty"] = own_r
+            else:
+                reward += cfg.goal_away
+                components["goal_away"] = cfg.goal_away
+        elif events.own_goal and cfg.own_goal_penalty != 0.0:
+            own_r = -abs(cfg.own_goal_penalty)
+            reward += own_r
+            components["own_goal_penalty"] = own_r
 
         # 3. Unannealed regularization and anti-hack penalties
         if cfg.alive != 0.0:
@@ -187,11 +220,6 @@ class AnnealedRewardEngine:
             reward += spam_r
             components["spin_spam_penalty"] = spam_r
 
-        if events.own_goal and cfg.own_goal_penalty != 0.0:
-            own_r = -abs(cfg.own_goal_penalty)
-            reward += own_r
-            components["own_goal_penalty"] = own_r
-
         if cfg.move_slide_penalty != 0.0 or cfg.move_spin_penalty != 0.0:
             move_pen = -(
                 abs(cfg.move_slide_penalty) * max(0.0, float(rod_slide_delta))
@@ -199,6 +227,21 @@ class AnnealedRewardEngine:
             )
             reward += move_pen
             components["move_penalty"] = move_pen
+
+        if cfg.action_rate_penalty != 0.0 and delta_a_sq > 0.0:
+            ar_pen = -abs(cfg.action_rate_penalty) * float(delta_a_sq)
+            reward += ar_pen
+            components["action_rate_penalty"] = ar_pen
+
+        if cfg.spin_zero_cross_penalty != 0.0 and spin_zero_crossings > 0.0:
+            zc_pen = -abs(cfg.spin_zero_cross_penalty) * float(spin_zero_crossings)
+            reward += zc_pen
+            components["spin_zero_cross_penalty"] = zc_pen
+
+        if cfg.idle_rod_penalty != 0.0 and idle_rod_cmd_sq > 0.0:
+            idle_pen = -abs(cfg.idle_rod_penalty) * float(idle_rod_cmd_sq)
+            reward += idle_pen
+            components["idle_rod_penalty"] = idle_pen
 
         total = float(reward)
         components["total"] = total

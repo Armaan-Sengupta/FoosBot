@@ -1,0 +1,80 @@
+# Calm BC+DAgger warm-started GPU PPO fine-tuning (using temperature-softened
+# pair logits so p_ent stays active, wider initial std, and gentle learning rate
+# so KL stays well within trust region) under Default DR + Opponent Style Randomization.
+
+model_variant: "v2"
+obs_mode: "full"
+task: "B"
+action_mode: "vel_pair"
+reset_mode: "random"
+frame_skip: 20
+max_episode_steps: 3000
+dead_ball_reserve_steps: 150
+v_slide_max: 1.5
+w_spin_max: 40.0
+max_active_rods: 0
+pair_switch_cooldown_steps: 10
+pair_switch_penalty: 0.002
+
+mjx_iterations: 4
+mjx_ls_iterations: 4
+
+# Reward configuration: OOB loss + airborne suppression + light spin safeguard
+goal_home: 1.0
+goal_away: -1.0
+oob_fault_loss: true
+oob_extra_penalty: 0.35
+airborne_penalty: 0.015
+timeout_penalty: 0.50
+spin_spam_penalty: 0.0002
+move_slide_penalty: 0.00015
+move_spin_penalty: 0.000005
+no_contact_spin_penalty: 0.0001
+no_contact_spin_dist: 0.12
+
+# Default domain randomization
+domain_rand: true
+obs_noise_ball_pos: 0.003
+obs_noise_ball_vel: 0.04
+obs_noise_rod_slide: 0.002
+obs_noise_rod_vel: 0.04
+ctrl_scale_jitter: 0.10
+
+seed: 742
+n_envs: 2048
+unroll_length: 32
+total_timesteps: 180000000
+n_epochs: 4
+num_minibatches: 16
+learning_rate: 4.0e-5
+lr_end: 4.0e-6
+gamma: 0.995
+gae_lambda: 0.95
+clip_range: 0.12
+vf_coef: 0.5
+ent_coef: 0.002
+pair_ent_coef: 0.004
+max_grad_norm: 0.5
+hidden_sizes: [512, 512, 256]
+activation: "silu"
+log_std_init: -1.3
+reset_log_std: true
+critic_warmup_updates: 40
+clip_obs: 10.0
+anneal_start: 0.50
+
+curriculum:
+  - [0.12, "classical_easy"]
+  - [0.35, "classical_medium"]
+  - [0.65, "classical_hard"]
+  - [1.00, "self_play"]
+
+pool_update_every_steps: 4000000
+pool_max_size: 8
+self_play_classical_prob: 0.45
+opponent_style_rand: true
+
+log_every_updates: 10
+checkpoint_every_steps: 5000000
+eval_every_steps: 10000000
+eval_episodes: 8

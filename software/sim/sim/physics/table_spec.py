@@ -3,6 +3,15 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import math
+
+
+def direct_solref(stiffness: float, restitution: float) -> tuple[float, float]:
+    """Return MuJoCo direct-parameter solref (-k, -b) for a target COR."""
+    e = min(max(float(restitution), 1e-4), 0.999)
+    zeta = -math.log(e) / math.sqrt(math.pi**2 + math.log(e) ** 2)
+    damping = 2.0 * zeta * math.sqrt(float(stiffness))
+    return (-float(stiffness), -float(damping))
 
 
 @dataclass(frozen=True)
@@ -70,12 +79,25 @@ class TableSpec:
     corner_ramp_half_width: float = 0.085
     corner_ramp_half_thickness: float = 0.010
 
-    # Rod bar geometry (150 mm spacing, solid 16 mm bar, 2.0 kg)
+    # Rod bar + translating actuator carriage assembly (solid 16 mm bar 2.0 kg + M8325s 0.84 kg + carriage 0.16 kg = 3.0 kg)
     rod_spacing: float = 0.150
     rod_z: float = 0.079375
     rod_radius: float = 0.008
     rod_half_length: float = 0.50
     rod_mass: float = 2.0
+    moving_motor_mass: float = 0.84
+    linear_carriage_mass: float = 0.16
+    carriage_hub_y_offset: float = 0.54
+
+    @property
+    def carriage_assembly_mass(self) -> float:
+        """Non-rotating mass translating on the linear slide rail (M8325s + carriage = 1.00 kg)."""
+        return self.moving_motor_mass + self.linear_carriage_mass
+
+    @property
+    def translating_hardware_mass(self) -> float:
+        """Total translating hardware mass per rod excluding figures (2.0 + 0.84 + 0.16 = 3.00 kg)."""
+        return self.rod_mass + self.carriage_assembly_mass
 
     # Ordered from -x (home goal) to +x (away goal)
     rod_layout: tuple[tuple[str, str, float], ...] = (
@@ -167,52 +189,89 @@ class TableSpec:
 class PhysicsConfig:
     """MuJoCo solver, contact tuning, and Capstone actuator parameters."""
 
-    # Solver & integration (MJX-friendly pyramidal cone, condim=3)
+    # Solver & integration (MJX-friendly pyramidal cone, ball_condim=6 for rolling friction)
     timestep: float = 0.0005
     gravity: tuple[float, float, float] = (0.0, 0.0, -9.81)
     integrator: str = "implicitfast"
     cone: str = "pyramidal"
     ccd_iterations: int = 50
     condim: int = 3
-    # Mild air/surface viscous damping provides smooth rolling deceleration under condim=3
-    viscosity: float = 0.025
+    ball_condim: int = 6
+    viscosity: float = 0.0
 
-    # Contact impedance & solver reference (timeconst >= 8 * dt prevents energy injection)
-    default_friction: tuple[float, float, float] = (0.15, 0.002, 0.0001)
-    default_solref: tuple[float, float] = (0.006, 0.12)
+    # Calibrated direct solref (-stiffness, -damping)
+    contact_stiffness: float = 1.0e5  # tau = 1/sqrt(k) = 3.16 ms = 6.3*dt (CPU/MJX stable)
+    ball_restitution: float = 0.40
+    floor_restitution: float = 0.25
+    ramp_restitution: float = 0.25
+    wall_restitution: float = 0.65
+    rod_restitution: float = 0.65
+    player_restitution: float = 0.45
+
     default_solimp: tuple[float, float, float] = (0.9, 0.95, 0.001)
 
-    floor_friction: tuple[float, float, float] = (0.10, 0.001, 0.0001)
-    floor_solref: tuple[float, float] = (0.006, 0.11)
+    # Friction triplets (sliding, torsional, rolling) — ITSF 1.0 mm (0.001) rolling friction + grippy player feet
+    default_friction: tuple[float, float, float] = (0.50, 0.0010, 0.0010)
+    floor_friction: tuple[float, float, float] = (0.50, 0.0010, 0.0010)
+    ramp_friction: tuple[float, float, float] = (0.50, 0.0010, 0.0010)
+    wall_friction: tuple[float, float, float] = (0.25, 0.0004, 0.0003)
+    player_friction: tuple[float, float, float] = (0.60, 0.0012, 0.0010)
+    foot_friction: tuple[float, float, float] = (0.60, 0.0150, 0.0020)
+    ball_friction: tuple[float, float, float] = (0.35, 0.0008, 0.0010)
+    rod_friction: tuple[float, float, float] = (0.18, 0.0005, 0.0005)
 
-    ramp_friction: tuple[float, float, float] = (0.10, 0.001, 0.0001)
-    ramp_solref: tuple[float, float] = (0.006, 0.12)
+    def solref_for(self, restitution: float) -> tuple[float, float]:
+        """Direct solref for ``restitution`` at this config's contact stiffness."""
+        return direct_solref(self.contact_stiffness, restitution)
 
-    wall_friction: tuple[float, float, float] = (0.10, 0.002, 0.0001)
-    wall_solref: tuple[float, float] = (0.006, 0.13)
+    @property
+    def default_solref(self) -> tuple[float, float]:
+        return self.solref_for(self.floor_restitution)
 
-    player_friction: tuple[float, float, float] = (0.35, 0.005, 0.0002)
-    player_solref: tuple[float, float] = (0.005, 0.48)
+    @property
+    def floor_solref(self) -> tuple[float, float]:
+        return self.solref_for(self.floor_restitution)
 
-    ball_friction: tuple[float, float, float] = (0.12, 0.002, 0.0005)
-    ball_solref: tuple[float, float, float] = (0.006, 0.10)
+    @property
+    def ramp_solref(self) -> tuple[float, float]:
+        return self.solref_for(self.ramp_restitution)
 
-    # Joint dynamics
+    @property
+    def wall_solref(self) -> tuple[float, float]:
+        return self.solref_for(self.wall_restitution)
+
+    @property
+    def player_solref(self) -> tuple[float, float]:
+        return self.solref_for(self.player_restitution)
+
+    @property
+    def ball_solref(self) -> tuple[float, float]:
+        return self.solref_for(self.ball_restitution)
+
+    @property
+    def rod_solref(self) -> tuple[float, float]:
+        return self.solref_for(self.rod_restitution)
+
+    # Joint dynamics (3.0 kg translating assembly + 0.18 kg reflected 42BLS rotor inertia; 1.225e-3 kg*m^2 total spin inertia)
     joint_damping: float = 0.05
     joint_armature: float = 0.001
     slide_damping: float = 1.5
-    slide_armature: float = 0.02
+    slide_armature: float = 0.18
     spin_damping: float = 0.04
-    spin_armature: float = 0.002
+    spin_frictionloss: float = 0.03
+    spin_limited: bool = True
+    spin_range: tuple[float, float] = (-1.6, 1.6)
+    spin_total_inertia: float = 1.225e-3
+    spin_armature: float = 0.000974
 
-    # Capstone motor sizing limits (tools/motor_sizing*.py)
+    # Full Capstone hardware limits: +/-81 N GT2 belt slide cap, +/-3.32 N*m M8325s continuous spin torque cap
     slide_v_max: float = 1.5
-    slide_kv: float = 60.0
-    slide_forcerange: tuple[float, float] = (-120.0, 120.0)
+    slide_kv: float = 58.0
+    slide_forcerange: tuple[float, float] = (-81.0, 81.0)
 
     spin_w_max: float = 40.0
-    spin_kv: float = 2.0
-    spin_forcerange: tuple[float, float] = (-10.0, 10.0)
+    spin_kv: float = 0.28
+    spin_forcerange: tuple[float, float] = (-3.32, 3.32)
 
     # Default viewing/rendering camera
     camera_name: str = "top_angled"

@@ -48,9 +48,9 @@ def predict_ball_intercept(
     ball_vy: float,
     target_x: float,
     y_bound: float = 0.322,
-    decel: float = 0.25,
+    decel: float = 0.22,
     max_time: float = 1.5,
-    restitution: float = 0.85,
+    restitution: float = 0.65,
     max_bounces: int = 32,
 ) -> InterceptPrediction:
     """Predict ball intercept at ``target_x`` with multi-bounce wall reflections.

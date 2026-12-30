@@ -1,0 +1,32 @@
+# GPU MJX single-rod forward striker (Task B, Position+Angle PD).
+
+seed: 0
+model_variant: v2
+control_rod: fwd
+obs_mode: reduced
+task: B
+action_mode: pos_pd
+reset_mode: rod_targeted
+domain_rand: false
+
+n_envs: 1024
+unroll_length: 32
+total_timesteps: 10000000
+n_epochs: 4
+num_minibatches: 16
+learning_rate: 0.0003
+lr_end: 0.00003
+gamma: 0.995
+gae_lambda: 0.95
+clip_range: 0.2
+vf_coef: 0.5
+ent_coef: 0.005
+max_grad_norm: 0.5
+hidden_sizes: [256, 256]
+activation: tanh
+log_std_init: -1.0
+
+opponent: zero
+checkpoint_every_steps: 2000000
+eval_every_steps: 2000000
+eval_episodes: 10

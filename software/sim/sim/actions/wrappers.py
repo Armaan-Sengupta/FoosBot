@@ -13,7 +13,27 @@ from gymnasium import spaces
 from sim.classical.primitives import ROD_SKILLS, execute_rod_skill
 from sim.envs.env import ROD_NAMES, wrap_pi
 
-ACTION_MODES: tuple[str, ...] = ("vel", "pos_pd", "hybrid", "macro")
+ACTION_MODES: tuple[str, ...] = ("vel", "vel_pair", "pos_pd", "hybrid", "macro")
+ROD_PAIRS: tuple[tuple[int, int], ...] = (
+    (0, 1),  # (gk, def)
+    (0, 2),  # (gk, mid)
+    (0, 3),  # (gk, fwd)
+    (1, 2),  # (def, mid)
+    (1, 3),  # (def, fwd)
+    (2, 3),  # (mid, fwd)
+)
+PAIR_MASKS_4: np.ndarray = np.array(
+    [
+        [1.0, 1.0, 0.0, 0.0],
+        [1.0, 0.0, 1.0, 0.0],
+        [1.0, 0.0, 0.0, 1.0],
+        [0.0, 1.0, 1.0, 0.0],
+        [0.0, 1.0, 0.0, 1.0],
+        [0.0, 0.0, 1.0, 1.0],
+    ],
+    dtype=np.float32,
+)
+PAIR_MASKS_8: np.ndarray = np.repeat(PAIR_MASKS_4, 2, axis=1).astype(np.float32)
 MACRO_SKILLS: tuple[str, ...] = (
     "defend",
     "block_lane",
@@ -193,6 +213,15 @@ class _BaseFoosballActionWrapper(gym.ActionWrapper):
                 float(self._last_obs[4]),
             )
         return 0.0, 0.0, 0.0, 0.0
+
+    def _read_ball_z(self) -> float:
+        """Return ball vertical height from MuJoCo data or obs."""
+        base = self.env.unwrapped
+        if hasattr(base, "_ball_pos"):
+            return float(base._ball_pos()[2])
+        if self._last_obs is not None and self._last_obs.shape[0] >= 3:
+            return float(self._last_obs[2])
+        return 0.018
 
     def _norm_to_slide(self, rod: str, slide_norm: float) -> float:
         lo, hi = self._slide_ranges[rod]
@@ -382,6 +411,7 @@ class MacroActionWrapper(_BaseFoosballActionWrapper):
         kd_slide: float = 0.1,
         kp_spin: float = 30.0,
         kd_spin: float = 0.1,
+        skill_power: float = 1.0,
     ) -> None:
         super().__init__(env)
         if decision_skip < 1:
@@ -394,6 +424,7 @@ class MacroActionWrapper(_BaseFoosballActionWrapper):
         self.kd_slide = float(kd_slide)
         self.kp_spin = float(kp_spin)
         self.kd_spin = float(kd_spin)
+        self.skill_power = float(skill_power)
         self._kick_dir = -1.0 if self._team == "away" else 1.0
         self.skill_executor = skill_executor if skill_executor is not None else self._default_skill_executor
 
@@ -498,8 +529,10 @@ class MacroActionWrapper(_BaseFoosballActionWrapper):
                 rod_spin_vel=spin_v,
                 direction=self._kick_dir,
                 goal_x=goal_x,
+                power=self.skill_power,
                 kp=kp_norm,
                 kd=kd_norm,
+                ball_z=self._read_ball_z(),
             )
             return np.array([s_cmd, w_cmd], dtype=np.float32)
         s_cmd, w_cmd = self._builtin_skill_cmd(
@@ -541,11 +574,145 @@ class MacroActionWrapper(_BaseFoosballActionWrapper):
         return obs, total_reward, terminated, truncated, info
 
 
-def wrap_action_mode(env: gym.Env, mode: str = "vel", **kwargs: Any) -> gym.ActionWrapper:
+class VelPairActionWrapper(gym.Wrapper):
+    """Explicit 2-rod pair selector + 8-D velocity wrapper with cooldown and obs feedback.
+
+    Action format: ``[pair_idx, v_0..v_7]`` (shape ``(9,)``), where ``pair_idx``
+    in ``0..5`` indexes :data:`ROD_PAIRS` and only the two selected rods' velocity
+    commands reach the underlying environment.
+
+    Observation format: appends 5 features to the base observation:
+    4 binary bits indicating which rods are currently active, plus 1 normalized
+    cooldown timer in ``[0.0, 1.0]``.
+    """
+
+    def __init__(
+        self,
+        env: gym.Env,
+        *,
+        pair_switch_cooldown_steps: int = 10,
+        pair_switch_penalty: float = 0.002,
+        inactive_rod_settle_max_cmd: float = 0.0,
+    ) -> None:
+        super().__init__(env)
+        base = env.unwrapped
+        if getattr(base, "control_rod", None) is not None:
+            raise ValueError("VelPairActionWrapper requires full-table 4-rod control (control_rod=None).")
+        self.pair_switch_cooldown_steps = max(0, int(pair_switch_cooldown_steps))
+        self.pair_switch_penalty = abs(float(pair_switch_penalty))
+        self.inactive_rod_settle_max_cmd = max(0.0, float(inactive_rod_settle_max_cmd))
+        self._w_spin_max = float(getattr(base, "w_spin_max", 40.0))
+        team = str(getattr(base, "agent_team", "home"))
+        self._spin_adrs: dict[int, tuple[int, int]] = {}
+        model = getattr(base, "model", None)
+        if model is not None:
+            for i, rod in enumerate(ROD_NAMES):
+                r_jid = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, f"{team}_{rod}_spin")
+                if r_jid >= 0:
+                    self._spin_adrs[i] = (
+                        int(model.jnt_qposadr[r_jid]),
+                        int(model.jnt_dofadr[r_jid]),
+                    )
+
+        base_obs_space = env.observation_space
+        assert isinstance(base_obs_space, spaces.Box)
+        low_obs = np.concatenate(
+            [np.asarray(base_obs_space.low, dtype=np.float32), np.zeros((5,), dtype=np.float32)]
+        )
+        high_obs = np.concatenate(
+            [np.asarray(base_obs_space.high, dtype=np.float32), np.ones((5,), dtype=np.float32)]
+        )
+        self.observation_space = spaces.Box(low=low_obs, high=high_obs, dtype=np.float32)
+
+        low_act = np.array([0.0] + [-1.0] * 8, dtype=np.float32)
+        high_act = np.array([float(len(ROD_PAIRS) - 1)] + [1.0] * 8, dtype=np.float32)
+        self.action_space = spaces.Box(low=low_act, high=high_act, dtype=np.float32)
+
+        self._active_pair: int = 0
+        self._pair_cooldown: int = 0
+        self._step_count: int = 0
+        self._ep_pair_switches: int = 0
+
+    def _augment_obs(self, base_obs: np.ndarray) -> np.ndarray:
+        denom = float(max(1, self.pair_switch_cooldown_steps))
+        cd_norm = float(self._pair_cooldown) / denom
+        extra = np.concatenate(
+            [PAIR_MASKS_4[self._active_pair], np.array([cd_norm], dtype=np.float32)]
+        )
+        return np.concatenate([np.asarray(base_obs, dtype=np.float32), extra]).astype(np.float32)
+
+    def reset(
+        self, *, seed: int | None = None, options: dict[str, Any] | None = None
+    ) -> tuple[np.ndarray, dict[str, Any]]:
+        obs, info = self.env.reset(seed=seed, options=options)
+        self._active_pair = 0
+        self._pair_cooldown = 0
+        self._step_count = 0
+        self._ep_pair_switches = 0
+        out_info = dict(info)
+        out_info["active_pair"] = self._active_pair
+        out_info["pair_cooldown"] = self._pair_cooldown
+        out_info["pair_switches"] = self._ep_pair_switches
+        return self._augment_obs(obs), out_info
+
+    def step(
+        self, action: Any
+    ) -> tuple[np.ndarray, float, bool, bool, dict[str, Any]]:
+        arr = np.asarray(action, dtype=np.float32).reshape(9)
+        req_pair = int(np.clip(np.rint(arr[0]), 0, len(ROD_PAIRS) - 1))
+        vel_8d = np.clip(arr[1:9], -1.0, 1.0).astype(np.float32)
+
+        can_switch = self._pair_cooldown == 0
+        eff_pair = req_pair if can_switch else self._active_pair
+        switched = can_switch and (eff_pair != self._active_pair)
+        charged_switch = switched and (self._step_count > 0)
+
+        if switched:
+            next_cooldown = self.pair_switch_cooldown_steps
+        else:
+            next_cooldown = max(self._pair_cooldown - 1, 0)
+
+        masked_vel = (vel_8d * PAIR_MASKS_8[eff_pair]).astype(np.float32)
+        if self.inactive_rod_settle_max_cmd > 0.0:
+            max_cmd = self.inactive_rod_settle_max_cmd
+            base = self.env.unwrapped
+            data = getattr(base, "data", None)
+            w_spin_max = max(self._w_spin_max, 1e-6)
+            active_mask = PAIR_MASKS_4[eff_pair]
+            for i in range(len(ROD_NAMES)):
+                if active_mask[i] != 0.0:
+                    continue
+                if data is not None and i in self._spin_adrs:
+                    rq, rv = self._spin_adrs[i]
+                    spin = float(data.qpos[rq])
+                    spin_v = float(data.qvel[rv])
+                else:
+                    spin, spin_v = 0.0, 0.0
+                w_des = 8.0 * wrap_pi(-spin) - 0.08 * spin_v
+                masked_vel[2 * i] = 0.0
+                masked_vel[2 * i + 1] = float(np.clip(w_des / w_spin_max, -max_cmd, max_cmd))
+        self._active_pair = eff_pair
+        self._pair_cooldown = next_cooldown
+        self._step_count += 1
+        if charged_switch:
+            self._ep_pair_switches += 1
+
+        base_obs, reward, terminated, truncated, info = self.env.step(masked_vel)
+        total_reward = float(reward) - (self.pair_switch_penalty if charged_switch else 0.0)
+        out_info = dict(info)
+        out_info["active_pair"] = self._active_pair
+        out_info["pair_cooldown"] = self._pair_cooldown
+        out_info["pair_switches"] = self._ep_pair_switches
+        return self._augment_obs(base_obs), total_reward, terminated, truncated, out_info
+
+
+def wrap_action_mode(env: gym.Env, mode: str = "vel", **kwargs: Any) -> gym.ActionWrapper | gym.Wrapper:
     """Wrap a velocity-actuated FoosballEnv with the requested control track wrapper."""
     norm_mode = str(mode).strip().lower()
     if norm_mode == "vel":
         return VelocityActionWrapper(env, **kwargs)
+    if norm_mode == "vel_pair":
+        return VelPairActionWrapper(env, **kwargs)
     if norm_mode == "pos_pd":
         return PositionPDActionWrapper(env, **kwargs)
     if norm_mode == "hybrid":
