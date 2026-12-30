@@ -1,0 +1,36 @@
+# SolidWorks and CAD/mesh binaries go through Git LFS.
+#
+# Character classes make each pattern case-insensitive. SolidWorks writes
+# both .SLDPRT and .sldprt (and mixed case shows up when files move between
+# machines). -text keeps Git from rewriting CRLF, which would corrupt these
+# files. lockable lets a teammate claim a file with `git lfs lock`.
+
+# Parts, assemblies, drawings
+*.[sS][lL][dD][pP][rR][tT] filter=lfs diff=lfs merge=lfs -text lockable
+*.[sS][lL][dD][aA][sS][mM] filter=lfs diff=lfs merge=lfs -text lockable
+*.[sS][lL][dD][dD][rR][wW] filter=lfs diff=lfs merge=lfs -text lockable
+
+# Part, assembly, and drawing templates
+*.[pP][rR][tT][dD][oO][tT] filter=lfs diff=lfs merge=lfs -text lockable
+*.[aA][sS][mM][dD][oO][tT] filter=lfs diff=lfs merge=lfs -text lockable
+*.[dD][rR][wW][dD][oO][tT] filter=lfs diff=lfs merge=lfs -text lockable
+
+# Library features and forming tools
+*.[sS][lL][dD][lL][fF][pP] filter=lfs diff=lfs merge=lfs -text lockable
+*.[sS][lL][dD][fF][tT][pP] filter=lfs diff=lfs merge=lfs -text lockable
+
+# eDrawings
+*.[eE][pP][rR][tT] filter=lfs diff=lfs merge=lfs -text lockable
+*.[eE][aA][sS][mM] filter=lfs diff=lfs merge=lfs -text lockable
+*.[eE][dD][rR][wW] filter=lfs diff=lfs merge=lfs -text lockable
+
+# Neutral CAD and mesh exports kept next to the native files.
+# STEP/IGES are usually text, STL is often binary, 3MF is a zip package.
+# None of them merge, and assembly exports grow quickly, so they live in LFS.
+*.[sS][tT][eE][pP] filter=lfs diff=lfs merge=lfs -text lockable
+*.[sS][tT][pP] filter=lfs diff=lfs merge=lfs -text lockable
+*.[sS][tT][pP][zZ] filter=lfs diff=lfs merge=lfs -text lockable
+*.[sS][tT][lL] filter=lfs diff=lfs merge=lfs -text lockable
+*.[iI][gG][eE][sS] filter=lfs diff=lfs merge=lfs -text lockable
+*.[iI][gG][sS] filter=lfs diff=lfs merge=lfs -text lockable
+*.3[mM][fF] filter=lfs diff=lfs merge=lfs -text lockable
